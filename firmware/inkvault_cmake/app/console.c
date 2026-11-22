@@ -1,0 +1,165 @@
+/* UART console, see console.h.
+ *
+ * USART2 is configured by the generated mx_usart2_uart_init() (115200 8N1,
+ * PA2/PA3). This module only adds the RX interrupt and talks to the data
+ * registers directly, so the HAL UART state machine is not involved. */
+#include "console.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "main.h"
+
+#define RX_BUF_SIZE   256u               /* power of two */
+#define LINE_MAX      96u
+#define ARGV_MAX      8u
+
+static volatile uint8_t rx_buf[RX_BUF_SIZE];
+static volatile uint32_t rx_head;        /* written by ISR */
+static volatile uint32_t rx_tail;        /* written by main loop */
+static volatile uint32_t rx_overruns;
+
+static char line[LINE_MAX];
+static uint32_t line_len;
+
+static const console_cmd_t *cmd_table;
+static uint32_t cmd_count;
+
+void USART2_IRQHandler(void)
+{
+  uint32_t isr = USART2->ISR;
+
+  if (isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) {
+    if (isr & USART_ISR_ORE) {
+      rx_overruns++;
+    }
+    USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
+  }
+  while (USART2->ISR & USART_ISR_RXNE) {
+    uint8_t c = (uint8_t)USART2->RDR;
+    uint32_t next = (rx_head + 1u) & (RX_BUF_SIZE - 1u);
+    if (next != rx_tail) {
+      rx_buf[rx_head] = c;
+      rx_head = next;
+    } else {
+      rx_overruns++;
+    }
+  }
+}
+
+void console_init(const console_cmd_t *cmds, uint32_t count)
+{
+  cmd_table = cmds;
+  cmd_count = count;
+  rx_head = rx_tail = 0;
+  line_len = 0;
+
+  USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
+  /* HAL2 HAL_UART_SetConfig() leaves UE = 0 (the HAL enables the USART only
+   * around its own transfers), so enable it here for register-level use. */
+  USART2->CR1 |= USART_CR1_RXNEIE | USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+  NVIC_SetPriority(USART2_IRQn, 5);
+  NVIC_EnableIRQ(USART2_IRQn);
+}
+
+void console_putc(char c)
+{
+  if (c == '\n') {
+    console_putc('\r');
+  }
+  while ((USART2->ISR & USART_ISR_TXE) == 0u) {
+  }
+  USART2->TDR = (uint8_t)c;
+}
+
+void console_puts(const char *s)
+{
+  while (*s) {
+    console_putc(*s++);
+  }
+}
+
+void console_printf(const char *fmt, ...)
+{
+  char buf[192];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  console_puts(buf);
+}
+
+void console_print_help(void)
+{
+  console_puts("Commands:\n");
+  for (uint32_t i = 0; i < cmd_count; i++) {
+    console_printf("  %-8s %s\n", cmd_table[i].name, cmd_table[i].help);
+  }
+}
+
+static void prompt(void)
+{
+  console_puts("> ");
+}
+
+static void run_line(void)
+{
+  char *argv[ARGV_MAX];
+  int argc = 0;
+  char *p = line;
+
+  line[line_len] = '\0';
+  while (*p && argc < (int)ARGV_MAX) {
+    while (*p == ' ') {
+      *p++ = '\0';
+    }
+    if (*p == '\0') {
+      break;
+    }
+    argv[argc++] = p;
+    while (*p && *p != ' ') {
+      p++;
+    }
+  }
+  if (argc == 0) {
+    return;
+  }
+  for (uint32_t i = 0; i < cmd_count; i++) {
+    if (strcmp(argv[0], cmd_table[i].name) == 0) {
+      cmd_table[i].fn(argc, argv);
+      return;
+    }
+  }
+  console_printf("unknown command '%s', type 'help'\n", argv[0]);
+}
+
+void console_poll(void)
+{
+  static uint32_t reported_overruns;
+
+  if (rx_overruns != reported_overruns) {
+    reported_overruns = rx_overruns;
+    console_printf("\n[console] RX overrun (%lu)\n", (unsigned long)reported_overruns);
+  }
+
+  while (rx_tail != rx_head) {
+    char c = (char)rx_buf[rx_tail];
+    rx_tail = (rx_tail + 1u) & (RX_BUF_SIZE - 1u);
+
+    if (c == '\r' || c == '\n') {
+      console_putc('\n');
+      run_line();
+      line_len = 0;
+      prompt();
+    } else if (c == '\b' || c == 0x7F) {
+      if (line_len > 0) {
+        line_len--;
+        console_puts("\b \b");
+      }
+    } else if (c >= 0x20 && c < 0x7F && line_len < LINE_MAX - 1u) {
+      line[line_len++] = c;
+      console_putc(c);
+    }
+  }
+}

@@ -1,0 +1,21 @@
+# Build output
+firmware/inkvault_cmake/build/
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Vendor documentation: copyrighted, large; kept locally only (index files are public)
+datasheets/*
+!datasheets/INDEX.md
+!datasheets/FILES.md
+
+# GCC stack-usage files
+*.su
