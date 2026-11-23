@@ -19,8 +19,11 @@ include(cmake/components.cmake)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   # Add additional source files here
   app/app.c
+  app/boot_dfu.c
   app/buttons.c
   app/console.c
+  app/crypto/crypto.c
+  app/crypto/crypto_selftest.c
   app/epd_ssd1680.c
   app/fonts.c
   app/gfx.c
@@ -29,6 +32,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/link.c
   app/ramdisk.c
   app/rtc_clock.c
+  app/storage/crc32.c
+  app/storage/nvm.c
+  app/vault/entries.c
+  app/vault/vault.c
+  app/vault/vlog.c
   app/usb/usb_cdc.c
   app/usb/usb_core.c
   app/usb/usb_desc.c
@@ -43,10 +51,16 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   app
   app/usb
   app/link
+  app/crypto
+  app/storage
+  app/vault
 )
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional defined symbols here
+  # 1 = development: firmware can reboot into the ROM USB DFU bootloader
+  # ('dfu enter', link command ENTER_DFU, tools/build_flash.sh flash-usb).
+  INKVAULT_DFU_ENTRY=1
 )
 
 target_compile_options(${CMAKE_PROJECT_NAME} PUBLIC

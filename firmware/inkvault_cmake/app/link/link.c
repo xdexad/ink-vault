@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "boot_dfu.h"
 #include "cobs.h"
 #include "main.h"
 #include "rtc_clock.h"
@@ -16,7 +17,7 @@
 #ifndef FW_VERSION_MAJOR
 #define FW_VERSION_MAJOR 0u
 #define FW_VERSION_MINOR 5u
-#define FW_VERSION_PATCH 1u
+#define FW_VERSION_PATCH 2u
 #endif
 
 static uint8_t rx_enc[ENC_MAX];
@@ -26,6 +27,7 @@ static uint8_t frame[FRAME_MAX];
 static uint8_t resp[RESP_MAX];
 static uint8_t tx_enc[COBS_MAX_ENCODED(RESP_MAX) + 1u];
 static link_stats_t stats;
+static uint32_t dfu_at_ms;   /* != 0: enter DFU once the response is out */
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
@@ -112,6 +114,20 @@ static void dispatch(const uint8_t *f, uint16_t plen)
         respond(rcmd, seq, LINK_OK, NULL, 0);
       }
       break;
+    case LINK_CMD_ENTER_DFU:
+#if INKVAULT_DFU_ENTRY
+      /* TODO(security): release builds need a physical confirmation here. */
+      if (!boot_dfu_possible()) {
+        respond(rcmd, seq, LINK_ERR_DENIED, NULL, 0);
+      } else {
+        respond(rcmd, seq, LINK_OK, NULL, 0);
+        dfu_at_ms = HAL_GetTick() + 200u;   /* let the response reach the host */
+        if (dfu_at_ms == 0u) dfu_at_ms = 1u;
+      }
+#else
+      respond(rcmd, seq, LINK_ERR_DENIED, NULL, 0);
+#endif
+      break;
     default:
       respond(rcmd, seq, LINK_ERR_UNKNOWN, NULL, 0);
       break;
@@ -139,6 +155,10 @@ static void handle_frame(void)
 
 void link_poll(void)
 {
+  if (dfu_at_ms != 0u && (int32_t)(HAL_GetTick() - dfu_at_ms) >= 0) {
+    boot_enter_dfu();
+    dfu_at_ms = 0;   /* only reached if not possible */
+  }
   uint8_t buf[64];
   size_t got;
   while ((got = usb_cdc_read(USB_CDC_LINK, buf, sizeof(buf))) > 0u) {

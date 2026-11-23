@@ -13,6 +13,7 @@
 #define LINK_CMD_GET_INFO   0x02u
 #define LINK_CMD_GET_TIME   0x03u
 #define LINK_CMD_SET_TIME   0x04u
+#define LINK_CMD_ENTER_DFU  0x05u   /* development builds: reboot into ROM USB DFU */
 #define LINK_RSP_BAD_FRAME  0xFFu   /* answer to a frame that failed COBS/CRC */
 
 /* Status byte, first byte of every response payload. */

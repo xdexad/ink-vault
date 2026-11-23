@@ -51,6 +51,7 @@ The host sends one request and waits for its response (timeout 1 s) before the n
 | 0x02 | GET_INFO | — | `proto u8`, `fw_major u8`, `fw_minor u8`, `fw_patch u8`, `flags u16`, `uid 3×u32`, `name` ASCII (rest) |
 | 0x03 | GET_TIME | — | `valid u8`, `unix u32` (UTC seconds), `ms u16` |
 | 0x04 | SET_TIME | `unix u32` (2000-01-01 … 2099-12-31) | — |
+| 0x05 | ENTER_DFU | — | — (then the device reboots into the ROM USB DFU bootloader after ~200 ms; status 4 if not compiled in or not possible) |
 
 `GET_INFO.flags`: bit 0 RTC set, bit 1 vault present, bit 2 unlocked, bit 3 USB drive medium
 present, bit 4 USB drive writable.

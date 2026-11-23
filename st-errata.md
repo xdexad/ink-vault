@@ -1,0 +1,145 @@
+# InkVault — our own errata for ST parts and tools
+
+Anomalies we found on the **STM32C5A3ZGT6 (NUCLEO-C5A3ZG)**, its **HAL2 / LL drivers**, **STM32CubeMX2**,
+the **ROM bootloader** and **STM32CubeProgrammer** that are **not described** (or not clearly described)
+in ST's documentation (RM0522, ES0677, AN2606, HAL2 headers). Official silicon errata are in
+`datasheets/mcu/es0677_stm32c5a3_errata_md/` — check there first.
+
+Every such anomaly gets an entry, one entry per issue; say honestly whether it is **confirmed** (reproduced, root cause clear), **suspected** (seen once
+or cause unclear) or **by design** (later found documented — keep the entry, point to the document).
+
+Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 drivers 2.1.0
+(STM32CubeC5), STM32CubeProgrammer 2.23.0, GCC 12.3 (CubeIDE 1.17), ROM bootloader V3.0 (USB DFU).
+
+## Entry format
+
+```
+## IV-ERR-NNN — short title
+- Component / version:
+- Status: confirmed | suspected | by design | fixed upstream
+- Found: date, how (which test, which symptom)
+- Description:
+- Workaround in InkVault:
+- Reported to ST: no / yes (link)
+```
+
+---
+
+## IV-ERR-001 — HAL2 UART: `HAL_UART_SetConfig()` leaves the USART disabled
+- Component / version: HAL2 2.1.0, `stm32c5xx_hal_uart.c`
+- Status: suspected design choice, undocumented in the API description
+- Found: 2026-11-22, UART console silent after the generated init.
+- Description: after `mx_usart2_uart_init()` the USART has `UE = 0`; the HAL enables it only around its
+  own transfers. Register-level use (interrupt RX ring buffer) sees a dead peripheral.
+- Workaround: `console_init()` sets `UE | TE | RE` itself.
+- Reported to ST: no
+
+## IV-ERR-002 — HAL2 AES: `*_SetConfig()` resets the data-swapping setting
+- Component / version: HAL2 2.1.0, `stm32c5xx_hal_aes.c` (AES and SAES instances)
+- Status: confirmed
+- Found: 2026-11-23, AES-256-GCM known-answer test failed; every 32-bit word of ciphertext and tag was
+  byte-reversed.
+- Description: `HAL_AES_SetDataSwapping(BYTE)` called **before** `HAL_AES_GCM_GMAC_SetConfig()` /
+  `HAL_AES_ECB_SetConfig()` has no effect — the configuration call rewrites `CR.DATATYPE`. The header
+  comments only say data must be swapped, not that the order of calls matters.
+- Workaround: `app/crypto/crypto.c` sets swapping after the algorithm config and the key.
+- Reported to ST: no
+
+## IV-ERR-003 — CubeMX2: DMA channel for SPI1 TX generated with a hardware trigger (COMP1)
+- Component / version: STM32CubeMX2 1.2.0, LPDMA1 CH0 for SPI1_TX
+- Status: suspected (we do not know whether it was a default or a click in the UI)
+- Found: 2026-11-23, review of the first generation: `HAL_LPDMA1_TRIGGER_COMP1_OUT`, single burst.
+- Description: with that trigger every burst waits for COMP1, which the project does not use, so the
+  transfer would never run.
+- Workaround: user set Trigger = none and regenerated; the e-paper driver also detects a set trigger
+  (`LPDMA1_CH0->CTR2.TRIGPOL`) and falls back to blocking SPI.
+- Reported to ST: no
+
+## IV-ERR-004 — CubeMX2: CCB is mutually exclusive with HASH, SAES, RNG and PKA
+- Component / version: STM32CubeMX2 1.2.0
+- Status: by design (tool message), but not explained in RM0522 / AN6205
+- Found: 2026-11-23, CubeMX2 configuration errors when enabling CCB with the other crypto blocks.
+- Description: the CCB driver takes ownership of PKA + SAES + RNG, so CubeMX2 refuses the combination.
+  A project that needs the blocks directly and the CCB later (FIDO2) cannot express that in CubeMX2.
+- Workaround: CCB off; to be revisited for FIDO2.
+- Reported to ST: no
+
+## IV-ERR-005 — CubeMX2: no visible switch for the HAL FLASH program/erase features
+- Component / version: STM32CubeMX2 1.2.0, `USE_HAL_FLASH_PROGRAM_BY_ADDR`, `USE_HAL_FLASH_ERASE_PAGE`
+- Status: suspected (UI not found by the user; may exist somewhere)
+- Found: 2026-11-23, while preparing the vault flash driver.
+- Description: the generated `stm32c5xx_hal_conf.h` has the program/erase features at 0 and the user could
+  not find where to enable them (a "Flash" item exists but shows no such options).
+- Workaround: `app/storage/nvm.c` uses the LL layer (register level).
+- Reported to ST: no
+
+## IV-ERR-006 — CubeMX2 template: 1 KB stack
+- Component / version: STM32CubeMX2 1.2.0, `user_modifiable/Device/STM32C5A3ZGT6/stm32c5a3xg_flash.ld`
+- Status: confirmed (value), judgement: too small for HAL2 crypto + printf
+- Found: 2026-11-23, first crypto self-test: Cortex-M33 stack-limit fault (CFSR.STKOF) → HardFault →
+  lockup.
+- Description: `STACK_SIZE = 0x400` by default; a few HAL2 calls with local buffers and one
+  `vsnprintf` exceed it.
+- Workaround: `STACK_SIZE = 0x2000`. Note: the generated CMake does not relink when the .ld changes
+  (delete the .elf).
+- Reported to ST: no
+
+## IV-ERR-007 — CubeMX2 USB init: EP0 IN buffer placed inside the buffer descriptor table
+- Component / version: STM32CubeMX2 1.2.0, generated `mx_usb_drd_fs.c`
+- Status: suspected (harmless for us)
+- Found: 2026-11-23, code review: `HAL_PCD_PMAConfig(…, 0x80, HAL_PCD_SNG_BUF, 0x20)`.
+- Description: the USB DRD buffer descriptor table occupies PMA 0x00–0x3F for 8 endpoints (8 bytes each);
+  a buffer at 0x20 overlaps the descriptors of endpoints 4–7. Fine for a 1–3-endpoint example, wrong
+  for composite devices.
+- Workaround: our stack re-configures the PMA on every bus reset (buffers from 0x40).
+- Reported to ST: no
+
+## IV-ERR-008 — SWD cannot read some registers/areas the CPU can read
+- Component / version: STM32CubeProgrammer 2.23.0 over STLINK-V3EC, HOTPLUG mode
+- Status: suspected (may be access-attribute related)
+- Found: 2026-11-23, while checking boot options.
+- Description: `-r32 0x40022050` (FLASH_OPTSR_CUR) and `-r32 0x0BF80000` (system memory) fail with
+  "failed to read", while firmware reads `FLASH->OPTSR_CUR` normally. `FLASH_ACR` at 0x40022000 is readable.
+- Workaround: read the option status from firmware (`dfu` console command).
+- Reported to ST: no
+
+## IV-ERR-009 — ROM bootloader (USB DFU) entry/exit loses the RTC calendar
+- Component / version: ROM bootloader USB DFU V3.0 (AN2606 STM32C5A3xx)
+- Status: suspected (AN2606 says the bootloader resets RCC/PWR resources; the backup domain is not mentioned)
+- Found: 2026-11-23, after `flash-usb` the RTC reported "not set".
+- Workaround: `tools/build_flash.sh flash-usb` re-syncs the clock over the companion link.
+- Reported to ST: no
+
+## IV-ERR-010 — HAL2 AES (GCM): last partial 32-bit word processed with bytes past the buffer
+- Component / version: HAL2 2.1.0, `stm32c5xx_hal_aes.c`, AES instance, GCM, byte swapping
+- Status: confirmed
+- Found: 2026-11-23, vault records of 22/23 bytes failed authentication while 20/52 bytes worked.
+- Description: with a data length that is not a multiple of 4, `HAL_AES_Encrypt/Decrypt` read (and write)
+  the final word in full, so up to 3 bytes after the end of the input/output buffers enter the
+  computation (in our record layout: the tag bytes after the ciphertext). Encryption and decryption see
+  different "padding" bytes and the GCM tag does not match. Lengths that are multiples of 4 work.
+- Workaround: `crypto.c` copies the data into a work buffer zero-padded to 16 bytes; self-test
+  "AES-256-GCM odd lengths 0..23" puts dirty bytes after the buffers. Also: with len = 0 the
+  `HAL_AES_Encrypt/Decrypt` call is still required, otherwise `HAL_AES_GCM_GenerateAuthTAG` fails.
+- Reported to ST: no
+
+## IV-ERR-011 — RNG seed errors occur sporadically; HAL2 stays in error state until recovered
+- Component / version: STM32C5A3 rev Z RNG (NIST candidate config, kernel clock CK48 = HSE 48 MHz),
+  HAL2 2.1.0 `HAL_RNG_GenerateRandomNumber`
+- Status: confirmed (behaviour); frequency observation
+- Found: 2026-11-23, vault stress test: rare "crypto error" on record writes (nonce generation).
+  `RNG_SR = 0x54` (SECS + SEIS set), HAL status `HAL_ERROR`; 11 seed errors in the first ~1.4 MB of
+  random data after a boot, none in the next ~2.8 MB.
+- Description: ES0677 RNG1_ES_2 mentions continuous seed errors under specific conditions; we see
+  sporadic ones at room temperature on USB power. The HAL returns HAL_ERROR, disables the RNG and sets its
+  state to ERROR; it does not run the recovery itself, so callers that only check for HAL_OK fail.
+- Workaround: `crypto_random()` calls `HAL_RNG_RecoverSeedError()` and retries (4 attempts), counts
+  errors (`stress` output). All 11 errors recovered; 2700 vault updates without a failure.
+- Reported to ST: no
+
+## Not ST (kept here for reference)
+
+- WeAct 2.9" B/W/R e-paper: the vendor's black/white partial-refresh LUT erases red pixels on the B/W/R
+  panel — fixed with our own LUT (`EPD_LUT_KEEP`).
+- STM32CubeProgrammer `-coreReg` halts the core and leaves it halted (behaves as documented for a debugger,
+  but surprising in HOTPLUG mode).

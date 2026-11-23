@@ -1,0 +1,56 @@
+/* Vault key management: creation, PIN unlock with a persistent attempt
+ * counter, lock, wipe. Design: firmware/VAULT_DESIGN.md §2–4.
+ *
+ *   K_pin = SAES-ECB[DHUK]( SHA-256(salt || PIN || "InkVault PIN v1") )
+ *   state = AES-256-GCM(K_pin, VK), AAD = "IVS1" || version || salt
+ *
+ * The PIN is 6 hex symbols (0-9, A-F; case-insensitive on input). After
+ * VAULT_MAX_ATTEMPTS consecutive wrong PINs the whole bank 2 is erased.
+ * The failure counter is written to flash BEFORE a PIN is checked. */
+#ifndef VAULT_H
+#define VAULT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define VAULT_PIN_LEN       6u
+#define VAULT_MAX_ATTEMPTS  3u
+#define VAULT_KEY_LEN       32u
+
+typedef enum {
+  VAULT_NONE = 0,     /* no vault on the device */
+  VAULT_LOCKED,
+  VAULT_UNLOCKED,
+} vault_state_t;
+
+typedef enum {
+  VAULT_OK = 0,
+  VAULT_ERR_PIN_FORMAT,   /* not 6 hex symbols */
+  VAULT_ERR_BAD_PIN,      /* wrong PIN, attempts remain */
+  VAULT_ERR_WIPED,        /* wrong PIN, last attempt: vault erased */
+  VAULT_ERR_STATE,        /* operation not allowed in this state */
+  VAULT_ERR_FLASH,
+  VAULT_ERR_CRYPTO,       /* RNG/SAES/AES failure or self-test failed */
+} vault_result_t;
+
+/* Scan the state pages; call once at boot (after the crypto self-test). */
+void vault_init(bool crypto_ok);
+vault_state_t vault_state(void);
+uint8_t vault_attempts_left(void);
+uint32_t vault_state_seq(void);
+
+/* Create a new vault (only when there is none). Erases bank 2 first. */
+vault_result_t vault_create(const char *pin);
+vault_result_t vault_unlock(const char *pin);
+void vault_lock(void);
+/* Erase bank 2 completely and forget the key. */
+vault_result_t vault_wipe(void);
+/* Re-wrap the vault key under a new PIN (vault must be unlocked). */
+vault_result_t vault_change_pin(const char *new_pin);
+/* Vault key while unlocked, else NULL. */
+const uint8_t *vault_key(void);
+
+const char *vault_result_name(vault_result_t r);
+const char *vault_state_name(vault_state_t s);
+
+#endif /* VAULT_H */

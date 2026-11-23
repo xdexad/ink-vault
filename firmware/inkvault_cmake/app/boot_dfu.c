@@ -1,0 +1,43 @@
+/* See boot_dfu.h. Reads option bytes, never writes them. */
+#include "boot_dfu.h"
+
+#include "main.h"
+#include "usb.h"
+
+void boot_get_info(boot_info_t *info)
+{
+  uint32_t opt = FLASH->OPTSR_CUR;
+  info->boot_sel_pin = (opt & FLASH_OPTSR_CUR_BOOT_SEL_Msk) != 0u;
+  info->boot0_bit = (opt & FLASH_OPTSR_CUR_BOOT0_Msk) != 0u;
+  info->rdp_level = (uint8_t)((opt & FLASH_OPTSR_CUR_RDP_LEVEL_Msk) >> FLASH_OPTSR_CUR_RDP_LEVEL_Pos);
+  info->empty = (FLASH->ACR & FLASH_ACR_EMPTY_Msk) != 0u;
+}
+
+bool boot_dfu_possible(void)
+{
+  boot_info_t b;
+  boot_get_info(&b);
+  return !b.boot_sel_pin && !b.boot0_bit;
+}
+
+void boot_clear_empty(void)
+{
+  if (FLASH->ACR & FLASH_ACR_EMPTY_Msk) {
+    FLASH->ACR &= ~FLASH_ACR_EMPTY_Msk;   /* runtime bit, not an option byte */
+  }
+}
+
+void boot_enter_dfu(void)
+{
+#if INKVAULT_DFU_ENTRY
+  if (!boot_dfu_possible()) {
+    return;
+  }
+  usb_stop();                 /* host sees an unplug before the bootloader appears */
+  HAL_Delay(100);
+  __disable_irq();
+  FLASH->ACR |= FLASH_ACR_EMPTY_Msk;
+  __DSB();
+  NVIC_SystemReset();
+#endif
+}

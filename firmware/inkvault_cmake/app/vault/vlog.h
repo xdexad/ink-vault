@@ -1,0 +1,81 @@
+/* Encrypted record log of the vault (firmware/VAULT_DESIGN.md §5).
+ *
+ * Bank-2 pages 2..63. A record is
+ *
+ *   16 B  header   magic "IVR1", seq u32, id u16, type u8, flags u8, len u16, reserved u16
+ *   12 B  nonce  ┐
+ *  len B  ciphertext (AES-256-GCM with the vault key, AAD = header)   padded to 16 B
+ *   16 B  tag    ┘
+ *   16 B  commit   magic "DONE", seq u32, CRC-32(header + body), reserved
+ *
+ * written once and never modified. The newest seq of an id wins; a record
+ * with VLOG_FLAG_DELETED is a tombstone. Ids are reused lowest-first, so
+ * tombstones disappear when their id is used again.
+ *
+ * Garbage collection copies the current records of the page with the most
+ * stale bytes verbatim (no decryption, works while locked) to a spare erased
+ * page, then erases that page. One erased page is always kept in reserve.
+ * Interrupted copies leave duplicates with the same seq, which are harmless.
+ *
+ * Plaintext metadata (id, type, length, seq) is visible in a flash dump;
+ * titles, user names, passwords etc. are inside the ciphertext. */
+#ifndef VLOG_H
+#define VLOG_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define VLOG_MAX_IDS      512u    /* ids 1..511 */
+#define VLOG_MAX_DATA     4000u   /* plaintext bytes per record */
+
+#define VLOG_FLAG_DELETED 0x01u
+
+typedef enum {
+  VLOG_OK = 0,
+  VLOG_ERR_LOCKED,     /* needs the vault key */
+  VLOG_ERR_NOT_FOUND,
+  VLOG_ERR_FULL,       /* no space even after garbage collection */
+  VLOG_ERR_TOO_BIG,
+  VLOG_ERR_FLASH,
+  VLOG_ERR_CRYPTO,     /* RNG / AES error while writing */
+  VLOG_ERR_IDS,        /* no free id */
+  VLOG_ERR_AUTH,       /* record failed authentication (wrong key / tampered) */
+} vlog_result_t;
+
+typedef struct {
+  uint32_t records;        /* current (live) records */
+  uint32_t tombstones;
+  uint32_t live_bytes;
+  uint32_t stale_bytes;
+  uint32_t free_bytes;     /* in partially used + erased pages */
+  uint32_t erased_pages;
+  uint32_t gc_runs;
+  uint32_t seq;            /* last record seq */
+  uint32_t bad_records;    /* torn / corrupt records seen by the scan */
+} vlog_stats_t;
+
+/* Rebuild the RAM index from flash (boot, after create/wipe). */
+void vlog_scan(void);
+/* Forget everything (after vault wipe). */
+void vlog_reset(void);
+
+/* Allocate the lowest unused id (0 if none). */
+uint16_t vlog_new_id(void);
+bool vlog_exists(uint16_t id, uint8_t *type, uint16_t *len);
+/* Write a new version of id (vault must be unlocked). */
+vlog_result_t vlog_put(uint16_t id, uint8_t type, const void *data, uint16_t len);
+/* Decrypt the current version of id into buf (max bytes); *len = size. */
+vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *buf, uint16_t max, uint16_t *len);
+vlog_result_t vlog_delete(uint16_t id);
+/* Iterate current records: returns the next id > after, 0 at the end. */
+uint16_t vlog_next(uint16_t after);
+/* Force one garbage collection round (test). */
+vlog_result_t vlog_gc(void);
+
+void vlog_get_stats(vlog_stats_t *st);
+uint32_t vlog_debug_offset(uint16_t id);
+void vlog_debug_dump(uint16_t id, void (*print)(const char *fmt, ...));
+const char *vlog_result_name(vlog_result_t r);
+
+#endif /* VLOG_H */

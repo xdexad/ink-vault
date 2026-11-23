@@ -7,6 +7,7 @@ Prototype of the companion tool and a test client for the protocol.
   inkvault_link.py ping [--count N]   round trips with random payloads, timing
   inkvault_link.py time               device clock vs host clock
   inkvault_link.py time sync          set the device clock from the host (UTC)
+  inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (dev builds)
   inkvault_link.py --port /dev/ttyACM1 ...   use an explicit port
 
 The port is found by VID:PID 1209:0001 and USB interface 1 ("InkVault Companion").
@@ -23,7 +24,7 @@ from serial.tools import list_ports
 VID, PID = 0x1209, 0x0001
 LINK_INTERFACE = 1
 
-CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME = 0x01, 0x02, 0x03, 0x04
+CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
 STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "denied",
           5: "bad value", 6: "busy"}
 
@@ -145,6 +146,7 @@ def main():
     p_ping.add_argument("--count", type=int, default=20)
     p_time = sub.add_parser("time")
     p_time.add_argument("action", nargs="?", choices=["sync"])
+    sub.add_parser("dfu")
     a = ap.parse_args()
 
     link = Link(a.port)
@@ -162,6 +164,9 @@ def main():
                     raise LinkError("ping payload mismatch")
             dt = time.time() - t0
             print("%d pings OK, %.2f ms per round trip" % (a.count, 1000.0 * dt / a.count))
+        elif a.cmd == "dfu":
+            link.request(CMD_ENTER_DFU)
+            print("device reboots into the ROM DFU bootloader (USB 0483:df11)")
         elif a.cmd == "time":
             if a.action == "sync":
                 # Set at a whole second: the RTC restarts its sub-second counter.
