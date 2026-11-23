@@ -7,4 +7,10 @@ OUT="${TMPDIR:-/tmp}/inkvault_host_tests"
 mkdir -p "$OUT"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub" -I"$APP/usb" \
   "$HERE/test_usb.c" "$APP/usb/usb_keymap.c" "$APP/usb/usb_desc.c" -o "$OUT/test_usb"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
+  "$HERE/test_link.c" "$APP/link/cobs.c" -o "$OUT/test_link"
+"$OUT/test_link"
 "$OUT/test_usb"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
+  "$HERE/test_link.c" "$APP/link/cobs.c" -o "$OUT/test_link"
+"$OUT/test_link"

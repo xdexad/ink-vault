@@ -21,7 +21,11 @@ static volatile uint32_t rx_tail;        /* written by main loop */
 static volatile uint32_t rx_overruns;
 
 static char line[LINE_MAX];
+static char raw_line[LINE_MAX];   /* untokenised copy for console_rest() */
 static uint32_t line_len;
+
+static console_aux_read_fn aux_read;
+static console_aux_write_fn aux_write;
 
 static const console_cmd_t *cmd_table;
 static uint32_t cmd_count;
@@ -63,10 +67,19 @@ void console_init(const console_cmd_t *cmds, uint32_t count)
   NVIC_EnableIRQ(USART2_IRQn);
 }
 
+void console_set_aux(console_aux_read_fn rd, console_aux_write_fn wr)
+{
+  aux_read = rd;
+  aux_write = wr;
+}
+
 void console_putc(char c)
 {
   if (c == '\n') {
     console_putc('\r');
+  }
+  if (aux_write != NULL) {
+    (void)aux_write((const uint8_t *)&c, 1);   /* non-blocking, drops when full */
   }
   while ((USART2->ISR & USART_ISR_TXE) == 0u) {
   }
@@ -90,6 +103,15 @@ void console_printf(const char *fmt, ...)
   console_puts(buf);
 }
 
+const char *console_rest(void)
+{
+  const char *p = raw_line;
+  while (*p == ' ') p++;
+  while (*p && *p != ' ') p++;   /* command name */
+  if (*p == ' ') p++;            /* one separator */
+  return p;
+}
+
 void console_print_help(void)
 {
   console_puts("Commands:\n");
@@ -110,6 +132,7 @@ static void run_line(void)
   char *p = line;
 
   line[line_len] = '\0';
+  memcpy(raw_line, line, line_len + 1u);
   while (*p && argc < (int)ARGV_MAX) {
     while (*p == ' ') {
       *p++ = '\0';
@@ -143,13 +166,25 @@ void console_poll(void)
     console_printf("\n[console] RX overrun (%lu)\n", (unsigned long)reported_overruns);
   }
 
-  while (rx_tail != rx_head) {
-    char c = (char)rx_buf[rx_tail];
-    rx_tail = (rx_tail + 1u) & (RX_BUF_SIZE - 1u);
+  for (;;) {
+    char c;
+    if (rx_tail != rx_head) {
+      c = (char)rx_buf[rx_tail];
+      rx_tail = (rx_tail + 1u) & (RX_BUF_SIZE - 1u);
+    } else {
+      uint8_t b;
+      if (aux_read == NULL || aux_read(&b, 1) == 0u) {
+        break;
+      }
+      c = (char)b;
+    }
 
     if (c == '\r' || c == '\n') {
       console_putc('\n');
       run_line();
+      /* Lines may carry secrets (e.g. 'type'): wipe them. */
+      memset(line, 0, sizeof(line));
+      memset(raw_line, 0, sizeof(raw_line));
       line_len = 0;
       prompt();
     } else if (c == '\b' || c == 0x7F) {

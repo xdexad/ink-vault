@@ -29,13 +29,13 @@ extern "C" {
 /* Exported types ------------------------------------------------------------*/
 /* Exported constants --------------------------------------------------------*/
 
-/** Primary aliases for SPI1_SCK pin */
-#define PA5_PORT                              HAL_GPIOA
-#define PA5_PIN                               HAL_GPIO_PIN_5
-
 /** Primary aliases for SPI1_MOSI pin */
 #define PA7_PORT                              HAL_GPIOA
 #define PA7_PIN                               HAL_GPIO_PIN_7
+
+/** Primary aliases for SPI1_SCK pin */
+#define PA5_PORT                              HAL_GPIOA
+#define PA5_PIN                               HAL_GPIO_PIN_5
 
 /* Exported macros -----------------------------------------------------------*/
 /* Exported variables --------------------------------------------------------*/
@@ -60,6 +60,16 @@ void mx_spi1_deinit(void);
   * @retval Pointer on the SPI1 Handle
   */
 hal_spi_handle_t *mx_spi1_gethandle(void);
+
+/******************************************************************************/
+/*                      LPDMA1 channel0 global interrupt                      */
+/******************************************************************************/
+void LPDMA1_CH0_IRQHandler(void);
+
+/******************************************************************************/
+/*                           SPI1 global interrupt                            */
+/******************************************************************************/
+void SPI1_IRQHandler(void);
 
 #ifdef __cplusplus
 }

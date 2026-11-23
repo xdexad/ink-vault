@@ -66,6 +66,8 @@ epd_status_t epd_refresh_start(const uint8_t *bw, const uint8_t *red, epd_refres
 bool epd_is_busy(void);
 /* Last asynchronous error (EPD_OK if none); clears it. */
 epd_status_t epd_take_error(void);
+/* True if frames are streamed by LPDMA (false: blocking SPI fallback). */
+bool epd_dma_enabled(void);
 /* Raw BUSY pin level (true = high). */
 bool epd_busy_pin(void);
 /* Select the PARTIAL waveform (loaded before the next PARTIAL refresh). */

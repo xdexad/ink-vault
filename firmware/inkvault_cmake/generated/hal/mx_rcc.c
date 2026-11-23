@@ -111,6 +111,14 @@ system_status_t mx_rcc_peripherals_clock_config(void)
     SPI1
   */
 
+  /* Peripherals using HSE (48 MHz):
+    USB_DRD_FS
+    RNG
+    SAES
+    PKA
+  */
+  /* HSE already enabled inside mx_rcc_init() */
+
   /* Peripherals using LSE (32.768 kHz):
     RTC
   */

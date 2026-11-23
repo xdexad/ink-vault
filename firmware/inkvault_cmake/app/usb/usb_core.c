@@ -134,6 +134,15 @@ void usb_ep_stall(uint8_t ep_addr)
   usb_unlock();
 }
 
+bool usb_ep_is_halted(uint8_t ep_addr)
+{
+  uint8_t n = ep_addr & 0x7Fu;
+  if (n >= USB_MAX_EP) {
+    return false;
+  }
+  return (ep_addr & USB_EP_IN) ? halted_in[n] : halted_out[n];
+}
+
 /* ------------------------------------------------------------------ */
 /* Configuration                                                       */
 

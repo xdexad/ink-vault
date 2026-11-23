@@ -4,7 +4,10 @@
  *   IF 0     HID boot keyboard        EP 0x81 IN  interrupt 8 B
  *   IF 1+2   CDC ACM (companion link) EP 0x82 IN  interrupt 8 B (notifications)
  *                                     EP 0x03 OUT / 0x83 IN bulk 64 B
- * Planned: IF 3 MSC (EP 0x04/0x84 bulk), IF 4 FIDO2 HID (EP 0x05/0x85).
+ *   IF 3     MSC bulk-only (drive)    EP 0x04 OUT / 0x84 IN bulk 64 B
+ *   IF 4+5   CDC ACM (debug console)  EP 0x85 IN  interrupt 8 B
+ *                                     EP 0x06 OUT / 0x86 IN bulk 64 B
+ * Planned: FIDO2 HID (EP 0x07/0x87).
  * Changing the interface layout: bump USB_BCD_DEVICE so that Windows does
  * not reuse cached driver bindings. */
 #ifndef USB_DESC_H
@@ -18,24 +21,33 @@
  * requested from pid.codes (open-source projects) before publication. */
 #define USB_VID            0x1209u
 #define USB_PID            0x0001u
-#define USB_BCD_DEVICE     0x0040u   /* firmware 0.4 */
+#define USB_BCD_DEVICE     0x0051u   /* 0.5.1: + MSC, + console CDC */
 
 /* Interfaces */
 #define USB_IF_KBD         0u
 #define USB_IF_CDC_COMM    1u
 #define USB_IF_CDC_DATA    2u
-#define USB_IF_COUNT       3u
+#define USB_IF_MSC         3u
+#define USB_IF_CON_COMM    4u
+#define USB_IF_CON_DATA    5u
+#define USB_IF_COUNT       6u
 
 /* Endpoints */
 #define USB_EP_KBD_IN      0x81u
 #define USB_EP_CDC_NOTIFY  0x82u
 #define USB_EP_CDC_OUT     0x03u
 #define USB_EP_CDC_IN      0x83u
+#define USB_EP_MSC_OUT     0x04u
+#define USB_EP_MSC_IN      0x84u
+#define USB_EP_CON_NOTIFY  0x85u
+#define USB_EP_CON_OUT     0x06u
+#define USB_EP_CON_IN      0x86u
 
 #define USB_KBD_EP_SIZE    8u
 #define USB_KBD_INTERVAL   5u      /* ms */
 #define USB_CDC_NOTIFY_SIZE 8u
 #define USB_CDC_EP_SIZE    64u
+#define USB_MSC_EP_SIZE    64u
 
 /* Strings */
 #define USB_STR_LANGID     0u
@@ -44,6 +56,8 @@
 #define USB_STR_SERIAL     3u
 #define USB_STR_KBD        4u
 #define USB_STR_CDC        5u
+#define USB_STR_MSC        6u
+#define USB_STR_CON        7u
 
 const uint8_t *usb_desc_device(uint16_t *len);
 const uint8_t *usb_desc_config(uint16_t *len);

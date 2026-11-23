@@ -25,12 +25,24 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/fonts.c
   app/gfx.c
   app/leds.c
+  app/link/cobs.c
+  app/link/link.c
+  app/ramdisk.c
   app/rtc_clock.c
+  app/usb/usb_cdc.c
+  app/usb/usb_core.c
+  app/usb/usb_desc.c
+  app/usb/usb_kbd.c
+  app/usb/usb_keymap.c
+  app/usb/usb_msc.c
+  app/usb/usb_port.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional include directories here
   app
+  app/usb
+  app/link
 )
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC

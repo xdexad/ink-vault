@@ -62,13 +62,36 @@ interrupts **not** needed for now (polling).
 | **AES** | ECB/CBC, CTR, **GCM/GMAC** | vault record encryption (AES-GCM) |
 | **SAES** | enabled (same AES HAL; key select **DHUK**, wrapped key mode allowed) | wrapping the vault key with the device-unique key |
 | **PKA** | enabled | ECDSA/ECDH (SSH agent, FIDO2 later) |
-| **CCB** | enabled | PKA key protection for FIDO2 (stretch goal) |
+| ~~CCB~~ | **leave disabled** (see review below) | — |
 
 Expected in `stm32c5xx_hal_conf.h`: `USE_HAL_RNG_MODULE`, `USE_HAL_HASH_MODULE`,
 `USE_HAL_AES_MODULE`, `USE_HAL_PKA_MODULE`, `USE_HAL_CCB_MODULE` = 1, plus the algorithm switches
 (`USE_HAL_AES_GCM_GMAC_ALGO`, `USE_HAL_AES_CTR_ALGO`, `USE_HAL_AES_ECB_CBC_ALGO`, HASH HMAC).
 
-## 5. Generate and hand over
+## 5. Review of the first generation (2026-11-23)
+
+Checked by the agent: CK48 = HSE ✓, USB device without middleware ✓ (handle
+`mx_usb_drd_fs_device_gethandle()`, IRQ handler generated), RNG/HASH/AES/SAES/PKA initialised ✓,
+SPI1 TX linked to LPDMA1 CH0 ✓, app hooks in `main.c` / `CMakeLists.txt` untouched ✓.
+CubeMX2 **does** generate IRQ handlers for USB, LPDMA1 CH0 and SPI1 in this version.
+
+Still to fix in CubeMX2:
+
+| Item | Found | Needed |
+|---|---|---|
+| LPDMA1 CH0 trigger | `HAL_LPDMA1_TRIGGER_COMP1_OUT`, single burst, rising edge | **Trigger: none / disabled.** With a trigger every burst waits for COMP1, which is not used, so the transfer would never run. Until fixed, the firmware detects it and sends frames with blocking SPI. |
+| AES algorithms | only ECB/CBC | also **CTR** and **GCM/GMAC** (`USE_HAL_AES_CTR_ALGO`, `USE_HAL_AES_GCM_GMAC_ALGO`) for vault records |
+
+Accepted as generated: NVIC priorities 0 for USB, LPDMA1 CH0 and SPI1 (instead of 6/7) — fine,
+no nesting problems; SAES gets a zero 128-bit software key at init — unused, the vault will use
+DHUK; RNG/SAES/PKA kernel clock = CK48 (HSE 48 MHz).
+
+**CCB** is mutually exclusive in CubeMX2 with HASH, SAES, RNG and PKA: the CCB driver takes
+exclusive ownership of PKA + SAES + RNG to run protected ECDSA/RSA with keys that never exist in
+clear. We need direct HASH/SAES/RNG/PKA now, so CCB stays off; it is only relevant for the FIDO2
+stretch goal and will be revisited then.
+
+## 6. Generate and hand over
 
 1. Generate the code (CMake project, same location `firmware/inkvault_cmake`).
 2. Tell the agent. It will diff `generated/`, check clocks/pins/IRQs, re-add the app hooks if the

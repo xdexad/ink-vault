@@ -343,10 +343,12 @@
       <description>STMicroelectronics HAL CORE, GPIO and DMA Init dependencies</description>
       <require condition="CMSIS Core"/>
       <require Cclass="Device" Cgroup="STM32 HAL" Csub="GPIO"/>
+      <require Cclass="Device" Cgroup="STM32 HAL" Csub="DMA"/>
     </condition>
     <condition id="HAL CORE DMA Init">
       <description>STMicroelectronics HAL CORE and DMA Init dependencies</description>
       <require condition="CMSIS Core"/>
+      <require Cclass="Device" Cgroup="STM32 HAL" Csub="DMA"/>
     </condition>
     <condition id="HAL CORE Init and CRC">
       <description>STMicroelectronics HAL CRC Init dependencies</description>
@@ -424,7 +426,7 @@
       <description>STMicroelectronics HAL PKA Init dependencies</description>
       <require condition="CMSIS Core"/>
       <require condition="HAL System Init"/>
-      <require Cclass="Device" Cgroup="STM32 LL" Csub="PKA"/>
+      <require Cclass="Device" Cgroup="STM32 HAL" Csub="PKA"/>
     </condition>
     <condition id="HAL CORE GPIO Init and SMBUS">
       <description>STMicroelectronics HAL SMBUS Init dependencies</description>
@@ -460,13 +462,13 @@
     <condition id="HAL CORE Init and RNG">
       <description>STMicroelectronics HAL RNG Init dependencies</description>
       <require condition="CMSIS Core"/>
-      <require Cclass="Device" Cgroup="STM32 LL" Csub="RNG"/>
+      <require Cclass="Device" Cgroup="STM32 HAL" Csub="RNG"/>
     </condition>
     <condition id="HAL CORE DMA Init and AES">
       <description>STMicroelectronics HAL AES Init dependencies</description>
       <require condition="HAL CORE DMA Init"/>
       <require condition="HAL System Init"/>
-      <require Cclass="Device" Cgroup="STM32 LL" Csub="AES"/>
+      <require Cclass="Device" Cgroup="STM32 HAL" Csub="AES"/>
     </condition>
     <condition id="HAL CORE Init and FLASH">
       <description>STMicroelectronics HAL FLASH Init dependencies</description>
@@ -554,6 +556,15 @@
     </condition>
   </conditions>
   <components>
+    <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="AES"   Cversion="2.1.0" condition="HAL CORE DMA Init and AES">
+      <description>TO BE DEFINED</description>
+      <files>
+        <file category="source" name="mx_aes.c" />
+        <file category="header" name="mx_aes.h" />
+        <file category="source" name="mx_saes.c" />
+        <file category="header" name="mx_saes.h" />
+      </files>
+    </component>
     <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="CORE"   Cversion="2.1.0" condition="HAL Generated code">
       <description>TO BE DEFINED</description>
       <files>
@@ -582,11 +593,32 @@
         <file category="header" name="mx_gpio_default.h" />
       </files>
     </component>
+    <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="HASH"   Cversion="2.1.0" condition="HAL CORE DMA Init and HASH">
+      <description>TO BE DEFINED</description>
+      <files>
+        <file category="source" name="mx_hash.c" />
+        <file category="header" name="mx_hash.h" />
+      </files>
+    </component>
     <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="ICACHE"   Cversion="2.1.0" condition="HAL CORE Init and ICACHE">
       <description>TO BE DEFINED</description>
       <files>
         <file category="source" name="mx_icache.c" />
         <file category="header" name="mx_icache.h" />
+      </files>
+    </component>
+    <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="PCD"   Cversion="2.1.0" condition="HAL CORE GPIO Init and PCD">
+      <description>TO BE DEFINED</description>
+      <files>
+        <file category="source" name="mx_usb_drd_fs.c" />
+        <file category="header" name="mx_usb_drd_fs.h" />
+      </files>
+    </component>
+    <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="PKA"   Cversion="2.1.0" condition="HAL CORE Init and PKA">
+      <description>TO BE DEFINED</description>
+      <files>
+        <file category="source" name="mx_pka.c" />
+        <file category="header" name="mx_pka.h" />
       </files>
     </component>
     <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="RCC"   Cversion="2.1.0" condition="HAL CORE Init GPIO and RCC">
@@ -597,6 +629,13 @@
       <files>
         <file category="source" name="mx_rcc.c" />
         <file category="header" name="mx_rcc.h" />
+      </files>
+    </component>
+    <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="RNG"   Cversion="2.1.0" condition="HAL CORE Init and RNG">
+      <description>TO BE DEFINED</description>
+      <files>
+        <file category="source" name="mx_rng.c" />
+        <file category="header" name="mx_rng.h" />
       </files>
     </component>
     <component generator="stm32c5xx_hal_mx2codegen" Cclass="Device" Cgroup="STM32CubeMX2 Config" Csub="RTC"   Cversion="2.1.0" condition="HAL CORE GPIO Init and RTC">

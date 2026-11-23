@@ -1,8 +1,10 @@
 /* UART console on USART2 (ST-LINK VCP, PA2/PA3, 115200 8N1).
- * RX is interrupt driven into a ring buffer, TX is blocking. */
+ * RX is interrupt driven into a ring buffer, TX is blocking.
+ * An auxiliary channel (USB CDC) can mirror the console, see console_set_aux(). */
 #ifndef CONSOLE_H
 #define CONSOLE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 typedef void (*console_cmd_fn)(int argc, char **argv);
@@ -21,5 +23,14 @@ void console_putc(char c);
 void console_puts(const char *s);
 void console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void console_print_help(void);
+/* Inside a command: the untokenised text after the command name and one
+ * space (keeps repeated spaces; not limited by the argv count). */
+const char *console_rest(void);
+
+/* Optional second channel (e.g. USB CDC): output is mirrored to it and its
+ * input is handled like UART input. Pass NULLs to detach. */
+typedef size_t (*console_aux_read_fn)(uint8_t *buf, size_t max);
+typedef size_t (*console_aux_write_fn)(const uint8_t *buf, size_t len);
+void console_set_aux(console_aux_read_fn rd, console_aux_write_fn wr);
 
 #endif /* CONSOLE_H */

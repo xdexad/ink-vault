@@ -114,15 +114,15 @@ extern "C" {
   * @{
   */
 /* ########################## HAL_AES Config #################################### */
-#define USE_HAL_AES_MODULE                      0U
+#define USE_HAL_AES_MODULE                      1U
 #define USE_HAL_AES_CLK_ENABLE_MODEL            HAL_CLK_ENABLE_NO
 #define USE_HAL_AES_REGISTER_CALLBACKS          0U
 #define USE_HAL_AES_USER_DATA                   0U
 #define USE_HAL_AES_GET_LAST_ERRORS             0U
 #define USE_HAL_AES_DMA                         0U
-#define USE_HAL_AES_ECB_CBC_ALGO                0U
+#define USE_HAL_AES_ECB_CBC_ALGO                1U
 #define USE_HAL_AES_CTR_ALGO                    0U
-#define USE_HAL_AES_GCM_GMAC_ALGO               0U
+#define USE_HAL_AES_GCM_GMAC_ALGO               1U
 #define USE_HAL_AES_CCM_ALGO                    0U
 #define USE_HAL_AES_SUSPEND_RESUME              0U
 #define USE_HAL_AES_RNG_RECOVERY                1U
@@ -324,7 +324,7 @@ extern "C" {
   * @{
   */
 /* ########################## HAL_HASH Config ################################### */
-#define USE_HAL_HASH_MODULE                     0U
+#define USE_HAL_HASH_MODULE                     1U
 #define USE_HAL_HASH_CLK_ENABLE_MODEL           HAL_CLK_ENABLE_NO
 #define USE_HAL_HASH_REGISTER_CALLBACKS         0U
 #define USE_HAL_HASH_USER_DATA                  0U
@@ -455,7 +455,7 @@ extern "C" {
   * @{
   */
 /* ########################## HAL_PCD Config #################################### */
-#define USE_HAL_PCD_MODULE                      0U
+#define USE_HAL_PCD_MODULE                      1U
 #define USE_HAL_PCD_REGISTER_CALLBACKS          0U
 #define USE_HAL_PCD_USER_DATA                   0U
 #define USE_HAL_PCD_GET_LAST_ERRORS             0U
@@ -472,7 +472,7 @@ extern "C" {
   * @{
   */
 /* ########################## HAL_PKA Config #################################### */
-#define USE_HAL_PKA_MODULE                      0U
+#define USE_HAL_PKA_MODULE                      1U
 #define USE_HAL_PKA_CLK_ENABLE_MODEL            HAL_CLK_ENABLE_NO
 #define USE_HAL_PKA_REGISTER_CALLBACKS          0U
 #define USE_HAL_PKA_USER_DATA                   0U
@@ -516,7 +516,7 @@ extern "C" {
   * @{
   */
 /* ########################## HAL_RNG Config #################################### */
-#define USE_HAL_RNG_MODULE                      0U
+#define USE_HAL_RNG_MODULE                      1U
 #define USE_HAL_RNG_CLK_ENABLE_MODEL            HAL_CLK_ENABLE_NO
 #define USE_HAL_RNG_REGISTER_CALLBACKS          0U
 #define USE_HAL_RNG_USER_DATA                   0U
@@ -581,7 +581,7 @@ extern "C" {
 #define USE_HAL_SPI_REGISTER_CALLBACKS          0U
 #define USE_HAL_SPI_USER_DATA                   0U
 #define USE_HAL_SPI_GET_LAST_ERRORS             0U
-#define USE_HAL_SPI_DMA                         0U
+#define USE_HAL_SPI_DMA                         1U
 /* CRC FEATURE: Use to activate CRC feature inside HAL SPI Driver
  * Activated: CRC code is present inside driver
  * Deactivated: CRC code cleaned from driver

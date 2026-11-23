@@ -6,6 +6,9 @@
  *   be emulated from the console: press, long, double, chord.
  * - Status LEDs: blue heartbeat, red flashes on gestures; console 'led'.
  * - RTC on LSE (UTC), console 'time'.
+ * - USB composite device: HID keyboard ('type'), CDC "Companion" (binary
+ *   link protocol, app/link/), MSC drive (RAM disk) and CDC "Console", which
+ *   mirrors this console (development builds only).
  * - E-paper (portrait): soft-key labels in the four corners, red title.
  *   Button presses use a fast black/white PARTIAL refresh; a slow three-colour
  *   FULL refresh runs at boot, after many partials and after idle time.
@@ -21,11 +24,14 @@
 #include "epd_ssd1680.h"
 #include "gfx.h"
 #include "leds.h"
+#include "link.h"
 #include "main.h"
+#include "ramdisk.h"
 #include "rtc_clock.h"
+#include "usb.h"
 
 #define FW_NAME     "InkVault test"
-#define FW_VERSION  "0.4"
+#define FW_VERSION  "0.5.1"
 
 /* Default orientation: portrait, 90 deg clockwise from the first layout. */
 #define DEFAULT_ROTATION       3u
@@ -409,6 +415,7 @@ static void cmd_info(int argc, char **argv)
                  st.epd_ok ? "ok" : "ERROR", epd_busy_pin() ? "high" : "low", (unsigned long)st.full_count,
                  (unsigned long)st.partial_count, (unsigned long)st.partial_since_full,
                  (unsigned long)epd_last_refresh_ms(), st.auto_full ? "on" : "off");
+  console_printf("epd spi  %s\n", epd_dma_enabled() ? "LPDMA1 CH0" : "blocking (DMA channel has a HW trigger set in CubeMX2)");
   console_printf("loop     max %lu us since last 'info' (blocking check)\n",
                  (unsigned long)(st.loop_max_cycles / (HAL_RCC_GetSYSCLKFreq() / 1000000u)));
   st.loop_reset = true;   /* after this iteration, so 'info' itself is not counted */
@@ -693,6 +700,107 @@ static void cmd_reset(int argc, char **argv)
   NVIC_SystemReset();
 }
 
+static void cmd_usb(int argc, char **argv)
+{
+  if (argc > 1 && strcmp(argv[1], "stop") == 0) {
+    usb_stop();
+  } else if (argc > 1 && strcmp(argv[1], "start") == 0) {
+    if (!usb_start()) console_puts("usb start failed\n");
+  } else if (argc > 1) {
+    console_puts("usage: usb [start|stop]\n");
+    return;
+  }
+  usb_stats_t u;
+  usb_get_stats(&u);
+  console_printf("usb      %s, %s, addr %u, config %u%s\n", u.started ? "started" : "stopped",
+                 usb_is_configured() ? "CONFIGURED" : "not configured", u.address, u.config,
+                 u.suspended ? ", suspended" : "");
+  console_printf("events   resets %lu, setups %lu, stalls %lu, suspends %lu\n", (unsigned long)u.resets,
+                 (unsigned long)u.setups, (unsigned long)u.stalls, (unsigned long)u.suspends);
+  uint8_t leds = usb_kbd_host_leds();
+  console_printf("kbd      host LEDs num %s caps %s scroll %s, char delay %u ms, %s, skipped %lu\n",
+                 (leds & USB_KBD_LED_NUM) ? "on" : "off", (leds & USB_KBD_LED_CAPS) ? "on" : "off",
+                 (leds & USB_KBD_LED_SCROLL) ? "on" : "off", usb_kbd_get_char_delay(),
+                 usb_kbd_busy() ? "typing" : "idle", (unsigned long)usb_kbd_skipped());
+  link_stats_t ls;
+  link_get_stats(&ls);
+  console_printf("link     companion port %s, frames ok %lu, bad %lu, overflow %lu, dropped %lu\n",
+                 usb_cdc_connected(USB_CDC_LINK) ? "open" : "closed", (unsigned long)ls.frames_ok,
+                 (unsigned long)ls.frames_bad, (unsigned long)ls.overflows,
+                 (unsigned long)usb_cdc_dropped(USB_CDC_LINK));
+  console_printf("console  USB console port %s, dropped %lu\n", usb_cdc_connected(USB_CDC_CONSOLE) ? "open" : "closed",
+                 (unsigned long)usb_cdc_dropped(USB_CDC_CONSOLE));
+}
+
+/* type <text>: the raw rest of the line; \n \t \\ escapes. */
+static void cmd_type(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  char buf[96];
+  size_t n = 0;
+  for (const char *p = console_rest(); *p && n < sizeof(buf); p++) {
+    char c = *p;
+    if (c == '\\' && p[1] != '\0') {
+      p++;
+      c = (*p == 'n') ? '\n' : (*p == 't') ? '\t' : *p;
+    }
+    buf[n++] = c;
+  }
+  if (n == 0) {
+    console_puts("usage: type <text>   (\\n = Enter, \\t = Tab; host must use the US layout)\n");
+    return;
+  }
+  if (!usb_is_configured()) {
+    console_puts("usb not configured\n");
+    return;
+  }
+  size_t q = usb_kbd_type(buf, n);
+  memset(buf, 0, sizeof(buf));
+  console_printf("typing %u of %u chars\n", (unsigned)q, (unsigned)n);
+}
+
+static void cmd_msc(int argc, char **argv)
+{
+  const char *sub = (argc > 1) ? argv[1] : "";
+  if (strcmp(sub, "ro") == 0) {
+    usb_msc_set_write_protect(true);
+  } else if (strcmp(sub, "rw") == 0) {
+    usb_msc_set_write_protect(false);
+  } else if (strcmp(sub, "eject") == 0) {
+    usb_msc_set_present(false);
+  } else if (strcmp(sub, "insert") == 0) {
+    usb_msc_set_present(true);
+  } else if (argc > 1) {
+    console_puts("usage: msc [ro|rw|eject|insert]\n");
+    return;
+  }
+  msc_stats_t m;
+  usb_msc_get_stats(&m);
+  console_printf("msc      medium %s, %s, RAM disk %u KB; commands %lu, read %lu, written %lu blocks, errors %lu, last op 0x%02X\n",
+                 usb_msc_present() ? "present" : "ejected", usb_msc_write_protected() ? "read-only" : "WRITABLE",
+                 (unsigned)(RAMDISK_BLOCKS / 2u), (unsigned long)m.commands, (unsigned long)m.blocks_read,
+                 (unsigned long)m.blocks_written, (unsigned long)m.errors, m.last_opcode);
+}
+
+static void cmd_kbd(int argc, char **argv)
+{
+  if (argc > 2 && strcmp(argv[1], "delay") == 0) {
+    usb_kbd_set_char_delay((uint16_t)atoi(argv[2]));
+  } else if (argc > 2 && strcmp(argv[1], "settle") == 0) {
+    usb_kbd_set_mod_settle((uint16_t)atoi(argv[2]));
+  } else if (argc > 2 && strcmp(argv[1], "gap") == 0) {
+    usb_kbd_set_report_gap((uint16_t)atoi(argv[2]));
+  } else if (argc > 1 && strcmp(argv[1], "abort") == 0) {
+    usb_kbd_abort();
+  } else if (argc > 1) {
+    console_puts("usage: kbd [delay <ms>|gap <ms>|settle <ms>|abort]\n");
+    return;
+  }
+  console_printf("kbd char delay %u ms, report gap %u ms, modifier settle %u ms, %s\n",
+                 usb_kbd_get_char_delay(), usb_kbd_get_report_gap(), usb_kbd_get_mod_settle(),
+                 usb_kbd_busy() ? "typing" : "idle");
+}
+
 static const console_cmd_t commands[] = {
   { "help",  "this list",                                     cmd_help },
   { "info",  "firmware, UID, clock, display status",          cmd_info },
@@ -706,6 +814,10 @@ static const console_cmd_t commands[] = {
   { "epd",   "full|fast|pattern|clear|restore|lut|auto|init|sleep", cmd_epd },
   { "text",  "<words> show a line of text on screen",         cmd_text },
   { "rot",   "<0-3> [m] screen rotation, m = mirror",         cmd_rot },
+  { "usb",   "[start|stop] USB device status",               cmd_usb },
+  { "type",  "<text> type on the host via USB keyboard (US)",  cmd_type },
+  { "msc",   "[ro|rw|eject|insert] USB drive (RAM disk)",     cmd_msc },
+  { "kbd",   "[delay|gap|settle <ms>|abort] keyboard typing",   cmd_kbd },
   { "reset", "software reset",                                cmd_reset },
 };
 
@@ -784,6 +896,12 @@ void app_run(void)
   leds_init();
   leds_set(LED_BLUE, LED_HEARTBEAT);
 
+  /* USB: HID keyboard + CDC; the console is mirrored on the CDC port. */
+  console_set_aux(usb_cdc_console_read, usb_cdc_console_write);
+  usb_msc_set_disk(ramdisk_init());       /* read-only by default */
+  usb_msc_set_present(true);
+  console_printf("[usb] %s\n", usb_start() ? "started" : "START FAILED");
+
   buttons_init();
   gfx_init(fb_bw, fb_red);
   gfx_set_rotation(DEFAULT_ROTATION);
@@ -808,6 +926,8 @@ void app_run(void)
     console_poll();
     service_display();
     leds_poll();
+    usb_poll();
+    link_poll();
     uint32_t dt = DWT->CYCCNT - t0;
     if (st.loop_reset) {
       st.loop_reset = false;

@@ -114,6 +114,8 @@ bool usb_ep_open(uint8_t ep_addr, uint16_t mps, uint8_t type);
 bool usb_ep_transmit(uint8_t ep_addr, const uint8_t *buf, uint16_t len);
 bool usb_ep_receive(uint8_t ep_addr, uint8_t *buf, uint16_t len);
 void usb_ep_stall(uint8_t ep_addr);
+/* True while the endpoint is halted (until the host's CLEAR_FEATURE). */
+bool usb_ep_is_halted(uint8_t ep_addr);
 
 /* Mask / unmask the USB interrupt (nesting allowed) for main-loop code that
  * shares state with class IRQ callbacks. */

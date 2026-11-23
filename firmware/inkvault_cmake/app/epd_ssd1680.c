@@ -121,6 +121,7 @@ typedef enum {
   ST_SWRESET_DELAY,   /* after SW reset command */
   ST_WAIT_SWRESET,    /* BUSY after SW reset */
   ST_WAIT_POWER_ON,   /* BUSY while clock/analog power up and OTP load */
+  ST_SEND_PLANE,      /* a RAM plane is streaming over SPI1 (LPDMA) */
   ST_WAIT_REFRESH,    /* BUSY while the waveform runs */
 } epd_state_t;
 
@@ -142,6 +143,20 @@ static bool partial_lut_loaded;
 static epd_status_t pending_error = EPD_OK;
 static uint32_t refresh_start_ms;
 static uint32_t last_refresh_ms;
+
+/* Frame planes: command + 4736 bytes each, sent by LPDMA when available. */
+#define PLANE_TIMEOUT_MS   100u    /* 4736 B at 4.5 MHz take ~8.5 ms */
+typedef struct {
+  uint8_t cmd;
+  const uint8_t *data;   /* NULL = fill with 0x00 */
+} plane_t;
+static plane_t planes[2];
+static uint8_t plane_idx;
+static uint8_t post_update;          /* Display Update Control 2 value */
+static volatile bool dma_busy;
+static volatile bool dma_error;
+static bool dma_usable;
+static bool dma_checked;
 
 static inline void cs(bool level)
 {
@@ -198,23 +213,6 @@ static epd_status_t cmd2(uint8_t c, uint8_t d0, uint8_t d1)
   return cmd(c, d, 2);
 }
 
-/* Send a plane filled with one value (used when there is no red plane). */
-static epd_status_t cmd_fill(uint8_t c, uint8_t value)
-{
-  uint8_t chunk[64];
-  epd_status_t st = EPD_OK;
-  memset(chunk, value, sizeof(chunk));
-  cs(false);
-  dc(false);
-  st = spi_tx(&c, 1);
-  dc(true);
-  for (uint32_t i = 0; st == EPD_OK && i < EPD_FB_SIZE; i += sizeof(chunk)) {
-    st = spi_tx(chunk, sizeof(chunk));
-  }
-  cs(true);
-  return st;
-}
-
 static epd_status_t set_ram_pointer(void)
 {
   /* Data entry mode 0x01: X increments, Y decrements, start at Y = 295. */
@@ -261,46 +259,137 @@ static epd_status_t send_config(void)
   return cmd(CMD_MASTER_ACTIVATE, NULL, 0);
 }
 
-static epd_status_t send_full(const uint8_t *bw, const uint8_t *red)
+/* LPDMA1 CH0 is linked to SPI1 TX by the generated mx_spi1_init(). If
+ * the channel has a hardware trigger configured (TRIGPOL != 0) it would wait
+ * for that trigger forever, so the driver falls back to blocking SPI. */
+static bool dma_check(void)
 {
-  TRY(cmd1(CMD_BORDER_WAVEFORM, 0x05));
-  TRY(set_ram_pointer());
-  TRY(cmd(CMD_WRITE_RAM_BW, bw, EPD_FB_SIZE));
-  TRY(set_ram_pointer());
-  if (red != NULL) {
-    TRY(cmd(CMD_WRITE_RAM_RED, red, EPD_FB_SIZE));
-  } else {
-    TRY(cmd_fill(CMD_WRITE_RAM_RED, 0x00));
+  if (!dma_checked) {
+    dma_checked = true;
+    dma_usable = (LPDMA1_CH0->CTR2 & DMA_CTR2_TRIGPOL_Msk) == 0u;
   }
-  TRY(cmd1(CMD_DISPLAY_UPDATE_2, UPD_FULL));
-  return cmd(CMD_MASTER_ACTIVATE, NULL, 0);
+  return dma_usable;
 }
 
-static epd_status_t send_partial(const uint8_t *bw)
+bool epd_dma_enabled(void)
 {
-  if (!partial_lut_loaded) {
-    TRY(cmd(CMD_WRITE_LUT, partial_luts[partial_lut], 153u));
-    TRY(cmd1(CMD_BORDER_WAVEFORM, 0x80));   /* border follows the LUT, no flash */
-    partial_lut_loaded = true;
-  }
-  /* In display mode 2 the red RAM holds the previous b/w image. */
-  TRY(set_ram_pointer());
-  TRY(cmd(CMD_WRITE_RAM_RED, shown_bw, EPD_FB_SIZE));
-  TRY(set_ram_pointer());
-  TRY(cmd(CMD_WRITE_RAM_BW, bw, EPD_FB_SIZE));
-  TRY(cmd1(CMD_DISPLAY_UPDATE_2, UPD_PARTIAL));
-  return cmd(CMD_MASTER_ACTIVATE, NULL, 0);
+  return dma_check();
 }
 
-/* Send the frame of the current job and start the waveform (~20 ms SPI). */
+void HAL_SPI_TxCpltCallback(hal_spi_handle_t *hspi)
+{
+  (void)hspi;
+  dma_busy = false;
+}
+
+void HAL_SPI_ErrorCallback(hal_spi_handle_t *hspi)
+{
+  (void)hspi;
+  dma_error = true;
+  dma_busy = false;
+}
+
+/* Command byte (blocking), then the plane: DMA if possible. CS stays low
+ * until plane_done(). */
+static epd_status_t plane_start(const plane_t *pl)
+{
+  TRY(set_ram_pointer());
+  cs(false);
+  dc(false);
+  epd_status_t st = spi_tx(&pl->cmd, 1);
+  dc(true);
+  if (st != EPD_OK) {
+    cs(true);
+    return st;
+  }
+  if (pl->data == NULL) {
+    uint8_t zero[64];
+    memset(zero, 0, sizeof(zero));
+    for (uint32_t i = 0; st == EPD_OK && i < EPD_FB_SIZE; i += sizeof(zero)) {
+      st = spi_tx(zero, sizeof(zero));
+    }
+    dma_busy = false;
+    return st;
+  }
+  if (dma_check()) {
+    dma_error = false;
+    dma_busy = true;
+    if (HAL_SPI_Transmit_DMA(mx_spi1_gethandle(), pl->data, EPD_FB_SIZE) != HAL_OK) {
+      dma_busy = false;
+      cs(true);
+      return EPD_ERR_SPI;
+    }
+    return EPD_OK;
+  }
+  dma_busy = false;
+  return spi_tx(pl->data, EPD_FB_SIZE);
+}
+
+/* Prepare the frame of the current job and start streaming the first plane. */
 static void start_frame(void)
 {
-  epd_status_t r = (job == JOB_FULL) ? send_full(job_bw, job_red) : send_partial(job_bw);
+  epd_status_t r;
+  if (job == JOB_FULL) {
+    r = cmd1(CMD_BORDER_WAVEFORM, 0x05);
+    planes[0] = (plane_t){ CMD_WRITE_RAM_BW, job_bw };
+    planes[1] = (plane_t){ CMD_WRITE_RAM_RED, job_red };
+    post_update = UPD_FULL;
+  } else {
+    r = EPD_OK;
+    if (!partial_lut_loaded) {
+      r = cmd(CMD_WRITE_LUT, partial_luts[partial_lut], 153u);
+      if (r == EPD_OK) r = cmd1(CMD_BORDER_WAVEFORM, 0x80);   /* border follows the LUT */
+      partial_lut_loaded = (r == EPD_OK);
+    }
+    /* In display mode 2 the red RAM holds the previous b/w image. */
+    planes[0] = (plane_t){ CMD_WRITE_RAM_RED, shown_bw };
+    planes[1] = (plane_t){ CMD_WRITE_RAM_BW, job_bw };
+    post_update = UPD_PARTIAL;
+  }
+  if (r == EPD_OK) {
+    plane_idx = 0;
+    r = plane_start(&planes[0]);
+  }
   if (r != EPD_OK) {
     fail(r);
     return;
   }
-  memcpy(shown_bw, job_bw, EPD_FB_SIZE);
+  set_state(ST_SEND_PLANE);
+}
+
+/* Called while in ST_SEND_PLANE. */
+static void plane_poll(uint32_t elapsed)
+{
+  if (dma_busy) {
+    if (elapsed > PLANE_TIMEOUT_MS) {
+      (void)HAL_SPI_Abort(mx_spi1_gethandle());
+      dma_busy = false;
+      cs(true);
+      fail(EPD_ERR_SPI);
+    }
+    return;
+  }
+  cs(true);
+  if (dma_error) {
+    fail(EPD_ERR_SPI);
+    return;
+  }
+  if (++plane_idx < 2u) {
+    epd_status_t r = plane_start(&planes[plane_idx]);
+    if (r != EPD_OK) {
+      fail(r);
+    } else {
+      set_state(ST_SEND_PLANE);
+    }
+    return;
+  }
+  epd_status_t r = cmd1(CMD_DISPLAY_UPDATE_2, post_update);
+  if (r == EPD_OK) r = cmd(CMD_MASTER_ACTIVATE, NULL, 0);
+  if (r != EPD_OK) {
+    fail(r);
+    return;
+  }
+  memcpy(shown_bw, job_bw, EPD_FB_SIZE);   /* after the DMA used shown_bw */
   refresh_start_ms = HAL_GetTick();
   set_state(ST_WAIT_REFRESH);
 }
@@ -370,6 +459,9 @@ static void epd_poll(void)
       } else if (elapsed > POWER_ON_TIMEOUT_MS) {
         fail(EPD_ERR_TIMEOUT);
       }
+      break;
+    case ST_SEND_PLANE:
+      plane_poll(elapsed);
       break;
     case ST_WAIT_REFRESH:
       if (!busy) {

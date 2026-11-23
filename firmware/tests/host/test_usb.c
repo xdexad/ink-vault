@@ -8,7 +8,9 @@
 
 uint32_t test_uid[3] = { 0x005E000Du, 0x31355108u, 0x37323433u };
 const usb_class_t usb_kbd_class = { .name = "kbd", .if_first = 0, .if_count = 1 };
-const usb_class_t usb_cdc_class = { .name = "cdc", .if_first = 1, .if_count = 2 };
+const usb_class_t usb_cdc_link_class = { .name = "cdc", .if_first = 1, .if_count = 2 };
+const usb_class_t usb_cdc_console_class = { .name = "con", .if_first = 4, .if_count = 2 };
+const usb_class_t usb_msc_class = { .name = "msc", .if_first = 3, .if_count = 1 };
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -74,7 +76,7 @@ static void test_descriptors(void)
   }
   CHECK(pos == len, "descriptors do not add up to wTotalLength");
   CHECK(ifs == c[4] && ifs == USB_IF_COUNT, "bNumInterfaces %d, found %d", c[4], ifs);
-  CHECK(eps == 4, "endpoint count %d", eps);
+  CHECK(eps == 9, "endpoint count %d", eps);
 
   const uint8_t *s = usb_desc_string(USB_STR_SERIAL, &len);
   CHECK(len == 2 + 48 && s[2] == '3' && s[4] == '7', "serial string");

@@ -6,6 +6,7 @@
 #include "main.h"
 #include "usb_cdc.h"
 #include "usb_kbd.h"
+#include "usb_msc.h"
 
 #define LO(x) ((uint8_t)((x) & 0xFFu))
 #define HI(x) ((uint8_t)(((x) >> 8) & 0xFFu))
@@ -61,7 +62,7 @@ static const uint8_t kbd_report_desc[] = {
 #define KBD_HID_DESC \
   9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, LO(sizeof(kbd_report_desc)), HI(sizeof(kbd_report_desc))
 
-#define CONFIG_LEN (9 + (9 + 9 + 7) + (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7))
+#define CONFIG_LEN (9 + (9 + 9 + 7) + (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7) + (9 + 7 + 7) + (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7))
 
 static const uint8_t config_desc[CONFIG_LEN] = {
   /* Configuration */
@@ -89,11 +90,30 @@ static const uint8_t config_desc[CONFIG_LEN] = {
   9, USB_DESC_INTERFACE, USB_IF_CDC_DATA, 0, 2, 0x0A, 0x00, 0x00, 0,
   7, USB_DESC_ENDPOINT, USB_EP_CDC_OUT, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
   7, USB_DESC_ENDPOINT, USB_EP_CDC_IN, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
+
+  /* IF 3: mass storage, SCSI transparent, bulk-only */
+  9, USB_DESC_INTERFACE, USB_IF_MSC, 0, 2, 0x08, 0x06, 0x50, USB_STR_MSC,
+  7, USB_DESC_ENDPOINT, USB_EP_MSC_OUT, USB_EP_TYPE_BULK, USB_MSC_EP_SIZE, 0, 0,
+  7, USB_DESC_ENDPOINT, USB_EP_MSC_IN, USB_EP_TYPE_BULK, USB_MSC_EP_SIZE, 0, 0,
+
+  /* IF 4+5: second CDC ACM, debug console (development builds) */
+  8, USB_DESC_IAD, USB_IF_CON_COMM, 2, 0x02, 0x02, 0x00, USB_STR_CON,
+  9, USB_DESC_INTERFACE, USB_IF_CON_COMM, 0, 1, 0x02, 0x02, 0x00, USB_STR_CON,
+  5, 0x24, 0x00, 0x10, 0x01,
+  5, 0x24, 0x01, 0x00, USB_IF_CON_DATA,
+  4, 0x24, 0x02, 0x02,
+  5, 0x24, 0x06, USB_IF_CON_COMM, USB_IF_CON_DATA,
+  7, USB_DESC_ENDPOINT, USB_EP_CON_NOTIFY, USB_EP_TYPE_INTR, USB_CDC_NOTIFY_SIZE, 0, 16,
+  9, USB_DESC_INTERFACE, USB_IF_CON_DATA, 0, 2, 0x0A, 0x00, 0x00, 0,
+  7, USB_DESC_ENDPOINT, USB_EP_CON_OUT, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
+  7, USB_DESC_ENDPOINT, USB_EP_CON_IN, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
 };
 
 static const uint8_t kbd_hid_desc[9] = { KBD_HID_DESC };
 
-const usb_class_t *const usb_classes[] = { &usb_kbd_class, &usb_cdc_class };
+const usb_class_t *const usb_classes[] = {
+  &usb_kbd_class, &usb_cdc_link_class, &usb_msc_class, &usb_cdc_console_class,
+};
 const uint8_t usb_class_count = (uint8_t)(sizeof(usb_classes) / sizeof(usb_classes[0]));
 
 const uint8_t *usb_desc_device(uint16_t *len)
@@ -150,6 +170,8 @@ const uint8_t *usb_desc_string(uint8_t index, uint16_t *len)
     case USB_STR_SERIAL:   uid_hex(serial); s = serial; break;
     case USB_STR_KBD:      s = "InkVault Keyboard"; break;
     case USB_STR_CDC:      s = "InkVault Companion"; break;
+    case USB_STR_MSC:      s = "InkVault Drive"; break;
+    case USB_STR_CON:      s = "InkVault Console"; break;
     default:               return NULL;
   }
   size_t n = strlen(s);
