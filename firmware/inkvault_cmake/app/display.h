@@ -20,6 +20,13 @@ void display_poll(void);
 void display_user_input(void);
 /* True while a refresh is pending or running. */
 bool display_busy(void);
+/* After a restart with an image still on the panel: render the current UI
+ * screen (= what the panel shows) as the "old" image, so the next refresh
+ * can be PARTIAL instead of FULL. Call right after display_init. */
+void display_prime_shown(void);
+bool display_restoring(void);
+/* Panel deep sleep (before Standby). */
+bool display_sleep(void);
 void display_print_info(void);
 
 void display_cmd_epd(int argc, char **argv);

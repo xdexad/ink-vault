@@ -6,10 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "console.h"
 #include "crypto.h"
 #include "display.h"
+#include "epd_ssd1680.h"
 #include "leds.h"
 #include "main.h"
+#include "power.h"
 #include "rtc_clock.h"
 #include "settings.h"
 #include "ui_internal.h"
@@ -22,7 +25,7 @@
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
-  "menu", "gen", "genopt", "settings",
+  "menu", "gen", "genopt", "settings", "sleep",
 };
 
 static struct {
@@ -31,6 +34,8 @@ static struct {
   bool crypto_ok;
   settings_t set;            /* persistent settings (vault state record) */
   bool set_dirty;            /* changed, not stored yet */
+  bool sleep_now;            /* console: sleep without waiting for the timeout */
+  bool drawn_usb;            /* USB state shown on the lock screen */
   uint32_t entered_ms;
   uint32_t last_input_ms;
   uint32_t drawn_minute;
@@ -181,7 +186,8 @@ static void render_lock(bool full)
   static const char *const mo[12] = { "jan", "feb", "mar", "apr", "may", "jun",
                                       "jul", "aug", "sep", "oct", "nov", "dec" };
 
-  ui_status_bar("locked", usb_is_configured() ? "USB +" : "USB -", false);
+  u.drawn_usb = usb_is_configured();
+  ui_status_bar("locked", u.drawn_usb ? "USB +" : "USB -", false);
   if (valid) {
     local_time(t, &dt);
     uint32_t days = (uint32_t)(((int32_t)t + (int32_t)u.set.tz_min * 60) / 86400);
@@ -286,6 +292,25 @@ static void render_wiped(bool full)
   ui_softkeys(k);
 }
 
+/* Sleep screen (mockup sleep): generic, no secrets, no usage hints. Drawn
+ * without red (dithered) even on its FULL refresh, so the same picture can
+ * be rendered again after the wake-up as the "old" image of a PARTIAL. */
+static void render_sleep(void)
+{
+  int y = 72;
+  if (u.set.geek) {
+    ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, y, false, false);
+    y += 44;
+  } else {
+    ui_asset(IVG_LOGO_DROP, 0, 49, y, false, false);
+    y += 52;
+  }
+  ui_text_center(y, "InkVault", UF_20B, GFX_BLACK);
+  ui_text_center(y + 28, "asleep. screen", UF_12, GFX_BLACK);
+  ui_text_center(y + 41, "holds no secrets", UF_12, GFX_BLACK);
+  ui_text_center(y + 76, "press B4 to wake", UF_12, GFX_BLACK);
+}
+
 static void render_message(void)
 {
   ui_status_bar(u.msg_title, NULL, u.set.geek);
@@ -310,6 +335,7 @@ static void ui_render(bool full)
     case UI_DENIED:  render_denied(full); break;
     case UI_WIPED:   render_wiped(full);  break;
     case UI_MESSAGE: render_message();    break;
+    case UI_SLEEP:   render_sleep();      break;
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_GEN:
@@ -356,6 +382,12 @@ static void unlock_flow(ui_screen_t after)
 void ui_event(const button_evt_t *e)
 {
   u.last_input_ms = HAL_GetTick();
+  power_note_activity();
+  if (u.screen == UI_SLEEP) {                /* a button before Standby: stay awake */
+    u.sleep_now = false;
+    if (e->type == BTN_EVT_SHORT) ui_go(home(), false);
+    return;
+  }
 
   /* Right chord (B3 + B4) locks from anywhere while unlocked. */
   if (e->type == BTN_EVT_CHORD && e->mask == (BUTTON_MASK(3) | BUTTON_MASK(4)) &&
@@ -404,9 +436,60 @@ void ui_event(const button_evt_t *e)
 
 /* ------------------------------------------------------------------ */
 
+/* Sleep: only while the vault is not open, on a resting screen, after the
+ * sleep timeout without buttons, console lines or companion frames, and
+ * when nothing else is running. */
+static bool may_sleep(void)
+{
+  uint32_t sleep_s = settings_sleep_s[u.set.sleep];
+  bool screen_ok = u.screen == UI_LOCK || u.screen == UI_NOVAULT || u.screen == UI_WIPED || u.screen == UI_DENIED;
+  if (vault_state() == VAULT_UNLOCKED || !screen_ok) return false;
+  if (!u.sleep_now && (sleep_s == 0u || power_idle_ms() < sleep_s * 1000u)) return false;
+  return !display_busy() && !display_restoring() && !usb_kbd_busy();
+}
+
+static void enter_standby(void)
+{
+  console_printf("[power] standby (sleep screen refreshed in %lu ms), BTN4 wakes\n",
+                 (unsigned long)epd_last_refresh_ms());
+  usb_stop();                               /* clean detach from the host */
+  (void)display_sleep();                    /* panel keeps the image without power */
+  leds_set(LED_RED, LED_OFF);
+  leds_set(LED_BLUE, LED_OFF);
+  leds_poll();
+  HAL_Delay(30);                            /* UART drains, USB detach seen by the host */
+  power_enter_standby();
+}
+
+void ui_sleep_now(void)
+{
+  u.sleep_now = true;
+}
+
+uint16_t ui_sleep_timeout(void) { return settings_sleep_s[u.set.sleep]; }
+
+void ui_set_sleep(uint16_t seconds)
+{
+  uint8_t i = 0;
+  for (uint8_t k = 0; k < SETTINGS_SLEEP_COUNT; k++) {
+    if (settings_sleep_s[k] <= seconds) i = k;
+  }
+  u.set.sleep = i;
+  ui_settings_mark();
+  (void)ui_settings_commit(true);
+}
+
 void ui_tick(void)
 {
   uint32_t now = HAL_GetTick();
+
+  if (may_sleep()) {
+    ui_go(UI_SLEEP, true);
+    return;
+  }
+  if (u.screen == UI_SLEEP && !display_busy() && (now - u.entered_ms) > 500u) {
+    enter_standby();
+  }
 
   if (u.screen == UI_BOOT && (now - u.entered_ms) > BOOT_SHOW_MS && !display_busy()) {
     ui_go(home(), false);
@@ -417,7 +500,8 @@ void ui_tick(void)
   if (u.screen == UI_LOCK) {
     bool valid;
     uint32_t t = ui_now_unix(&valid);
-    if (valid && (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u != u.drawn_minute && !display_busy()) {
+    bool minute = valid && (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u != u.drawn_minute;
+    if ((minute || usb_is_configured() != u.drawn_usb) && !display_busy()) {
       ui_redraw();
     }
   }
@@ -438,7 +522,15 @@ void ui_init(bool crypto_ok)
   make_fingerprint();
   buttons_set_double_mask(0);          /* no double clicks in the UI: instant SHORT */
   display_set_renderer(ui_render, ui_wants_full);
-  ui_go(UI_BOOT, true);
+  if (power_woke_from_standby()) {
+    /* The panel still shows the sleep screen: use it as the old image and
+     * go straight to the lock screen with a fast PARTIAL refresh. */
+    u.screen = UI_SLEEP;
+    display_prime_shown();
+    ui_go(home(), false);
+  } else {
+    ui_go(UI_BOOT, true);
+  }
 }
 
 /* ------------------------------------------------------------------ */

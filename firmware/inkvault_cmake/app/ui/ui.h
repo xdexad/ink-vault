@@ -24,6 +24,10 @@ void ui_set_autolock(uint16_t seconds);   /* rounded down to 0/30/60/120/300/600
 uint16_t ui_autolock(void);
 void ui_set_leds(bool on);
 bool ui_leds(void);
+/* Console: go to sleep (Standby) as soon as allowed, without the timeout. */
+void ui_sleep_now(void);
+uint16_t ui_sleep_timeout(void);          /* seconds, 0 = off */
+void ui_set_sleep(uint16_t seconds);      /* rounded down to 0/60/120/300/600 */
 /* Lock now (wipes the key, shows the lock screen). */
 void ui_lock(void);
 /* Name of the current screen (console). */

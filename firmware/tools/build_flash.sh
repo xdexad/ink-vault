@@ -6,6 +6,7 @@
 #   tools/build_flash.sh flash-usb  build, flash over USB (ROM DFU bootloader), verify, run
 #                                   the running firmware is asked to enter DFU first
 #                                   (needs INKVAULT_DFU_ENTRY=1, see app/boot_dfu.h)
+#   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
 #
 # Never writes option bytes / RDP.
 set -euo pipefail
@@ -34,6 +35,10 @@ case "$MODE" in
   flash)
     "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
     ;;
+  reset)
+    # Hardware reset over ST-LINK, no programming (also wakes the chip from Standby).
+    "$PROG" -c port=SWD mode=UR -rst
+    ;;
   flash-usb)
     if ! lsusb -d 0483:df11 >/dev/null 2>&1; then
       python3 "$HERE/inkvault_link.py" dfu || { echo "device did not enter DFU" >&2; exit 1; }
@@ -52,7 +57,7 @@ case "$MODE" in
     done
     ;;
   *)
-    echo "usage: $0 [flash|flash-usb]" >&2
+    echo "usage: $0 [flash|flash-usb|reset]" >&2
     exit 1
     ;;
 esac

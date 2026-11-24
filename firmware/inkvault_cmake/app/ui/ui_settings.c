@@ -83,7 +83,7 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_AUTOLOCK] = { "lock after no button", "is pressed for this", "long" },
     [ROW_TZ]       = { "local time = UTC +", "this offset; the", "clock syncs in UTC" },
     [ROW_LEDS]     = { "status LEDs; the red", "typing warning", "always blinks" },
-    [ROW_SLEEP]    = { "sleep when locked", "and idle (comes", "with the sleep mode)" },
+    [ROW_SLEEP]    = { "standby when locked", "and idle; the screen", "stays, B4 wakes" },
     [ROW_CLOCK]    = { "set over USB:", "inkvault_link.py", "time sync" },
     [ROW_LAYOUT]   = { "keyboard typing", "assumes the US", "layout on the host" },
     [ROW_PIN]      = { "6 hex symbols,", "Grid PIN entry", "" },

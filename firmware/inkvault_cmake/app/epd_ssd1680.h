@@ -75,6 +75,9 @@ void epd_set_partial_lut(epd_lut_t lut);
 epd_lut_t epd_get_partial_lut(void);
 /* Deep sleep; the next refresh wakes the controller with a re-init. */
 epd_status_t epd_sleep(void);
+/* Tell the driver which b/w image the panel shows (the "old" data of the
+ * next PARTIAL), e.g. after a restart while the panel kept its image. */
+void epd_set_shown(const uint8_t *bw);
 /* Duration of the last finished refresh in ms (0 if none yet). */
 uint32_t epd_last_refresh_ms(void);
 

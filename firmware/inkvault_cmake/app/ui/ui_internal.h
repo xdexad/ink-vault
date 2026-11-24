@@ -25,6 +25,7 @@ typedef enum {
   UI_GEN,
   UI_GENOPT,
   UI_SETTINGS,
+  UI_SLEEP,
   UI_SCREEN_COUNT,
 } ui_screen_t;
 

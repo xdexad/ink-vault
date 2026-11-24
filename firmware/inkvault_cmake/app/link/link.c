@@ -1,5 +1,6 @@
 /* Companion link protocol, see link.h and firmware/LINK_PROTOCOL.md. */
 #include "link.h"
+#include "power.h"
 
 #include <string.h>
 
@@ -150,6 +151,7 @@ static void handle_frame(void)
     return;
   }
   stats.frames_ok++;
+  power_note_activity();
   dispatch(frame, plen);
 }
 

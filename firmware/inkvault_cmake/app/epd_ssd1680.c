@@ -540,6 +540,11 @@ uint32_t epd_last_refresh_ms(void)
   return last_refresh_ms;
 }
 
+void epd_set_shown(const uint8_t *bw)
+{
+  if (!epd_is_busy()) memcpy(shown_bw, bw, EPD_FB_SIZE);
+}
+
 epd_status_t epd_sleep(void)
 {
   if (epd_is_busy()) {

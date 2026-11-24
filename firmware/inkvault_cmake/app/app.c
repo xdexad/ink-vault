@@ -36,6 +36,7 @@
 #include "entries.h"
 #include "otp.h"
 #include "otp_entry.h"
+#include "power.h"
 #include "pwgen.h"
 #include "wordlist.h"
 #include "usb.h"
@@ -827,6 +828,7 @@ static void cmd_ui(int argc, char **argv)
   }
   else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
   else if (strcmp(sub, "leds") == 0 && argc > 2) ui_set_leds(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "sleep") == 0 && argc > 2) ui_set_sleep((uint16_t)atoi(argv[2]));
   else if (strcmp(sub, "lock") == 0) ui_lock();
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
@@ -839,13 +841,33 @@ static void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | lock | refresh | open <id> | grid]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | lock | refresh | open <id> | grid]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, leds %s\n", ui_screen_name(),
                  ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_leds() ? "on" : "off");
   console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
                  vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
+}
+
+static void cmd_sleep(int argc, char **argv)
+{
+  if (argc > 1 && strcmp(argv[1], "now") == 0) {
+    if (vault_state() == VAULT_UNLOCKED) {
+      console_puts("lock the vault first ('ui lock')\n");
+      return;
+    }
+    console_puts("sleeping when the display is idle; press BTN4 (or reset) to wake\n");
+    ui_sleep_now();
+    return;
+  }
+  if (argc > 1) {
+    console_puts("usage: sleep [now]\n");
+    return;
+  }
+  console_printf("sleep    after %u s idle (0 = off), idle now %lu s, this start: %s\n",
+                 ui_sleep_timeout(), (unsigned long)(power_idle_ms() / 1000u),
+                 power_woke_from_standby() ? "wake-up from standby" : "reset / power-on");
 }
 
 static void cmd_reset(int argc, char **argv)
@@ -984,6 +1006,7 @@ static const console_cmd_t commands[] = {
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
   { "ui",    "[geek|strict|tz|autolock|leds|lock|refresh|open <id>|grid] UI + settings", cmd_ui },
+  { "sleep", "[now] standby status / sleep now (BTN4 wakes)",   cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 };
 
@@ -1008,9 +1031,13 @@ static void handle_buttons(void)
 void app_run(void)
 {
   boot_clear_empty();   /* we run, so the flash is not empty (see boot_dfu.h) */
+  power_init();         /* Standby flags, release the I/O retention */
   memset(&st, 0, sizeof(st));
   console_init(commands, sizeof(commands) / sizeof(commands[0]));
   console_printf("\n\n=== %s v%s ===\n", FW_NAME, FW_VERSION);
+  if (power_woke_from_standby()) {
+    console_printf("[power] woke from standby (wake-up flags 0x%02lX)\n", (unsigned long)power_wake_flags());
+  }
   console_printf("SYSCLK %lu Hz, type 'help'\n", (unsigned long)HAL_RCC_GetSYSCLKFreq());
 
   rtc_clock_start_t rs = rtc_clock_init();

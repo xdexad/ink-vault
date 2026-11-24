@@ -4,6 +4,7 @@
  * PA2/PA3). This module only adds the RX interrupt and talks to the data
  * registers directly, so the HAL UART state machine is not involved. */
 #include "console.h"
+#include "power.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -179,6 +180,7 @@ void console_poll(void)
       c = (char)b;
     }
 
+    power_note_activity();
     if (c == '\r' || c == '\n') {
       console_putc('\n');
       run_line();

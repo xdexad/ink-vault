@@ -392,6 +392,27 @@ void display_user_input(void)
   }
 }
 
+void display_prime_shown(void)
+{
+  if (!d.epd_ok || epd_is_busy()) return;
+  d.screen = DISP_UI;
+  render(false);
+  epd_set_shown(fb_bw);
+  d.dirty = false;
+  d.want_full = false;
+  d.partial_since_full = 1u;          /* the idle cleanup FULL comes later */
+}
+
+bool display_restoring(void)
+{
+  return d.restore_active;
+}
+
+bool display_sleep(void)
+{
+  return !d.epd_ok || epd_sleep() == EPD_OK;
+}
+
 bool display_busy(void)
 {
   return d.dirty || epd_is_busy();
