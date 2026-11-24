@@ -27,6 +27,7 @@ typedef enum {
   FIELD_TOTP_SECRET = 7,
   FIELD_TOTP_DIGITS = 8,
   FIELD_TOTP_PERIOD = 9,
+  FIELD_TOTP_ALGO = 10,
 } entry_field_t;
 
 #define ENTRY_FIELD_MAX 255u   /* bytes per field in the console helpers */

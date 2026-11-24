@@ -14,3 +14,6 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_link.c" "$APP/link/cobs.c" -o "$OUT/test_link"
 "$OUT/test_link"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/otp" \
+  "$HERE/test_base32.c" "$APP/otp/base32.c" -o "$OUT/test_base32"
+"$OUT/test_base32"

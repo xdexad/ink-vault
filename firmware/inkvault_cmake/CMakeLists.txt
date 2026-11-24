@@ -22,14 +22,21 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/boot_dfu.c
   app/buttons.c
   app/console.c
+  app/display.c
   app/crypto/crypto.c
   app/crypto/crypto_selftest.c
   app/epd_ssd1680.c
-  app/fonts.c
-  app/gfx.c
+  app/gfx/fonts.c
+  app/gfx/gfx.c
+  app/gfx/ivg/ivg_assets.c
+  app/gfx/ivg/ivg_decode.c
+  app/gfx/ivg/ivg_fonts.c
   app/leds.c
   app/link/cobs.c
   app/link/link.c
+  app/otp/base32.c
+  app/otp/otp.c
+  app/otp/otp_entry.c
   app/ramdisk.c
   app/rtc_clock.c
   app/storage/crc32.c
@@ -37,6 +44,10 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/vault/entries.c
   app/vault/vault.c
   app/vault/vlog.c
+  app/ui/ui.c
+  app/ui/ui_draw.c
+  app/ui/ui_pin.c
+  app/ui/ui_vault.c
   app/usb/usb_cdc.c
   app/usb/usb_core.c
   app/usb/usb_desc.c
@@ -49,11 +60,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional include directories here
   app
+  app/gfx
+  app/gfx/ivg
   app/usb
   app/link
   app/crypto
   app/storage
   app/vault
+  app/otp
+  app/ui
 )
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC

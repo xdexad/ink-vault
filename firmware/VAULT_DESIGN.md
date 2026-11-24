@@ -114,7 +114,10 @@ never change once vaults exist.
    `entry list|add|show|type|del|stats|gc|stress`; passwords are never printed, only typed via USB.
    Stress: 2700 random updates (16–2047 B) with hundreds of GC rounds, read back and compared: 0 errors
    after the RNG seed-error fix (st-errata IV-ERR-011) and the GCM padding fix (IV-ERR-010).
-5. TOTP (HOTP/TOTP with RFC test vectors), then the UI screens and the Grid PIN.
+5. **TOTP done 2026-11-23:** `app/otp/` — HOTP/TOTP with HMAC-SHA1/256/512 on the HASH peripheral, 6–8
+   digits, any period, 64-bit counter; Base32 decoding (RFC 4648); TOTP entries (fields secret, digits,
+   period, algo); boot self-test with all RFC 4226 App. D and RFC 6238 App. B vectors (28); live codes
+   verified against a Python reference on the host. Next: UI screens and the Grid PIN.
 6. Link protocol commands for the companion tool (after unlock + on-device confirmation).
 
 ## 8. Open questions for the user

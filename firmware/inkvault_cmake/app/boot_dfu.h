@@ -32,7 +32,8 @@ typedef struct {
 void boot_get_info(boot_info_t *info);
 /* True if the EMPTY method reaches the bootloader with these option bytes. */
 bool boot_dfu_possible(void);
-/* Call at start-up: the application is running, so the flash is not empty. */
+/* Call first at start-up: if started by the bootloader's "go" (EMPTY = 1),
+ * clears EMPTY and performs a clean system reset (does not return then). */
 void boot_clear_empty(void);
 /* Disconnect USB, set EMPTY and reset into the ROM DFU bootloader.
  * Returns only if not possible or not compiled in. */

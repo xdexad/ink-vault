@@ -23,7 +23,14 @@ bool boot_dfu_possible(void)
 void boot_clear_empty(void)
 {
   if (FLASH->ACR & FLASH_ACR_EMPTY_Msk) {
+    /* EMPTY = 1 while the application runs means we were started by the ROM
+     * bootloader's "go" command after a USB DFU update. The bootloader does not
+     * reset the peripherals it used (AN2606), and in that state the RNG stopped
+     * delivering data and the SPI1 LPDMA transfers failed (st-errata IV-ERR-012).
+     * Clear EMPTY and restart cleanly from flash. */
     FLASH->ACR &= ~FLASH_ACR_EMPTY_Msk;   /* runtime bit, not an option byte */
+    __DSB();
+    NVIC_SystemReset();
   }
 }
 

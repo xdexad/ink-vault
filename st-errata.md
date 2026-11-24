@@ -135,6 +135,20 @@ Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 dr
   state to ERROR; it does not run the recovery itself, so callers that only check for HAL_OK fail.
 - Workaround: `crypto_random()` calls `HAL_RNG_RecoverSeedError()` and retries (4 attempts), counts
   errors (`stress` output). All 11 errors recovered; 2700 vault updates without a failure.
+- Note: all 11 errors happened in the first run after a USB DFU flash (application started by the
+  bootloader's "go", see IV-ERR-012); they may be a consequence of that state. Recovery stays in place.
+- Reported to ST: no
+
+## IV-ERR-012 — After the ROM bootloader's "go", the application inherits a dirty peripheral state
+- Component / version: ROM bootloader USB DFU V3.0 (STM32C5A3), STM32CubeProgrammer `-g 0x08000000`
+- Status: by design (AN2606: "peripheral registers used by the bootloader are not initialized to their
+  default reset values before jumping to the user application"), consequences observed by us
+- Found: 2026-11-23, first boot after `flash-usb` of firmware 0.6: the e-paper driver got three SPI
+  errors in a row (SPI1 LPDMA transfers failing) and disabled the display; earlier, the 11 RNG seed
+  errors of IV-ERR-011 all happened in the first run after a USB flash. A clean reset fixed both.
+- Workaround: the application checks `FLASH_ACR.EMPTY` first thing; EMPTY = 1 while the application
+  runs means it was started by "go", so it clears EMPTY and performs `NVIC_SystemReset()`
+  (`boot_clear_empty()` in `app/boot_dfu.c`). Verified: `flash-usb` → clean boot, display and RNG OK.
 - Reported to ST: no
 
 ## Not ST (kept here for reference)

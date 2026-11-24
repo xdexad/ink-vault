@@ -10,6 +10,7 @@
 
 #define CRYPTO_SHA256_LEN   32u
 #define CRYPTO_SHA1_LEN     20u
+#define CRYPTO_SHA512_LEN   64u
 #define CRYPTO_GCM_NONCE    12u
 #define CRYPTO_GCM_TAG      16u
 #define CRYPTO_KEY256       32u
@@ -32,6 +33,8 @@ bool crypto_hmac_sha1(const void *key, size_t key_len, const void *data, size_t 
                       uint8_t out[CRYPTO_SHA1_LEN]);
 bool crypto_hmac_sha256(const void *key, size_t key_len, const void *data, size_t len,
                         uint8_t out[CRYPTO_SHA256_LEN]);
+bool crypto_hmac_sha512(const void *key, size_t key_len, const void *data, size_t len,
+                        uint8_t out[CRYPTO_SHA512_LEN]);
 
 /* AES-256-GCM, 96-bit nonce, 128-bit tag. in/out may be the same buffer.
  * aad <= 64 bytes, data <= 4096 bytes, any length (not only multiples of 4). */

@@ -1,0 +1,29 @@
+/* Display service (see display.c). */
+#ifndef DISPLAY_H
+#define DISPLAY_H
+
+#include <stdbool.h>
+
+/* Draw the current UI screen into the gfx buffers; full = the frame will be
+ * shown with a FULL refresh (red visible), else PARTIAL (dither red). */
+typedef void (*display_render_fn)(bool full);
+/* True if the current UI screen should be shown with a FULL refresh. */
+typedef bool (*display_full_fn)(void);
+
+void display_init(void);
+void display_set_renderer(display_render_fn render_fn, display_full_fn wants_full);
+/* Ask for a redraw; full forces a FULL refresh. */
+void display_request(bool full);
+/* Call from the main loop. */
+void display_poll(void);
+/* A button was used (activity timer, stops the restore cycle). */
+void display_user_input(void);
+/* True while a refresh is pending or running. */
+bool display_busy(void);
+void display_print_info(void);
+
+void display_cmd_epd(int argc, char **argv);
+void display_cmd_rot(int argc, char **argv);
+void display_cmd_fb(int argc, char **argv);
+
+#endif /* DISPLAY_H */

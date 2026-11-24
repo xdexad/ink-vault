@@ -125,6 +125,12 @@ bool crypto_hmac_sha256(const void *key, size_t key_len, const void *data, size_
   return hmac(HAL_HASH_ALGO_SHA256, key, key_len, data, len, out, CRYPTO_SHA256_LEN);
 }
 
+bool crypto_hmac_sha512(const void *key, size_t key_len, const void *data, size_t len,
+                        uint8_t out[CRYPTO_SHA512_LEN])
+{
+  return hmac(HAL_HASH_ALGO_SHA512, key, key_len, data, len, out, CRYPTO_SHA512_LEN);
+}
+
 /* ------------------------------------------------------------------ */
 /* AES-256-GCM                                                         */
 
