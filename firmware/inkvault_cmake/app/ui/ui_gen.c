@@ -41,8 +41,25 @@ void ui_gen_wipe(void)
 static void ensure_init(void)
 {
   if (!g.init) {
-    pwgen_defaults(&g.o);
+    g.o = ui_settings()->gen;            /* persistent options (settings word) */
     g.init = true;
+  }
+}
+
+void ui_gen_reload_options(void)
+{
+  g.init = false;
+  ensure_init();
+}
+
+/* Store the options if they changed (one state record). */
+static void persist_options(void)
+{
+  settings_t *st = ui_settings();
+  if (memcmp(&st->gen, &g.o, sizeof(g.o)) != 0) {
+    st->gen = g.o;
+    ui_settings_mark();
+    (void)ui_settings_commit(true);
   }
 }
 
@@ -70,6 +87,7 @@ bool ui_gen_set_options(const pwgen_opts_t *o)
   if (!pwgen_valid(o)) return false;
   ensure_init();
   g.o = *o;
+  persist_options();
   if (ui_current() == UI_GEN) generate();
   if (ui_current() == UI_GEN || ui_current() == UI_GENOPT) ui_redraw();
   return true;
@@ -320,5 +338,5 @@ void ui_gen_event(ui_screen_t s, const button_evt_t *e)
   if (step && e->button == 1) { move_opt(-1); ui_redraw(); }
   if (step && e->button == 2) { move_opt(+1); ui_redraw(); }
   if (step && e->button == 4) { change_opt(); ui_redraw(); }
-  if (shortp && e->button == 3) { generate(); ui_go(UI_GEN, false); }
+  if (shortp && e->button == 3) { persist_options(); generate(); ui_go(UI_GEN, false); }
 }

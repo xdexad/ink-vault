@@ -1,0 +1,197 @@
+/* Settings screen (mockup settings): rows "key ... value", B1/B2 move,
+ * B4 changes the value (cycles), B3 goes back and stores the changes in the
+ * vault state record (one flash write, only if something changed). The
+ * time zone has many values: B4 opens an edit mode where B1/B2 step by
+ * 15 minutes (hold to repeat), B4 accepts, B3 cancels. Rows without an
+ * action show fixed facts. Changes apply at once (mode, LEDs, auto-lock). */
+#include <stdio.h>
+#include <string.h>
+
+#include "rtc_clock.h"
+#include "ui.h"
+#include "ui_internal.h"
+#include "usb.h"
+#include "vault.h"
+#include "version.h"
+
+enum {
+  ROW_MODE = 0,
+  ROW_AUTOLOCK,
+  ROW_TZ,
+  ROW_LEDS,
+  ROW_SLEEP,
+  ROW_CLOCK,
+  ROW_LAYOUT,
+  ROW_PIN,
+  ROW_WIPE,
+  ROW_VERSION,
+  ROW_COUNT,
+};
+
+static struct {
+  uint8_t sel;
+  bool editing;          /* time zone edit mode */
+  int16_t tz_before;
+  bool save_failed;
+} st;
+
+void ui_settings_open(void)
+{
+  st.sel = 0;
+  st.editing = false;
+  st.save_failed = false;
+  ui_go(UI_SETTINGS, false);
+}
+
+static void row_text(uint8_t row, const char **key, char *val, size_t max)
+{
+  settings_t *s = ui_settings();
+  *key = "";
+  val[0] = '\0';
+  switch (row) {
+    case ROW_MODE:     *key = "mode";       snprintf(val, max, "%s", s->geek ? "geek" : "strict"); break;
+    case ROW_AUTOLOCK: *key = "autolock";   settings_seconds_str(settings_autolock_s[s->autolock], val, (unsigned)max); break;
+    case ROW_TZ:       *key = "time zone";  settings_tz_str(s->tz_min, val, (unsigned)max); break;
+    case ROW_LEDS:     *key = "leds";       snprintf(val, max, "%s", s->leds ? "on" : "off"); break;
+    case ROW_SLEEP:    *key = "sleep";      settings_seconds_str(settings_sleep_s[s->sleep], val, (unsigned)max); break;
+    case ROW_CLOCK: {
+      bool valid;
+      uint32_t t = ui_now_unix(&valid);
+      *key = "clock";
+      if (valid) {
+        rtc_datetime_t dt;
+        rtc_unix_to_datetime((uint32_t)((int32_t)t + (int32_t)s->tz_min * 60), &dt);
+        snprintf(val, max, "%02u:%02u", dt.hour, dt.min);
+      } else {
+        snprintf(val, max, "not set");
+      }
+      break;
+    }
+    case ROW_LAYOUT:   *key = "hid layout"; snprintf(val, max, "en-US"); break;
+    case ROW_PIN:      *key = "pin";        snprintf(val, max, "grid %u", (unsigned)VAULT_PIN_LEN); break;
+    case ROW_WIPE:     *key = "wipe after"; snprintf(val, max, "%u", (unsigned)VAULT_MAX_ATTEMPTS); break;
+    case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
+    default: break;
+  }
+}
+
+/* Help for the selected row, up to 3 lines of 21 characters. */
+static void row_help(uint8_t row, const char *l[3])
+{
+  static const char *const help[ROW_COUNT][3] = {
+    [ROW_MODE]     = { "strict: plain", "geek: Vix the fox", "and jokes" },
+    [ROW_AUTOLOCK] = { "lock after no button", "is pressed for this", "long" },
+    [ROW_TZ]       = { "local time = UTC +", "this offset; the", "clock syncs in UTC" },
+    [ROW_LEDS]     = { "status LEDs; the red", "typing warning", "always blinks" },
+    [ROW_SLEEP]    = { "sleep when locked", "and idle (comes", "with the sleep mode)" },
+    [ROW_CLOCK]    = { "set over USB:", "inkvault_link.py", "time sync" },
+    [ROW_LAYOUT]   = { "keyboard typing", "assumes the US", "layout on the host" },
+    [ROW_PIN]      = { "6 hex symbols,", "Grid PIN entry", "" },
+    [ROW_WIPE]     = { "wrong PINs in a row", "erase the vault", "" },
+    [ROW_VERSION]  = { "InkVault firmware", "", "" },
+  };
+  for (int i = 0; i < 3; i++) l[i] = help[row][i];
+}
+
+static bool row_changeable(uint8_t row)
+{
+  return row <= ROW_SLEEP;
+}
+
+void ui_settings_render(bool full)
+{
+  (void)full;
+  char val[24];
+  const char *key;
+  ui_status_bar("settings", st.save_failed ? "SAVE ERR" : ui_settings_dirty() ? "*" : NULL, false);
+  int y = UI_TOP;
+  for (uint8_t i = 0; i < ROW_COUNT; i++) {
+    row_text(i, &key, val, sizeof(val));
+    if (i == st.sel && st.editing) {          /* edit mode: < value > */
+      char e[sizeof(val)];
+      snprintf(e, sizeof(e), "<%.20s>", val);
+      snprintf(val, sizeof(val), "%s", e);
+    }
+    ui_row(y + i * UI_ROW_PITCH, key, val, i == st.sel);
+  }
+  y += ROW_COUNT * UI_ROW_PITCH + 5;
+  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
+  const char *h[3];
+  row_help(st.sel, h);
+  for (int i = 0; i < 3; i++) ui_text(UI_MARGIN, y + 6 + i * 13, h[i], UF_12, GFX_BLACK);
+  if (vault_state() == VAULT_NONE) ui_text(UI_MARGIN, y + 48, "(no vault: not saved)", UF_12, GFX_BLACK);
+
+  ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
+                    { UI_SYM_DOWN " down", UK_NORMAL, -1 }, { "BACK", UK_NORMAL, -1 },
+                    { "CHANGE", UK_NORMAL, -1 } };
+  if (st.editing) {
+    k[1].label = "+15 min";
+    k[2].label = "-15 min";
+    k[3].label = "CANCEL";
+    k[4].label = "OK";
+    k[4].style = UK_PRIMARY;
+  } else if (!row_changeable(st.sel)) {
+    k[4].label = NULL;
+  }
+  ui_softkeys(k);
+}
+
+static void change(uint8_t row)
+{
+  settings_t *s = ui_settings();
+  switch (row) {
+    case ROW_MODE:     s->geek = !s->geek; break;
+    case ROW_AUTOLOCK: s->autolock = (uint8_t)((s->autolock + 1u) % SETTINGS_AUTOLOCK_COUNT); break;
+    case ROW_LEDS:     s->leds = !s->leds; break;
+    case ROW_SLEEP:    s->sleep = (uint8_t)((s->sleep + 1u) % SETTINGS_SLEEP_COUNT); break;
+    default: return;
+  }
+  ui_settings_mark();
+  (void)ui_settings_commit(false);          /* apply now, store on BACK */
+}
+
+static void tz_step(int d)
+{
+  settings_t *s = ui_settings();
+  int tz = s->tz_min + d * SETTINGS_TZ_STEP_MIN;
+  if (tz < SETTINGS_TZ_MIN) tz = SETTINGS_TZ_MAX;     /* wrap around */
+  if (tz > SETTINGS_TZ_MAX) tz = SETTINGS_TZ_MIN;
+  s->tz_min = (int16_t)tz;
+  ui_settings_mark();
+}
+
+void ui_settings_event(const button_evt_t *e)
+{
+  bool shortp = (e->type == BTN_EVT_SHORT);
+  bool step = shortp || e->type == BTN_EVT_REPEAT;
+  if (vault_key() == NULL) {
+    ui_go(UI_LOCK, true);
+    return;
+  }
+  if (st.editing) {
+    if (step && e->button == 1) { tz_step(+1); ui_redraw(); }
+    if (step && e->button == 2) { tz_step(-1); ui_redraw(); }
+    if (shortp && e->button == 4) { st.editing = false; ui_redraw(); }
+    if (shortp && e->button == 3) {
+      ui_settings()->tz_min = st.tz_before;
+      st.editing = false;
+      ui_redraw();
+    }
+    return;
+  }
+  if (step && e->button == 1 && st.sel > 0u) { st.sel--; ui_redraw(); }
+  if (step && e->button == 2 && st.sel < ROW_COUNT - 1u) { st.sel++; ui_redraw(); }
+  if (shortp && e->button == 4) {
+    if (st.sel == ROW_TZ) {
+      st.tz_before = ui_settings()->tz_min;
+      st.editing = true;
+    } else {
+      change(st.sel);
+    }
+    ui_redraw();
+  }
+  if (shortp && e->button == 3) {
+    st.save_failed = !ui_settings_commit(true);
+    if (st.save_failed) ui_redraw(); else ui_go(UI_MENU, false);
+  }
+}

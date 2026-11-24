@@ -18,3 +18,7 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/gen" \
   "$HERE/test_pwgen.c" "$APP/gen/pwgen.c" "$APP/gen/wordlist.c" "$APP/gen/wordlist_eff.c" \
   -lm -o "$OUT/test_pwgen"
 "$OUT/test_pwgen" "$HERE/../../tools/data/eff_large_wordlist.txt"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP" -I"$APP/gen" \
+  "$HERE/test_settings.c" "$APP/settings.c" "$APP/gen/pwgen.c" "$APP/gen/wordlist.c" "$APP/gen/wordlist_eff.c" \
+  -lm -o "$OUT/test_settings"
+"$OUT/test_settings"

@@ -97,6 +97,8 @@ static void finish(void)
       shuffle();
       ui_redraw();
     } else if (r == VAULT_OK) {
+      ui_settings_mark();                 /* keep the current settings in the new vault */
+      (void)ui_settings_commit(true);
       ui_vault_on_unlock();
       ui_message("vault", "vault created", "PIN set", "keep a backup!", UI_LIST, 4000);
     } else {
@@ -116,6 +118,7 @@ static void finish(void)
       ui_go(UI_DENIED, true);
       break;
     case VAULT_ERR_WIPED:
+      ui_settings_load();                 /* the settings went with the vault: defaults */
       ui_go(UI_WIPED, true);
       break;
     default:

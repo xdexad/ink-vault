@@ -1,0 +1,80 @@
+/* Host tests for the settings word (app/settings.c). */
+#include <stdio.h>
+#include <string.h>
+
+#include "settings.h"
+
+static int failures;
+#define CHECK(c)                                                         \
+  do {                                                                   \
+    if (!(c)) {                                                          \
+      printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                \
+      failures++;                                                        \
+    }                                                                    \
+  } while (0)
+
+static bool same(const settings_t *a, const settings_t *b)
+{
+  return a->geek == b->geek && a->leds == b->leds && a->autolock == b->autolock && a->tz_min == b->tz_min &&
+         a->sleep == b->sleep && a->gen.mode == b->gen.mode && a->gen.length == b->gen.length &&
+         a->gen.classes == b->gen.classes && a->gen.no_ambiguous == b->gen.no_ambiguous &&
+         a->gen.words == b->gen.words;
+}
+
+int main(void)
+{
+  settings_t d, s, r;
+  settings_defaults(&d);
+
+  /* nothing stored (old records: reserved word 0) -> defaults */
+  CHECK(!settings_unpack(0, &r) && same(&r, &d));
+  CHECK(settings_pack(&d) != 0u);
+  CHECK(settings_unpack(settings_pack(&d), &r) && same(&r, &d));
+
+  /* round trip over all fields and edge values */
+  for (int tz = SETTINGS_TZ_MIN; tz <= SETTINGS_TZ_MAX; tz += SETTINGS_TZ_STEP_MIN) {
+    for (unsigned al = 0; al < SETTINGS_AUTOLOCK_COUNT; al++) {
+      s = d;
+      s.tz_min = (int16_t)tz;
+      s.autolock = (uint8_t)al;
+      s.geek = (tz & 16) != 0;
+      s.leds = (al & 1) != 0;
+      s.sleep = (uint8_t)(al % SETTINGS_SLEEP_COUNT);
+      s.gen.mode = (al & 1) ? PWGEN_WORDS : PWGEN_CHARS;
+      s.gen.length = (uint8_t)(PWGEN_LEN_MIN + (unsigned)(tz - SETTINGS_TZ_MIN) % (PWGEN_LEN_MAX - PWGEN_LEN_MIN + 1));
+      s.gen.classes = (uint8_t)(1u + al % 15u);
+      s.gen.no_ambiguous = (al & 2) != 0;
+      s.gen.words = (uint8_t)(PWGEN_WORDS_MIN + al % (PWGEN_WORDS_MAX - PWGEN_WORDS_MIN + 1));
+      uint32_t w = settings_pack(&s);
+      CHECK(settings_unpack(w, &r));
+      if (!same(&r, &s)) {
+        printf("round trip failed tz %d al %u: %08x\n", tz, al, w);
+        failures++;
+      }
+    }
+  }
+
+  /* invalid fields fall back to defaults, the rest is kept */
+  s = d;
+  s.geek = true;
+  uint32_t w = settings_pack(&s);
+  w |= 7u << 2;                         /* auto-lock index 7: invalid */
+  w &= ~(0x0Fu << 23);                  /* no generator classes: invalid */
+  CHECK(settings_unpack(w, &r));
+  CHECK(r.geek && r.autolock == d.autolock && r.gen.classes == d.gen.classes);
+
+  char str[16];
+  settings_tz_str(60, str, sizeof(str));
+  CHECK(strcmp(str, "+01:00") == 0);
+  settings_tz_str(-210, str, sizeof(str));
+  CHECK(strcmp(str, "-03:30") == 0);
+  settings_seconds_str(0, str, sizeof(str));
+  CHECK(strcmp(str, "off") == 0);
+  settings_seconds_str(30, str, sizeof(str));
+  CHECK(strcmp(str, "30 s") == 0);
+  settings_seconds_str(120, str, sizeof(str));
+  CHECK(strcmp(str, "2 min") == 0);
+
+  printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
+  return failures ? 1 : 0;
+}

@@ -47,7 +47,7 @@ The UI warns before the last attempt (TODO "PIN entry UX").
 
 | Pages | Size | Content |
 |---|---|---|
-| 0–1 | 16 KB | device state A/B: append-only 64-byte state records (salt, wrapped VK, failed counter, settings, seq) |
+| 0–1 | 16 KB | device state A/B: append-only 96-byte state records (salt, wrapped VK, failed counter, settings word, seq) |
 | 2–55 | 432 KB | record log (encrypted records) |
 | 56–63 | 64 KB | spare pages for garbage collection |
 
@@ -101,7 +101,8 @@ never change once vaults exist.
    Verified: bank-2 data survives firmware flashing over USB DFU and ST-LINK.
 2. Crypto wrappers + known-answer self-tests (RNG, SHA-256, HMAC, AES-GCM, SAES-DHUK).
 3. **Done 2026-11-23:** `app/vault/vault.c` — state records (96 B: magic "IVS1", seq, failed, version,
-   CRC-32, salt, GCM nonce, wrapped VK, tag) appended to bank-2 pages 0/1 (85 per page, switch = erase the
+   CRC-32, salt, GCM nonce, wrapped VK, tag, settings word — the former 4 reserved bytes, 0 in old
+   records = defaults; added 2026-11-24, see `app/settings.c`) appended to bank-2 pages 0/1 (85 per page, switch = erase the
    other page); newest valid seq wins at boot, torn records fail CRC/ECC and are ignored. Create 25 ms,
    unlock ~1 ms. Counter written and read back before the PIN check; PIN format errors cost no attempt;
    3rd failure wipes bank 2; a counter at 3 found at boot (power lost before the wipe) wipes too.

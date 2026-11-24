@@ -41,9 +41,8 @@
 #include "usb.h"
 #include "ui.h"
 #include "vault.h"
+#include "version.h"
 
-#define FW_NAME     "InkVault"
-#define FW_VERSION  "0.7.0"
 
 static struct {
   uint32_t presses[BUTTON_COUNT];
@@ -823,8 +822,11 @@ static void cmd_ui(int argc, char **argv)
   const char *sub = (argc > 1) ? argv[1] : "";
   if (strcmp(sub, "geek") == 0) ui_set_geek(true);
   else if (strcmp(sub, "strict") == 0) ui_set_geek(false);
-  else if (strcmp(sub, "tz") == 0 && argc > 2) ui_set_tz((int16_t)atoi(argv[2]));
+  else if (strcmp(sub, "tz") == 0 && argc > 2) {
+    if (!ui_set_tz((int16_t)atoi(argv[2]))) console_puts("tz: -720..840 minutes, multiple of 15\n");
+  }
   else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
+  else if (strcmp(sub, "leds") == 0 && argc > 2) ui_set_leds(strcmp(argv[2], "off") != 0);
   else if (strcmp(sub, "lock") == 0) ui_lock();
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
@@ -837,10 +839,13 @@ static void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | lock | refresh | open <id> | grid]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | lock | refresh | open <id> | grid]\n");
     return;
   }
-  console_printf("ui       screen %s, mode %s, tz %+d min\n", ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz());
+  console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, leds %s\n", ui_screen_name(),
+                 ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_leds() ? "on" : "off");
+  console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
+                 vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
 }
 
 static void cmd_reset(int argc, char **argv)
@@ -978,7 +983,7 @@ static const console_cmd_t commands[] = {
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz <min>|autolock <s>|lock|refresh|open <id>|grid]", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|leds|lock|refresh|open <id>|grid] UI + settings", cmd_ui },
   { "reset", "software reset",                                cmd_reset },
 };
 

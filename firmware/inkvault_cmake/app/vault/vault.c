@@ -29,7 +29,7 @@ typedef struct __attribute__((packed)) {
   uint8_t nonce[12];
   uint8_t wrapped_key[32];
   uint8_t tag[16];
-  uint8_t reserved1[4];
+  uint32_t settings;       /* settings word (settings.h), 0 = none; was reserved, 0 in old records */
 } state_rec_t;
 
 _Static_assert(sizeof(state_rec_t) == REC_SIZE, "state record size");
@@ -285,9 +285,24 @@ vault_result_t vault_change_pin(const char *new_pin)
   if (!pin_normalise(new_pin, p)) return VAULT_ERR_PIN_FORMAT;
   state_rec_t rec;
   memset(&rec, 0, sizeof(rec));
+  rec.settings = cur.settings;
   vault_result_t res = wrap(&rec, p, vk) ? (append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH) : VAULT_ERR_CRYPTO;
   crypto_wipe(p, sizeof(p));
   return res;
+}
+
+uint32_t vault_settings(void)
+{
+  return state == VAULT_NONE ? 0u : cur.settings;
+}
+
+vault_result_t vault_save_settings(uint32_t settings)
+{
+  if (state == VAULT_NONE) return VAULT_ERR_STATE;
+  if (settings == cur.settings) return VAULT_OK;
+  state_rec_t rec = cur;                  /* same key, salt, counter: only the settings change */
+  rec.settings = settings;
+  return append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH;
 }
 
 const char *vault_result_name(vault_result_t r)

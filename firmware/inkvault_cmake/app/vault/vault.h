@@ -50,6 +50,11 @@ vault_result_t vault_change_pin(const char *new_pin);
 /* Vault key while unlocked, else NULL. */
 const uint8_t *vault_key(void);
 
+/* Settings word kept in the state record (settings.h); 0 = none / no vault. */
+uint32_t vault_settings(void);
+/* Store a new settings word (vault locked or unlocked; one state record). */
+vault_result_t vault_save_settings(uint32_t settings);
+
 const char *vault_result_name(vault_result_t r);
 const char *vault_state_name(vault_state_t s);
 

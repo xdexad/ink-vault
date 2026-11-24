@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "buttons.h"
+#include "settings.h"
 #include "ui_draw.h"
 
 typedef enum {
@@ -23,6 +24,7 @@ typedef enum {
   UI_MENU,
   UI_GEN,
   UI_GENOPT,
+  UI_SETTINGS,
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -45,6 +47,19 @@ bool ui_is_geek(void);
 /* Message screen: up to 3 lines, then go to next (after ms, or B4). */
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
                 uint32_t ms);
+
+/* Settings (ui.c): the live copy; mark after a change, commit applies it
+ * and with store = true writes it to the vault state record. */
+settings_t *ui_settings(void);
+void ui_settings_load(void);             /* from the vault (defaults without one) */
+void ui_settings_mark(void);
+bool ui_settings_commit(bool store);
+bool ui_settings_dirty(void);
+
+/* ui_settings.c */
+void ui_settings_open(void);
+void ui_settings_render(bool full);
+void ui_settings_event(const button_evt_t *e);
 
 /* ui_pin.c */
 void ui_pin_start(ui_pin_mode_t mode, ui_screen_t after_unlock);
@@ -70,6 +85,7 @@ void ui_menu_event(const button_evt_t *e);
 /* ui_gen.c */
 void ui_gen_open(void);
 void ui_gen_wipe(void);
+void ui_gen_reload_options(void);        /* after the settings were loaded */
 void ui_gen_render(ui_screen_t s, bool full);
 void ui_gen_event(ui_screen_t s, const button_evt_t *e);
 

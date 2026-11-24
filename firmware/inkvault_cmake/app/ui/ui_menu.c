@@ -17,6 +17,7 @@ static void open_totp(void) { ui_vault_open_totp(); }
 static const item_t items[] = {
   { "generator",  "trng", ui_gen_open },
   { "totp codes", NULL,   open_totp },
+  { "settings",   NULL,   ui_settings_open },
   { "lock now",   NULL,   ui_lock },
 };
 #define N_ITEMS ((int)(sizeof(items) / sizeof(items[0])))

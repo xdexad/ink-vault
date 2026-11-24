@@ -15,11 +15,15 @@ void ui_event(const button_evt_t *e);
 /* Timers: boot screen, clock, TOTP countdown, auto-lock. Main loop. */
 void ui_tick(void);
 
+/* Settings: changes from here are stored at once (when a vault exists). */
 void ui_set_geek(bool geek);
 bool ui_geek(void);
-void ui_set_tz(int16_t minutes);
+bool ui_set_tz(int16_t minutes);          /* -720..+840, multiple of 15 */
 int16_t ui_tz(void);
-void ui_set_autolock(uint16_t seconds);
+void ui_set_autolock(uint16_t seconds);   /* rounded down to 0/30/60/120/300/600 */
+uint16_t ui_autolock(void);
+void ui_set_leds(bool on);
+bool ui_leds(void);
 /* Lock now (wipes the key, shows the lock screen). */
 void ui_lock(void);
 /* Name of the current screen (console). */

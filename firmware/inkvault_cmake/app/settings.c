@@ -1,0 +1,92 @@
+/* Settings word layout (settings.h):
+ *   bit 0      geek
+ *   bit 1      LEDs off
+ *   bits 2-4   auto-lock index
+ *   bits 5-11  time zone, signed, in 15-minute steps (-48..+56)
+ *   bits 12-14 sleep index
+ *   bit 15     generator mode (1 = words)
+ *   bits 16-22 generator length (8..64)
+ *   bits 23-26 generator classes
+ *   bit 27     generator: no ambiguous characters
+ *   bits 28-30 generator words - 4 (0..6)
+ *   bit 31     1 = settings present
+ */
+#include "settings.h"
+
+#include <stdio.h>
+#include <string.h>
+
+const uint16_t settings_autolock_s[SETTINGS_AUTOLOCK_COUNT] = { 0, 30, 60, 120, 300, 600 };
+const uint16_t settings_sleep_s[SETTINGS_SLEEP_COUNT] = { 0, 60, 120, 300, 600 };
+
+#define DEFAULT_AUTOLOCK 3u     /* 2 min */
+#define DEFAULT_SLEEP    3u     /* 5 min */
+
+void settings_defaults(settings_t *s)
+{
+  memset(s, 0, sizeof(*s));
+  s->geek = false;
+  s->leds = true;
+  s->autolock = DEFAULT_AUTOLOCK;
+  s->tz_min = 0;
+  s->sleep = DEFAULT_SLEEP;
+  pwgen_defaults(&s->gen);
+}
+
+uint32_t settings_pack(const settings_t *s)
+{
+  uint32_t w = 1u << 31;
+  int32_t tz = s->tz_min / SETTINGS_TZ_STEP_MIN;
+  w |= s->geek ? 1u : 0u;
+  w |= s->leds ? 0u : 2u;
+  w |= (uint32_t)(s->autolock & 7u) << 2;
+  w |= ((uint32_t)tz & 0x7Fu) << 5;
+  w |= (uint32_t)(s->sleep & 7u) << 12;
+  w |= (s->gen.mode == PWGEN_WORDS ? 1u : 0u) << 15;
+  w |= (uint32_t)(s->gen.length & 0x7Fu) << 16;
+  w |= (uint32_t)(s->gen.classes & 0x0Fu) << 23;
+  w |= (s->gen.no_ambiguous ? 1u : 0u) << 27;
+  w |= (uint32_t)((s->gen.words - PWGEN_WORDS_MIN) & 7u) << 28;
+  return w;
+}
+
+bool settings_unpack(uint32_t w, settings_t *s)
+{
+  settings_defaults(s);
+  if ((w & (1u << 31)) == 0u) return false;
+  s->geek = (w & 1u) != 0u;
+  s->leds = (w & 2u) == 0u;
+  uint8_t al = (uint8_t)((w >> 2) & 7u);
+  if (al < SETTINGS_AUTOLOCK_COUNT) s->autolock = al;
+  int32_t tz = (int32_t)((w >> 5) & 0x7Fu);
+  if (tz & 0x40) tz -= 0x80;                              /* sign-extend 7 bits */
+  tz *= SETTINGS_TZ_STEP_MIN;
+  if (tz >= SETTINGS_TZ_MIN && tz <= SETTINGS_TZ_MAX) s->tz_min = (int16_t)tz;
+  uint8_t sl = (uint8_t)((w >> 12) & 7u);
+  if (sl < SETTINGS_SLEEP_COUNT) s->sleep = sl;
+  pwgen_opts_t g = s->gen;
+  g.mode = ((w >> 15) & 1u) ? PWGEN_WORDS : PWGEN_CHARS;
+  g.length = (uint8_t)((w >> 16) & 0x7Fu);
+  g.classes = (uint8_t)((w >> 23) & 0x0Fu);
+  g.no_ambiguous = ((w >> 27) & 1u) != 0u;
+  g.words = (uint8_t)(((w >> 28) & 7u) + PWGEN_WORDS_MIN);
+  pwgen_opts_t chk = g;
+  chk.mode = PWGEN_CHARS;                                 /* both halves must be valid */
+  pwgen_opts_t chk2 = g;
+  chk2.mode = PWGEN_WORDS;
+  if (pwgen_valid(&chk) && pwgen_valid(&chk2)) s->gen = g;
+  return true;
+}
+
+void settings_seconds_str(uint16_t s, char *out, unsigned max)
+{
+  if (s == 0u) snprintf(out, max, "off");
+  else if (s < 60u) snprintf(out, max, "%u s", s);
+  else snprintf(out, max, "%u min", s / 60u);
+}
+
+void settings_tz_str(int16_t tz_min, char *out, unsigned max)
+{
+  int m = tz_min < 0 ? -tz_min : tz_min;
+  snprintf(out, max, "%c%02d:%02d", tz_min < 0 ? '-' : '+', m / 60, m % 60);
+}
