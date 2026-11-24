@@ -1,0 +1,62 @@
+/* Main menu (B3 on the entry list): tools and settings, rows in the style
+ * of the settings mockup. Only reachable while unlocked. */
+#include <stdio.h>
+
+#include "ui.h"
+#include "ui_internal.h"
+#include "vault.h"
+
+typedef struct {
+  const char *label;
+  const char *value;
+  void (*action)(void);
+} item_t;
+
+static void open_totp(void) { ui_vault_open_totp(); }
+
+static const item_t items[] = {
+  { "generator",  "trng", ui_gen_open },
+  { "totp codes", NULL,   open_totp },
+  { "lock now",   NULL,   ui_lock },
+};
+#define N_ITEMS ((int)(sizeof(items) / sizeof(items[0])))
+
+static int sel;
+
+void ui_menu_open(void)
+{
+  sel = 0;
+  ui_go(UI_MENU, false);
+}
+
+void ui_menu_render(bool full)
+{
+  (void)full;
+  ui_status_bar("menu", NULL, ui_is_geek());
+  int y = UI_TOP + 2;
+  for (int i = 0; i < N_ITEMS; i++) {
+    ui_row(y + i * UI_ROW_PITCH, items[i].label, items[i].value, i == sel);
+  }
+  y += N_ITEMS * UI_ROW_PITCH + 6;
+  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
+  ui_text(UI_MARGIN, y + 8, "B3+B4 locks", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 21, "from any screen", UF_12, GFX_BLACK);
+  ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
+                    { UI_SYM_DOWN " down", UK_NORMAL, -1 }, { "BACK", UK_NORMAL, -1 },
+                    { "OPEN", UK_NORMAL, -1 } };
+  ui_softkeys(k);
+}
+
+void ui_menu_event(const button_evt_t *e)
+{
+  bool shortp = (e->type == BTN_EVT_SHORT);
+  bool step = shortp || e->type == BTN_EVT_REPEAT;
+  if (vault_key() == NULL) {
+    ui_go(UI_LOCK, true);
+    return;
+  }
+  if (step && e->button == 1 && sel > 0) { sel--; ui_redraw(); }
+  if (step && e->button == 2 && sel < N_ITEMS - 1) { sel++; ui_redraw(); }
+  if (shortp && e->button == 3) ui_go(UI_LIST, false);
+  if (shortp && e->button == 4) items[sel].action();
+}

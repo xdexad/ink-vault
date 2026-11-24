@@ -53,6 +53,11 @@ void ui_progress(int x, int y, int w, int h, int total, int filled);
 /* "label ........" leader line at y; returns the y of the value line. */
 int ui_field(int y, const char *label);
 
+/* Settings-style row at y (pitch UI_ROW_PITCH): key left, value right,
+ * inverted when selected. */
+#define UI_ROW_PITCH 15
+void ui_row(int y, const char *key, const char *value, bool sel);
+
 /* Draw an IVI image or IVA frame; full = FULL refresh (red kept), else the
  * red pixels are dithered; invert swaps black and white. */
 void ui_asset(ivg_asset_id_t id, unsigned frame, int x, int y, bool full, bool invert);

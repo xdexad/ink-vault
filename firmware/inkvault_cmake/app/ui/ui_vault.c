@@ -91,6 +91,20 @@ void ui_vault_mark_dirty(void)
   v.valid = false;
 }
 
+void ui_vault_open_entry(uint16_t id)
+{
+  ensure_cache();
+  for (uint16_t i = 0; i < v.count; i++) {
+    if (v.ids[i] == id) {
+      v.sel = v.cur = i;
+      v.reveal = false;
+      ui_go(v.type[i] == ENTRY_TOTP ? UI_TOTP : UI_ENTRY, true);
+      return;
+    }
+  }
+  ui_go(UI_LIST, true);
+}
+
 static int find_totp(int from, int dir)
 {
   for (int n = 0; n < (int)v.count; n++) {
@@ -188,7 +202,7 @@ static void render_list(void)
     gfx_fill_rect(124, ty, 3, th < 6 ? 6 : th, GFX_BLACK);
   }
   ui_key_t k[5] = { K_NONE, { UI_SYM_UP " up", UK_NORMAL, -1 }, { UI_SYM_DOWN " down", UK_NORMAL, -1 },
-                    { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
+                    { "MENU", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
   if (v.count == 0u) k[4] = K_NONE;
   ui_softkeys(k);
 }
@@ -211,13 +225,22 @@ static void render_entry(void)
     y += 16;
   }
   uint16_t plen = 0;
-  char pass[64];
+  static char pass[ENTRY_FIELD_MAX + 1u];   /* any stored length (a 10-word passphrase is ~100) */
   if (entry_field(id, FIELD_PASSWORD, pass, sizeof(pass) - 1u, &plen) == VLOG_OK && plen) {
     y = ui_field(y, "pass");
     if (v.reveal) {
-      pass[plen] = '\0';
-      fit(pass);
-      ui_text(UI_MARGIN, y, pass, UF_12, GFX_BLACK);
+      /* the whole password, wrapped (up to 6 lines of 20) */
+      char line[FIELD_SHOW + 1u];
+      uint16_t shown = plen > 6u * FIELD_SHOW ? (uint16_t)(6u * FIELD_SHOW) : plen;
+      for (uint16_t o = 0; o < shown; o = (uint16_t)(o + FIELD_SHOW)) {
+        uint16_t n = (uint16_t)(shown - o > FIELD_SHOW ? FIELD_SHOW : shown - o);
+        memcpy(line, pass + o, n);
+        line[n] = '\0';
+        if (o + n == shown && shown < plen) line[n - 1u] = '\x05';   /* ellipsis: longer still */
+        ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
+        if (o + n < shown) y += 13;
+      }
+      crypto_wipe(line, sizeof(line));
     } else {
       char dots[17];
       uint16_t n = plen > 15u ? 15u : plen;
@@ -426,7 +449,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
     case UI_LIST:
       if (step && e->button == 1) move_sel(-1);
       if (step && e->button == 2) move_sel(+1);
-      if (shortp && e->button == 3) ui_lock();
+      if (shortp && e->button == 3) ui_menu_open();
       if (shortp && e->button == 4 && v.count) {
         v.cur = v.sel;
         v.reveal = false;

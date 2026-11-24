@@ -20,6 +20,9 @@ typedef enum {
   UI_TOTP,
   UI_CONFIRM,
   UI_MESSAGE,
+  UI_MENU,
+  UI_GEN,
+  UI_GENOPT,
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -57,5 +60,17 @@ void ui_vault_render(ui_screen_t s, bool full);
 void ui_vault_event(ui_screen_t s, const button_evt_t *e);
 void ui_vault_tick(ui_screen_t s);
 void ui_vault_mark_dirty(void);
+void ui_vault_open_entry(uint16_t id);   /* FULL refresh */
+
+/* ui_menu.c */
+void ui_menu_open(void);
+void ui_menu_render(bool full);
+void ui_menu_event(const button_evt_t *e);
+
+/* ui_gen.c */
+void ui_gen_open(void);
+void ui_gen_wipe(void);
+void ui_gen_render(ui_screen_t s, bool full);
+void ui_gen_event(ui_screen_t s, const button_evt_t *e);
 
 #endif /* UI_INTERNAL_H */

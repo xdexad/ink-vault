@@ -82,4 +82,6 @@ MIT, see LICENSE.
 Third-party code keeps its own license: STM32 HAL2 drivers and device files
 (BSD-3-Clause, STMicroelectronics, see the LICENSE.md files in
 firmware/inkvault_cmake/), bitmap fonts generated from DejaVu Sans Mono (DejaVu
-fonts license), partial-refresh waveform from the WeAct Studio e-paper examples.
+fonts license), Terminus Font (SIL OFL 1.1), partial-refresh waveform from the
+WeAct Studio e-paper examples, EFF Large Wordlist for passphrases (Electronic
+Frontier Foundation, CC BY 3.0 US; firmware/tools/data/README.md).

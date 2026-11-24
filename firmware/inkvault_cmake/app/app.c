@@ -36,12 +36,14 @@
 #include "entries.h"
 #include "otp.h"
 #include "otp_entry.h"
+#include "pwgen.h"
+#include "wordlist.h"
 #include "usb.h"
 #include "ui.h"
 #include "vault.h"
 
 #define FW_NAME     "InkVault"
-#define FW_VERSION  "0.6.0"
+#define FW_VERSION  "0.7.0"
 
 static struct {
   uint32_t presses[BUTTON_COUNT];
@@ -691,6 +693,131 @@ static void cmd_totp(int argc, char **argv)
   }
 }
 
+/* Password generator: options (shared with the UI) and on-device checks.
+ * The generated passwords themselves are never printed. */
+static bool gen_rng(void *buf, size_t len) { return crypto_random(buf, len); }
+
+static void gen_print(void)
+{
+  pwgen_opts_t o;
+  char d[24], a[80];
+  ui_gen_get_options(&o);
+  pwgen_describe(&o, d, sizeof(d));
+  console_printf("gen      %s (%s), %u bit", d, o.mode == PWGEN_WORDS ? "diceware, EFF 7776 words" : "chars",
+                 pwgen_entropy_bits(&o));
+  if (o.mode == PWGEN_CHARS) console_printf(", alphabet %u", pwgen_alphabet(&o, a));
+  console_puts("\n");
+}
+
+static void gen_stats(uint32_t n)
+{
+  pwgen_opts_t o;
+  char a[80], pw[PWGEN_OUT_MAX];
+  static uint32_t cnt[128];
+  size_t len;
+  uint32_t total = 0, fails = 0, t0 = DWT->CYCCNT, worst = 0;
+  ui_gen_get_options(&o);
+  memset(cnt, 0, sizeof(cnt));
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t c0 = DWT->CYCCNT;
+    if (!pwgen_generate(&o, gen_rng, pw, sizeof(pw), &len)) { fails++; continue; }
+    uint32_t dc = DWT->CYCCNT - c0;
+    if (dc > worst) worst = dc;
+    for (size_t k = 0; k < len; k++) cnt[(uint8_t)pw[k] & 0x7Fu]++;
+    total += (uint32_t)len;
+  }
+  crypto_wipe(pw, sizeof(pw));
+  uint32_t cyc = DWT->CYCCNT - t0;
+  console_printf("gen      %lu results, %lu failed, avg %lu us, worst %lu us\n", (unsigned long)n,
+                 (unsigned long)fails, (unsigned long)(cyc / (SystemCoreClock / 1000000u) / (n ? n : 1u)),
+                 (unsigned long)(worst / (SystemCoreClock / 1000000u)));
+  if (o.mode == PWGEN_CHARS && total) {
+    /* "every class present" makes small classes more frequent, so test
+     * uniformity inside each class: chi2 should be close to df. */
+    uint8_t m = pwgen_alphabet(&o, a);
+    double chi = 0;
+    uint32_t inside = 0;
+    unsigned df = 0;
+    for (uint8_t bit = 1; bit <= PWGEN_SYMBOLS; bit <<= 1) {
+      uint32_t ct = 0, cn = 0;
+      for (uint8_t i = 0; i < m; i++) {
+        if (pwgen_class_of(a[i]) == bit) { ct += cnt[(uint8_t)a[i]]; cn++; }
+      }
+      if (cn == 0u) continue;
+      double e = (double)ct / cn;
+      for (uint8_t i = 0; i < m; i++) {
+        if (pwgen_class_of(a[i]) != bit) continue;
+        double dd = (double)cnt[(uint8_t)a[i]] - e;
+        chi += dd * dd / e;
+      }
+      inside += ct;
+      df += cn - 1u;
+      console_printf("class %-2s %lu chars (%lu%%)\n", bit == PWGEN_LOWER ? "a" : bit == PWGEN_UPPER ? "A" : bit == PWGEN_DIGITS ? "0" : "#",
+                     (unsigned long)ct, (unsigned long)(ct * 100u / total));
+    }
+    console_printf("chars    %lu, outside alphabet %lu, chi2 in classes %lu (df %u)\n", (unsigned long)total,
+                   (unsigned long)(total - inside), (unsigned long)(chi + 0.5), df);
+  }
+  crypto_wipe(cnt, sizeof(cnt));
+}
+
+static void gen_timing(void)
+{
+  /* the wordlist lookup must take the same time for every index */
+  static const uint16_t idx[] = { 0, 1, 3887, 7774, 7775 };
+  uint16_t many[WORDLIST_MANY_MAX];
+  char w[WORDLIST_MANY_MAX][WORDLIST_MAXLEN + 1u];
+  uint32_t us = SystemCoreClock / 1000000u;
+  for (unsigned i = 0; i < sizeof(idx) / sizeof(idx[0]); i++) {
+    uint32_t c0 = DWT->CYCCNT;
+    (void)wordlist_get(idx[i], w[0]);
+    console_printf("word %4u  %lu cycles\n", idx[i], (unsigned long)(DWT->CYCCNT - c0));
+  }
+  for (uint8_t n = 1; n <= WORDLIST_MANY_MAX; n = (uint8_t)(n == 1u ? 6u : n + 4u)) {
+    for (uint8_t j = 0; j < n; j++) many[j] = (uint16_t)(j * 777u);
+    uint32_t c0 = DWT->CYCCNT;
+    (void)wordlist_get_many(many, n, w);
+    console_printf("%2u words in one pass  %lu us\n", n, (unsigned long)((DWT->CYCCNT - c0) / us));
+  }
+  crypto_wipe(w, sizeof(w));
+}
+
+static void cmd_gen(int argc, char **argv)
+{
+  const char *sub = (argc > 1) ? argv[1] : "";
+  pwgen_opts_t o;
+  ui_gen_get_options(&o);
+  if (argc == 1) {
+    gen_print();
+  } else if (strcmp(sub, "stats") == 0) {
+    gen_stats(argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 1000u);
+  } else if (strcmp(sub, "timing") == 0) {
+    gen_timing();
+  } else if (strcmp(sub, "default") == 0) {
+    pwgen_defaults(&o);
+    (void)ui_gen_set_options(&o);
+    gen_print();
+  } else if ((strcmp(sub, "len") == 0 || strcmp(sub, "words") == 0 || strcmp(sub, "set") == 0) && argc > 2) {
+    if (strcmp(sub, "len") == 0) { o.mode = PWGEN_CHARS; o.length = (uint8_t)atoi(argv[2]); }
+    else if (strcmp(sub, "words") == 0) { o.mode = PWGEN_WORDS; o.words = (uint8_t)atoi(argv[2]); }
+    else {
+      o.classes = 0;
+      o.no_ambiguous = false;
+      for (const char *c = argv[2]; *c; c++) {
+        if (*c == 'a') o.classes |= PWGEN_LOWER;
+        if (*c == 'A') o.classes |= PWGEN_UPPER;
+        if (*c == '0') o.classes |= PWGEN_DIGITS;
+        if (*c == '#') o.classes |= PWGEN_SYMBOLS;
+        if (*c == 's') o.no_ambiguous = true;
+      }
+    }
+    if (!ui_gen_set_options(&o)) console_puts("invalid options\n");
+    gen_print();
+  } else {
+    console_puts("usage: gen [stats [n] | timing | default | len <8-64> | words <4-10> | set <aA0#s>]\n");
+  }
+}
+
 static void cmd_ui(int argc, char **argv)
 {
   const char *sub = (argc > 1) ? argv[1] : "";
@@ -700,6 +827,9 @@ static void cmd_ui(int argc, char **argv)
   else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
   else if (strcmp(sub, "lock") == 0) ui_lock();
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
+  else if (strcmp(sub, "open") == 0 && argc > 2) {
+    if (!ui_open_entry((uint16_t)atoi(argv[2]))) console_puts("vault is locked\n");
+  }
   else if (strcmp(sub, "grid") == 0) {
     char g[17];
     ui_debug_grid(g);
@@ -707,7 +837,7 @@ static void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | lock | refresh | grid]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | lock | refresh | open <id> | grid]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min\n", ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz());
@@ -847,7 +977,8 @@ static const console_cmd_t commands[] = {
   { "entry", "[list|add|show|type|del|stats|gc|stress] entries", cmd_entry },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
-  { "ui",    "[geek|strict|tz <min>|autolock <s>|lock|refresh]", cmd_ui },
+  { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
+  { "ui",    "[geek|strict|tz <min>|autolock <s>|lock|refresh|open <id>|grid]", cmd_ui },
   { "reset", "software reset",                                cmd_reset },
 };
 

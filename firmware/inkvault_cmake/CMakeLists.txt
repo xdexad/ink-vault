@@ -26,6 +26,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/crypto/crypto.c
   app/crypto/crypto_selftest.c
   app/epd_ssd1680.c
+  app/gen/pwgen.c
+  app/gen/wordlist.c
+  app/gen/wordlist_eff.c
   app/gfx/fonts.c
   app/gfx/gfx.c
   app/gfx/ivg/ivg_assets.c
@@ -46,6 +49,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/vault/vlog.c
   app/ui/ui.c
   app/ui/ui_draw.c
+  app/ui/ui_gen.c
+  app/ui/ui_menu.c
   app/ui/ui_pin.c
   app/ui/ui_vault.c
   app/usb/usb_cdc.c
@@ -68,6 +73,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   app/storage
   app/vault
   app/otp
+  app/gen
   app/ui
 )
 
@@ -81,6 +87,10 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
 target_compile_options(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional compiler flags here
 )
+
+# The generated presets build everything with -O0; the diceware lookup
+# decodes the whole wordlist per word (constant time) and needs -O2.
+set_source_files_properties(app/gen/wordlist.c app/gen/pwgen.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 target_link_options(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional linker flags here

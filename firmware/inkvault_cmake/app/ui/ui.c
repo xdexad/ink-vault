@@ -21,6 +21,7 @@
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
+  "menu", "gen", "genopt",
 };
 
 static struct {
@@ -124,7 +125,7 @@ static void render_boot(bool full)
   bool tvalid;
   uint32_t t = ui_now_unix(&tvalid);
 
-  ui_status_bar("inkvault boot", "v0.6", false);
+  ui_status_bar("inkvault boot", "v0.7", false);
   int y = UI_TOP + 2;
   ui_text(UI_MARGIN, y, "STM32C5A3", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 12, "M33 @144MHz", UF_12, GFX_BLACK);
@@ -308,6 +309,9 @@ static void ui_render(bool full)
     case UI_DENIED:  render_denied(full); break;
     case UI_WIPED:   render_wiped(full);  break;
     case UI_MESSAGE: render_message();    break;
+    case UI_MENU:    ui_menu_render(full); break;
+    case UI_GEN:
+    case UI_GENOPT:  ui_gen_render(u.screen, full); break;
     default:         ui_vault_render(u.screen, full); break;
   }
 }
@@ -331,6 +335,7 @@ void ui_lock(void)
 {
   vault_lock();
   ui_vault_on_lock();
+  ui_gen_wipe();
   ui_go(home(), true);       /* FULL: clears ghosts of secrets */
 }
 
@@ -377,6 +382,13 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_PIN:
       ui_pin_event(e);
+      break;
+    case UI_MENU:
+      ui_menu_event(e);
+      break;
+    case UI_GEN:
+    case UI_GENOPT:
+      ui_gen_event(u.screen, e);
       break;
     default:
       ui_vault_event(u.screen, e);
@@ -428,6 +440,13 @@ void ui_set_tz(int16_t minutes) { u.tz_min = minutes; ui_redraw(); }
 int16_t ui_tz(void) { return u.tz_min; }
 void ui_set_autolock(uint16_t seconds) { u.autolock_s = seconds; }
 const char *ui_screen_name(void) { return screen_names[u.screen]; }
+bool ui_open_entry(uint16_t id)
+{
+  if (vault_state() != VAULT_UNLOCKED) return false;
+  ui_vault_open_entry(id);
+  return true;
+}
+
 void ui_refresh_entries(void) { ui_vault_mark_dirty(); ui_redraw(); }
 
 void ui_debug_grid(char out[17])

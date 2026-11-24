@@ -142,6 +142,14 @@ void ui_progress(int x, int y, int w, int h, int total, int filled)
   }
 }
 
+void ui_row(int y, const char *key, const char *value, bool sel)
+{
+  gfx_color_t c = sel ? GFX_WHITE : GFX_BLACK;
+  if (sel) gfx_fill_rect(0, y, UI_W, UI_ROW_PITCH - 1, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 1, key, UF_12, c);
+  if (value) ui_text_right(UI_W - UI_MARGIN, y + 1, value, UF_12, c);
+}
+
 int ui_field(int y, const char *label)
 {
   int x = ui_text(UI_MARGIN, y, label, UF_12, GFX_BLACK) + 2;
