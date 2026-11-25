@@ -11,7 +11,7 @@
  *
  * Compiled in when INKVAULT_DFU_ENTRY = 1 (CMakeLists.txt, default for
  * development). Security: on a released device the ROM DFU path must need
- * a physical confirmation, and RDP must be set by the user. */
+ * a physical confirmation, and RDP must be set by the owner. */
 #ifndef BOOT_DFU_H
 #define BOOT_DFU_H
 

@@ -1,6 +1,6 @@
 # InkVault vault — design (draft v1, 2026-11-23)
 
-Status: **proposal for review by the user**. The device state lives in flash bank 2.
+Status: **implemented** (firmware 0.5–0.10). The device state lives in flash bank 2.
 
 ## 1. Goals and threat model (short)
 
