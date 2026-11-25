@@ -1,22 +1,41 @@
 #!/usr/bin/env python3
-"""InkVault companion link: host side of firmware/LINK_PROTOCOL.md.
+"""InkVault companion: host side of firmware/LINK_PROTOCOL.md (protocol v2).
 
-Prototype of the companion tool and a test client for the protocol.
+Command-line companion for the device and a test client for the protocol.
 
   inkvault_link.py info               device information
   inkvault_link.py ping [--count N]   round trips with random payloads, timing
-  inkvault_link.py time               device clock vs host clock
-  inkvault_link.py time sync          set the device clock from the host (UTC)
+  inkvault_link.py time [sync]        device clock vs host clock / set it from the host (UTC)
   inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (dev builds)
-  inkvault_link.py --port /dev/ttyACM1 ...   use an explicit port
+  inkvault_link.py lock               lock the vault
 
+Vault (the device must be unlocked; the first command asks for access on the device):
+
+  inkvault_link.py list                       entries: id, type, fields, title
+  inkvault_link.py show ID                    public fields (never passwords, seeds, notes)
+  inkvault_link.py add TITLE [--user U] [--url URL] [--generate | --no-password | --password-stdin]
+                                              new login; the password is asked here (hidden)
+                                              or made on the device (--generate)
+  inkvault_link.py note TITLE                 new note, text from stdin
+  inkvault_link.py edit ID [--title T] [--user U] [--url URL] [--password | --generate]
+                           [--clear user|url|password|notes|totp ...]
+  inkvault_link.py totp [-] [--id ID]         import an otpauth://totp/ URI (asked hidden,
+                                              '-' = from stdin); --id adds it to an entry
+  inkvault_link.py import FILE                otpauth:// URIs, one per line
+  inkvault_link.py del ID                     delete an entry
+
+Every change is shown on the device: hold B4 to allow it, B1 refuses. Secrets are never
+taken from the command line (shell history) and the device never sends them back.
 The port is found by VID:PID 1209:0001 and USB interface 1 ("InkVault Companion").
 """
 import argparse
+import base64
+import getpass
 import os
 import struct
 import sys
 import time
+from urllib.parse import parse_qs, unquote, urlparse
 
 import serial
 from serial.tools import list_ports
@@ -25,8 +44,27 @@ VID, PID = 0x1209, 0x0001
 LINK_INTERFACE = 1
 
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
+CMD_LOCK, CMD_POLL, CMD_CANCEL = 0x06, 0x07, 0x08
+CMD_SESSION, CMD_LIST, CMD_GET, CMD_PUT, CMD_DELETE = 0x10, 0x11, 0x12, 0x13, 0x14
+
+OK, PENDING = 0, 7
 STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "denied",
-          5: "bad value", 6: "busy"}
+          5: "bad value", 6: "busy (another request or the device screen is busy)", 7: "pending",
+          8: "vault locked: unlock it on the device", 9: "no session", 10: "no such entry",
+          11: "vault full", 12: "no request", 13: "device error"}
+
+# entry types and field tags (firmware app/vault/entries.h)
+TYPES = {1: "password", 2: "totp", 3: "note", 4: "key"}
+F_TITLE, F_USER, F_PASSWORD, F_URL, F_NOTES = 1, 2, 3, 4, 5
+F_TOTP_SECRET, F_TOTP_DIGITS, F_TOTP_PERIOD, F_TOTP_ALGO = 7, 8, 9, 10
+F_GEN_PASSWORD = 0x80
+FIELD_NAMES = {F_TITLE: "title", F_USER: "user", F_URL: "url", F_TOTP_DIGITS: "digits",
+               F_TOTP_PERIOD: "period", F_TOTP_ALGO: "algorithm"}
+ALGOS = {"SHA1": 0, "SHA256": 1, "SHA512": 2}
+EF = [(0x01, "pass"), (0x02, "otp"), (0x04, "user"), (0x08, "url"), (0x10, "note")]
+CLEAR = {"user": [F_USER], "url": [F_URL], "password": [F_PASSWORD], "notes": [F_NOTES],
+         "totp": [F_TOTP_SECRET, F_TOTP_DIGITS, F_TOTP_PERIOD, F_TOTP_ALGO]}
+MAX_PAYLOAD = 256
 
 
 def crc16_ccitt(data):
@@ -68,7 +106,9 @@ def cobs_decode(data):
 
 
 class LinkError(Exception):
-    pass
+    def __init__(self, msg, status=None):
+        super().__init__(msg)
+        self.status = status
 
 
 class Link:
@@ -81,28 +121,65 @@ class Link:
     def close(self):
         self.ser.close()
 
-    def request(self, cmd, payload=b""):
+    def exchange(self, cmd, payload=b""):
+        """One request; returns (status, data)."""
+        if len(payload) > MAX_PAYLOAD:
+            raise LinkError("request too long (%d bytes, max %d)" % (len(payload), MAX_PAYLOAD))
         self.seq = (self.seq + 1) & 0xFF
         frame = struct.pack("<BBH", cmd, self.seq, len(payload)) + payload
         frame += struct.pack("<H", crc16_ccitt(frame))
         self.ser.write(cobs_encode(frame) + b"\x00")
-        raw = self.ser.read_until(b"\x00")
-        if not raw.endswith(b"\x00"):
-            raise LinkError("timeout")
-        f = cobs_decode(raw[:-1])
-        if len(f) < 7:
-            raise LinkError("short response")
-        rcmd, rseq, plen = struct.unpack("<BBH", f[:4])
-        if len(f) != 4 + plen + 2 or crc16_ccitt(f[:-2]) != struct.unpack("<H", f[-2:])[0]:
-            raise LinkError("bad response frame")
+        while True:
+            raw = self.ser.read_until(b"\x00")
+            if not raw.endswith(b"\x00"):
+                raise LinkError("timeout")
+            f = cobs_decode(raw[:-1])
+            if len(f) < 7:
+                raise LinkError("short response")
+            rcmd, rseq, plen = struct.unpack("<BBH", f[:4])
+            if len(f) != 4 + plen + 2 or crc16_ccitt(f[:-2]) != struct.unpack("<H", f[-2:])[0]:
+                raise LinkError("bad response frame")
+            if rseq != self.seq and rcmd != 0xFF:
+                continue                     # late answer to an earlier request that timed out
+            break
         status, data = f[4], f[5:4 + plen]
         if rcmd == 0xFF:
-            raise LinkError("device rejected the frame: %s" % STATUS.get(status, status))
-        if rcmd != cmd | 0x80 or rseq != self.seq:
+            raise LinkError("device rejected the frame: %s" % STATUS.get(status, status), status)
+        if rcmd != cmd | 0x80:
             raise LinkError("unexpected response %02X/%d" % (rcmd, rseq))
-        if status != 0:
-            raise LinkError(STATUS.get(status, "status %d" % status))
+        return status, data
+
+    def request(self, cmd, payload=b""):
+        status, data = self.exchange(cmd, payload)
+        if status != OK:
+            raise LinkError(STATUS.get(status, "status %d" % status), status)
         return data
+
+    def confirmed(self, cmd, payload=b"", what="the request"):
+        """A request the owner confirms on the device: wait for the outcome."""
+        status, data = self.exchange(cmd, payload)
+        if status == PENDING:
+            print("  -> confirm %s on the InkVault: hold B4 (B1 refuses)" % what, flush=True)
+            try:
+                misses = 0
+                while status == PENDING:
+                    time.sleep(0.3)
+                    try:
+                        status, data = self.exchange(CMD_POLL)
+                    except LinkError as e:
+                        misses += 1          # e.g. the device was busy for a moment
+                        if str(e) != "timeout" or misses > 5:
+                            raise
+            except KeyboardInterrupt:
+                self.exchange(CMD_CANCEL)
+                raise LinkError("cancelled")
+        if status == 4:
+            raise LinkError("refused on the device (or timed out)", status)
+        if status != OK:
+            raise LinkError(STATUS.get(status, "status %d" % status), status)
+        return data
+
+    # -- device ----------------------------------------------------------
 
     def info(self):
         d = self.request(CMD_GET_INFO)
@@ -118,6 +195,7 @@ class Link:
             "unlocked": bool(flags & 4),
             "drive_present": bool(flags & 8),
             "drive_writable": bool(flags & 16),
+            "session": bool(flags & 32),
         }
 
     def get_time(self):
@@ -126,6 +204,62 @@ class Link:
 
     def set_time(self, unix_s):
         self.request(CMD_SET_TIME, struct.pack("<I", unix_s))
+
+    def sync_time(self):
+        """Set the clock at a whole second (the RTC restarts its sub-second
+        counter). A large change is confirmed on the device first, then sent
+        again within the grant time."""
+        status, _ = self.exchange(CMD_SET_TIME, struct.pack("<I", int(time.time())))
+        if status == PENDING:
+            self.confirmed(CMD_POLL, what="the clock change")
+        elif status != OK:
+            raise LinkError(STATUS.get(status, "status %d" % status), status)
+        now = time.time()
+        time.sleep(1.0 - (now % 1.0))
+        self.set_time(int(round(time.time())))
+
+    # -- vault -----------------------------------------------------------
+
+    def session(self):
+        self.confirmed(CMD_SESSION, what="access for this computer")
+
+    def entries(self):
+        out, after = [], 0
+        while True:
+            d = self.request(CMD_LIST, struct.pack("<H", after))
+            if not d:
+                return out
+            i = 0
+            while i < len(d):
+                eid, etype, flags, tl = struct.unpack("<HBBB", d[i:i + 5])
+                out.append((eid, etype, flags, d[i + 5:i + 5 + tl].decode("utf-8", "replace")))
+                i += 5 + tl
+                after = eid
+
+    def get(self, eid):
+        d = self.request(CMD_GET, struct.pack("<H", eid))
+        _, etype, flags = struct.unpack("<HBB", d[:4])
+        fields, i = {}, 4
+        while i + 2 <= len(d):
+            tag, ln = d[i], d[i + 1]
+            fields[tag] = d[i + 2:i + 2 + ln]
+            i += 2 + ln
+        return etype, flags, fields
+
+    def put(self, eid, etype, fields, what):
+        """fields: list of (tag, bytes); empty bytes removes the field."""
+        payload = struct.pack("<HB", eid, etype)
+        for tag, val in fields:
+            if len(val) > 255:
+                raise LinkError("field %d longer than 255 bytes" % tag)
+            payload += bytes([tag, len(val)]) + val
+        if len(payload) > MAX_PAYLOAD:
+            raise LinkError("entry too large for one request (%d bytes, max %d)" % (len(payload), MAX_PAYLOAD))
+        d = self.confirmed(CMD_PUT, payload, what)
+        return struct.unpack("<H", d[:2])[0]
+
+    def delete(self, eid):
+        self.confirmed(CMD_DELETE, struct.pack("<H", eid), "the deletion")
 
 
 def find_port():
@@ -137,16 +271,206 @@ def find_port():
     raise SystemExit("InkVault companion port not found (VID:PID 1209:0001, interface 1)")
 
 
+# -- otpauth:// ----------------------------------------------------------
+
+def parse_otpauth(uri):
+    """otpauth://totp/Issuer:account?secret=...&issuer=&digits=&period=&algorithm=
+    -> (title, user, [(tag, bytes)])"""
+    u = urlparse(uri.strip())
+    if u.scheme != "otpauth" or u.netloc.lower() != "totp":
+        raise ValueError("not an otpauth://totp/ URI (HOTP is not supported)")
+    q = {k.lower(): v[0] for k, v in parse_qs(u.query).items()}
+    label = unquote(u.path.lstrip("/"))
+    issuer, _, account = label.partition(":") if ":" in label else ("", "", label)
+    issuer = q.get("issuer", issuer).strip()
+    account = account.strip()
+    secret = q.get("secret", "").replace(" ", "").upper().rstrip("=")
+    try:
+        key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    except Exception:
+        raise ValueError("secret is not valid base32")
+    if not 10 <= len(key) <= 64:
+        raise ValueError("secret must be 10..64 bytes (got %d)" % len(key))
+    digits, period = int(q.get("digits", 6)), int(q.get("period", 30))
+    algo = q.get("algorithm", "SHA1").upper()
+    if digits not in (6, 7, 8) or not 10 <= period <= 300 or algo not in ALGOS:
+        raise ValueError("unsupported digits/period/algorithm (%s/%s/%s)" % (digits, period, algo))
+    title = (issuer or account or "totp")[:64]
+    fields = [(F_TOTP_SECRET, key), (F_TOTP_DIGITS, bytes([digits])),
+              (F_TOTP_PERIOD, struct.pack("<H", period)), (F_TOTP_ALGO, bytes([ALGOS[algo]]))]
+    return title, account, fields
+
+
+def flags_text(flags):
+    return " ".join(n for bit, n in EF if flags & bit) or "-"
+
+
+def ask_password(from_stdin=False):
+    if from_stdin:
+        pw = sys.stdin.readline().rstrip("\r\n")
+        if not pw:
+            raise LinkError("no password on stdin")
+        return pw.encode("utf-8")
+    pw = getpass.getpass("password (hidden): ")
+    if not pw or pw != getpass.getpass("again: "):
+        raise LinkError("passwords empty or different")
+    return pw.encode("utf-8")
+
+
+# -- commands --------------------------------------------------------------
+
+def vault_ready(link):
+    info = link.info()
+    if not info["vault"]:
+        raise LinkError("no vault on the device: create one on the device first")
+    if not info["unlocked"]:
+        raise LinkError("vault locked: unlock it on the device")
+    if not info["session"]:
+        link.session()
+
+
+def do_list(link):
+    rows = link.entries()
+    if not rows:
+        print("no entries")
+    for eid, etype, flags, title in rows:
+        print("%4d  %-8s  %-18s  %s" % (eid, TYPES.get(etype, "?"), flags_text(flags & 0x3F), title))
+
+
+def do_show(link, eid):
+    etype, flags, fields = link.get(eid)
+    print("id        %d" % eid)
+    print("type      %s" % TYPES.get(etype, "?"))
+    for tag, val in fields.items():
+        if tag == F_TOTP_DIGITS:
+            text = str(val[0])
+        elif tag == F_TOTP_PERIOD:
+            text = "%d s" % struct.unpack("<H", val)[0]
+        elif tag == F_TOTP_ALGO:
+            text = {v: k for k, v in ALGOS.items()}.get(val[0], "?")
+        else:
+            text = val.decode("utf-8", "replace")
+        print("%-9s %s" % (FIELD_NAMES.get(tag, "field %d" % tag), text))
+    secret = [n for bit, n in EF if flags & bit and n in ("pass", "otp", "note")]
+    print("secrets   %s (stay on the device)" % (" ".join(secret) or "-"))
+    if flags & 0x40:
+        print("(some fields too long to show)")
+
+
+def text_field(tag, value):
+    return (tag, value.encode("utf-8"))
+
+
+def do_add(link, a):
+    fields = [text_field(F_TITLE, a.title)]
+    if a.user:
+        fields.append(text_field(F_USER, a.user))
+    if a.url:
+        fields.append(text_field(F_URL, a.url))
+    if a.generate:
+        fields.append((F_GEN_PASSWORD, b""))
+    elif not a.no_password:
+        fields.append((F_PASSWORD, ask_password(a.password_stdin)))
+    eid = link.put(0, 1, fields, "the new entry")
+    print("added entry %d" % eid)
+
+
+def do_note(link, a):
+    text = sys.stdin.read().rstrip("\n").encode("utf-8")
+    eid = link.put(0, 3, [text_field(F_TITLE, a.title), (F_NOTES, text)], "the new note")
+    print("added note %d" % eid)
+
+
+def do_edit(link, a):
+    fields = []
+    if a.title:
+        fields.append(text_field(F_TITLE, a.title))
+    if a.user is not None:
+        fields.append(text_field(F_USER, a.user))
+    if a.url is not None:
+        fields.append(text_field(F_URL, a.url))
+    if a.generate:
+        fields.append((F_GEN_PASSWORD, b""))
+    elif a.password or a.password_stdin:
+        fields.append((F_PASSWORD, ask_password(a.password_stdin)))
+    for name in a.clear or []:
+        fields += [(tag, b"") for tag in CLEAR[name]]
+    if not fields:
+        raise LinkError("nothing to change")
+    link.put(a.id, 0, fields, "the change")
+    print("entry %d changed" % a.id)
+
+
+def do_totp(link, uri, to_id=None):
+    title, account, fields = parse_otpauth(uri)
+    if to_id:
+        link.put(to_id, 0, fields, "adding 2FA to entry %d" % to_id)
+        print("2FA added to entry %d" % to_id)
+        return
+    extra = [text_field(F_USER, account)] if account else []
+    eid = link.put(0, 2, [text_field(F_TITLE, title)] + extra + fields, "the 2FA entry '%s'" % title)
+    print("added 2FA entry %d (%s)" % (eid, title))
+
+
+def do_import(link, path):
+    with open(path) as f:
+        uris = [ln.strip() for ln in f if ln.strip().startswith("otpauth://")]
+    print("%d otpauth URIs in %s" % (len(uris), path))
+    done = 0
+    for n, uri in enumerate(uris, 1):
+        try:
+            title, _, _ = parse_otpauth(uri)
+            print("[%d/%d] %s" % (n, len(uris), title))
+            do_totp(link, uri)
+            done += 1
+        except (ValueError, LinkError) as e:
+            print("  skipped: %s" % e)
+            if isinstance(e, LinkError) and e.status in (8, 9) or str(e) == "cancelled":
+                break
+    print("%d of %d imported" % (done, len(uris)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info")
-    p_ping = sub.add_parser("ping")
-    p_ping.add_argument("--count", type=int, default=20)
-    p_time = sub.add_parser("time")
-    p_time.add_argument("action", nargs="?", choices=["sync"])
+    p = sub.add_parser("ping")
+    p.add_argument("--count", type=int, default=20)
+    p = sub.add_parser("time")
+    p.add_argument("action", nargs="?", choices=["sync"])
     sub.add_parser("dfu")
+    sub.add_parser("lock")
+    sub.add_parser("list")
+    p = sub.add_parser("show")
+    p.add_argument("id", type=int)
+    p = sub.add_parser("add")
+    p.add_argument("title")
+    p.add_argument("--user")
+    p.add_argument("--url")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--generate", action="store_true", help="password made by the device")
+    g.add_argument("--no-password", action="store_true")
+    g.add_argument("--password-stdin", action="store_true", help="read the password from stdin (scripts)")
+    p = sub.add_parser("note")
+    p.add_argument("title")
+    p = sub.add_parser("edit")
+    p.add_argument("id", type=int)
+    p.add_argument("--title")
+    p.add_argument("--user")
+    p.add_argument("--url")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--password", action="store_true", help="ask for a new password (hidden)")
+    g.add_argument("--generate", action="store_true", help="new password made by the device")
+    g.add_argument("--password-stdin", action="store_true", help="read the new password from stdin (scripts)")
+    p.add_argument("--clear", nargs="+", choices=sorted(CLEAR))
+    p = sub.add_parser("totp")
+    p.add_argument("uri", nargs="?", choices=["-"], help="'-': read the URI from stdin")
+    p.add_argument("--id", type=int, help="add the 2FA secret to this entry")
+    p = sub.add_parser("import")
+    p.add_argument("file")
+    p = sub.add_parser("del")
+    p.add_argument("id", type=int)
     a = ap.parse_args()
 
     link = Link(a.port)
@@ -169,10 +493,7 @@ def main():
             print("device reboots into the ROM DFU bootloader (USB 0483:df11)")
         elif a.cmd == "time":
             if a.action == "sync":
-                # Set at a whole second: the RTC restarts its sub-second counter.
-                now = time.time()
-                time.sleep(1.0 - (now % 1.0))
-                link.set_time(int(round(time.time())))
+                link.sync_time()
             dev = link.get_time()
             host = time.time()
             if dev is None:
@@ -180,7 +501,33 @@ def main():
             else:
                 print("device %s UTC, host - device = %+.3f s" %
                       (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(dev)), host - dev))
-    except LinkError as e:
+        elif a.cmd == "lock":
+            link.request(CMD_LOCK)
+            print("locked")
+        else:
+            vault_ready(link)
+            if a.cmd == "list":
+                do_list(link)
+            elif a.cmd == "show":
+                do_show(link, a.id)
+            elif a.cmd == "add":
+                do_add(link, a)
+            elif a.cmd == "note":
+                do_note(link, a)
+            elif a.cmd == "edit":
+                do_edit(link, a)
+            elif a.cmd == "totp":
+                if a.uri == "-":
+                    uri = sys.stdin.readline()
+                else:
+                    uri = getpass.getpass("otpauth URI (hidden): ")
+                do_totp(link, uri, a.id)
+            elif a.cmd == "import":
+                do_import(link, a.file)
+            elif a.cmd == "del":
+                link.delete(a.id)
+                print("entry %d deleted" % a.id)
+    except (LinkError, ValueError) as e:
         print("error: %s" % e)
         return 1
     finally:

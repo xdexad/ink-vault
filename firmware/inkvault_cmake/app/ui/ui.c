@@ -25,7 +25,7 @@
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
-  "menu", "gen", "genopt", "settings", "sleep", "about",
+  "menu", "gen", "genopt", "settings", "sleep", "about", "link",
 };
 
 static struct {
@@ -358,6 +358,7 @@ static void ui_render(bool full)
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
+    case UI_LINK:    ui_link_render(full); break;
     case UI_GEN:
     case UI_GENOPT:  ui_gen_render(u.screen, full); break;
     default:         ui_vault_render(u.screen, full); break;
@@ -447,6 +448,9 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_ABOUT:
       ui_about_event(e);
+      break;
+    case UI_LINK:
+      ui_link_event(e);
       break;
     case UI_GEN:
     case UI_GENOPT:

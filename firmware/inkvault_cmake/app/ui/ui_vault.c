@@ -86,6 +86,11 @@ void ui_vault_on_lock(void)
   crypto_wipe(&v, sizeof(v));
 }
 
+void ui_vault_hide_secrets(void)
+{
+  v.reveal = false;
+}
+
 void ui_vault_mark_dirty(void)
 {
   v.valid = false;
@@ -176,8 +181,8 @@ static void render_list(void)
   if (v.count == 0u) {
     ui_text_center(60, "no entries yet", UF_14B, GFX_BLACK);
     ui_text_center(84, "add them with the", UF_12, GFX_BLACK);
-    ui_text_center(97, "companion tool or", UF_12, GFX_BLACK);
-    ui_text_center(110, "'entry add'/'totp add'", UF_12, GFX_BLACK);
+    ui_text_center(97, "companion tool:", UF_12, GFX_BLACK);
+    ui_text_center(110, "inkvault_link.py add", UF_12, GFX_BLACK);
   }
   if (v.sel < v.top) v.top = v.sel;
   if (v.sel >= v.top + LIST_ROWS) v.top = (uint16_t)(v.sel - LIST_ROWS + 1u);

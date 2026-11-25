@@ -40,6 +40,14 @@ typedef struct {
 
 /* Create (id = 0) or replace (id != 0) an entry from a field list. */
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count);
+/* Create (*id = 0) or update an entry. For an existing entry each given
+ * field replaces the stored field with the same tag, a field with len 0
+ * removes it, all other stored fields stay (so a host can change the title
+ * without knowing the password). type 0 keeps the stored type. */
+vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count);
+/* One decryption: bit (1 << tag) set for every stored field, and the title
+ * (truncated to max bytes, not NUL-terminated; title may be NULL). */
+vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen);
 /* Read one field of an entry; *len = 0 if absent. */
 vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t max, uint16_t *len);
 const char *entry_type_name(uint8_t type);

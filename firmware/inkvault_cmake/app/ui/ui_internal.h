@@ -27,6 +27,7 @@ typedef enum {
   UI_SETTINGS,
   UI_SLEEP,
   UI_ABOUT,
+  UI_LINK,                 /* companion request (ui_link.c) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -85,6 +86,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e);
 void ui_vault_tick(ui_screen_t s);
 void ui_vault_mark_dirty(void);
 void ui_vault_open_entry(uint16_t id);   /* FULL refresh */
+void ui_vault_hide_secrets(void);        /* mask a revealed password */
 
 /* ui_menu.c */
 void ui_menu_open(void);
@@ -98,6 +100,10 @@ void ui_anim_reset(void);                /* screen change */
 bool ui_anim_replay(uint8_t loops);
 bool ui_anim_hold(int step);             /* console: freeze on a step (captures) */
 void ui_anim_print(void);
+
+/* ui_link.c (the rest is in ui.h) */
+void ui_link_render(bool full);
+void ui_link_event(const button_evt_t *e);
 
 /* ui_about.c */
 void ui_about_open(ui_screen_t back);

@@ -46,6 +46,16 @@ bool ui_anim_play(uint8_t loops);
 bool ui_anim_freeze(int step);
 void ui_anim_status(void);
 
+/* Companion requests (ui_link.c), used by app/link/link_vault.c.
+ * ask: show the request (head + 5 short lines); false if the current screen
+ * must not be interrupted (PIN entry, typing, generator, ...).
+ * answer: 0 waiting, 1 allowed (hold B4), -1 refused / screen left / none.
+ * done: close the request screen, optionally with a short message; to_list
+ * returns to the entry list instead of the interrupted screen. */
+bool ui_link_ask(const char *head, const char *const lines[5]);
+int ui_link_answer(void);
+void ui_link_done(const char *msg1, const char *msg2, bool to_list);
+
 /* Development: current Grid PIN layout (same as on screen), "" if not on the PIN screen. */
 void ui_debug_grid(char out[17]);
 

@@ -7,6 +7,7 @@
 #include "crypto.h"
 
 static uint8_t plain[VLOG_MAX_DATA];
+static uint8_t merged[VLOG_MAX_DATA];
 
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count)
 {
@@ -34,6 +35,77 @@ vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_des
   crypto_wipe(plain, n);
   if (r == VLOG_OK) *id = use;
   return r;
+}
+
+static bool put_field(uint32_t *n, uint8_t tag, const void *data, uint16_t len)
+{
+  if (*n + 3u + len > sizeof(merged)) return false;
+  merged[(*n)++] = tag;
+  merged[(*n)++] = (uint8_t)len;
+  merged[(*n)++] = (uint8_t)(len >> 8);
+  memcpy(&merged[*n], data, len);
+  *n += len;
+  return true;
+}
+
+vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count)
+{
+  uint16_t old = 0;
+  uint8_t old_type = 0;
+  uint32_t n = 0;
+  vlog_result_t r = VLOG_OK;
+
+  if (*id != 0u) {
+    r = vlog_get(*id, &old_type, plain, sizeof(plain), &old);
+    if (r != VLOG_OK) return r;
+    /* keep the stored fields that are not given */
+    for (uint32_t i = 0; i + 3u <= old;) {
+      uint8_t t = plain[i];
+      uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
+      if (i + 3u + l > old) break;
+      bool given = false;
+      for (uint32_t k = 0; k < count; k++) given = given || fields[k].tag == t;
+      if (!given && !put_field(&n, t, &plain[i + 3], l)) r = VLOG_ERR_TOO_BIG;
+      i += 3u + l;
+    }
+  }
+  for (uint32_t k = 0; k < count && r == VLOG_OK; k++) {
+    if (fields[k].len != 0u && !put_field(&n, fields[k].tag, fields[k].data, fields[k].len)) r = VLOG_ERR_TOO_BIG;
+  }
+  if (type == 0u) type = old_type;
+  if (r == VLOG_OK && type == 0u) r = VLOG_ERR_NOT_FOUND;
+  uint16_t use = *id;
+  if (r == VLOG_OK && use == 0u) {
+    use = vlog_new_id();
+    if (use == 0u) r = VLOG_ERR_IDS;
+  }
+  if (r == VLOG_OK) r = vlog_put(use, type, merged, (uint16_t)n);
+  if (r == VLOG_OK) *id = use;
+  crypto_wipe(plain, old);
+  crypto_wipe(merged, n);
+  return r;
+}
+
+vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen)
+{
+  uint16_t n = 0;
+  *tags = 0;
+  if (tlen) *tlen = 0;
+  vlog_result_t r = vlog_get(id, NULL, plain, sizeof(plain), &n);
+  if (r != VLOG_OK) return r;
+  for (uint32_t i = 0; i + 3u <= n;) {
+    uint8_t t = plain[i];
+    uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
+    if (i + 3u + l > n) break;
+    if (t < 32u) *tags |= 1uL << t;
+    if (t == FIELD_TITLE && title && tlen) {
+      *tlen = l > max ? max : l;
+      memcpy(title, &plain[i + 3], *tlen);
+    }
+    i += 3u + l;
+  }
+  crypto_wipe(plain, n);
+  return VLOG_OK;
 }
 
 vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t max, uint16_t *len)

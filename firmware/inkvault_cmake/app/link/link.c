@@ -5,7 +5,11 @@
 #include <string.h>
 
 #include "boot_dfu.h"
+#include "crypto.h"
 #include "cobs.h"
+#include "link_vault.h"
+#include "vault.h"
+#include "version.h"
 #include "main.h"
 #include "rtc_clock.h"
 #include "usb.h"
@@ -15,11 +19,6 @@
 #define RESP_MAX     (FRAME_MAX + 1u)                     /* response: + status byte */
 #define ENC_MAX      (COBS_MAX_ENCODED(FRAME_MAX))
 
-#ifndef FW_VERSION_MAJOR
-#define FW_VERSION_MAJOR 0u
-#define FW_VERSION_MINOR 5u
-#define FW_VERSION_PATCH 2u
-#endif
 
 static uint8_t rx_enc[ENC_MAX];
 static uint32_t rx_len;
@@ -61,7 +60,9 @@ static void cmd_get_info(uint8_t seq)
   const uint32_t *uid = (const uint32_t *)UID_BASE;
   uint16_t flags = 0;
   if (rtc_clock_is_set()) flags |= 1u << 0;
-  /* bit 1 vault present, bit 2 unlocked: no vault yet */
+  if (vault_state() != VAULT_NONE) flags |= 1u << 1;
+  if (vault_state() == VAULT_UNLOCKED) flags |= 1u << 2;
+  if (link_vault_session()) flags |= 1u << 5;
   if (usb_msc_present()) flags |= 1u << 3;
   if (!usb_msc_write_protected()) flags |= 1u << 4;
   size_t n = 0;
@@ -86,6 +87,7 @@ static void dispatch(const uint8_t *f, uint16_t plen)
   uint8_t cmd = f[0], seq = f[1];
   const uint8_t *p = &f[HDR_LEN];
   uint8_t rcmd = (uint8_t)(cmd | 0x80u);
+  uint8_t st = LINK_OK;
 
   switch (cmd) {
     case LINK_CMD_PING:
@@ -105,10 +107,13 @@ static void dispatch(const uint8_t *f, uint16_t plen)
       break;
     }
     case LINK_CMD_SET_TIME:
-      /* TODO(security): once the vault exists, require unlock or an on-device
-       * confirmation for large clock changes (TOTP codes depend on it). */
+      /* large changes of a set clock need a confirmation (TOTP depends on it) */
       if (plen != 4u) {
         respond(rcmd, seq, LINK_ERR_LENGTH, NULL, 0);
+      } else if (get32(p) < 946684800uL || get32(p) > 4102444799uL) {
+        respond(rcmd, seq, LINK_ERR_VALUE, NULL, 0);
+      } else if (!link_vault_time_check(get32(p), &st)) {
+        respond(rcmd, seq, st, NULL, 0);
       } else if (!rtc_clock_set_unix(get32(p))) {
         respond(rcmd, seq, LINK_ERR_VALUE, NULL, 0);
       } else {
@@ -129,9 +134,14 @@ static void dispatch(const uint8_t *f, uint16_t plen)
       respond(rcmd, seq, LINK_ERR_DENIED, NULL, 0);
 #endif
       break;
-    default:
-      respond(rcmd, seq, LINK_ERR_UNKNOWN, NULL, 0);
+    default: {
+      static uint8_t out[LINK_MAX_PAYLOAD];
+      uint16_t olen = 0;
+      st = link_vault_cmd(cmd, p, plen, out, &olen);
+      respond(rcmd, seq, st, out, olen);
+      crypto_wipe(out, sizeof(out));
       break;
+    }
   }
 }
 
@@ -157,6 +167,7 @@ static void handle_frame(void)
 
 void link_poll(void)
 {
+  link_vault_poll();
   if (dfu_at_ms != 0u && (int32_t)(HAL_GetTick() - dfu_at_ms) >= 0) {
     boot_enter_dfu();
     dfu_at_ms = 0;   /* only reached if not possible */
