@@ -834,6 +834,16 @@ static void cmd_ui(int argc, char **argv)
   else if (strcmp(sub, "open") == 0 && argc > 2) {
     if (!ui_open_entry((uint16_t)atoi(argv[2]))) console_puts("vault is locked\n");
   }
+  else if (strcmp(sub, "anim") == 0) {
+    const char *op = argc > 2 ? argv[2] : "";
+    bool ok = true;
+    if (strcmp(op, "play") == 0) ok = ui_anim_play(argc > 3 ? (uint8_t)atoi(argv[3]) : 1u);
+    else if (strcmp(op, "hold") == 0 && argc > 3) ok = ui_anim_freeze(atoi(argv[3]));
+    else if (op[0] != '\0') { console_puts("usage: ui anim [play [loops] | hold <step>]\n"); return; }
+    if (!ok) console_puts("no animation on this screen (geek mode) or bad step\n");
+    ui_anim_status();
+    return;
+  }
   else if (strcmp(sub, "grid") == 0) {
     char g[17];
     ui_debug_grid(g);
@@ -841,7 +851,7 @@ static void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | lock | refresh | open <id> | grid]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | lock | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, leds %s\n", ui_screen_name(),
@@ -1005,7 +1015,7 @@ static const console_cmd_t commands[] = {
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz|autolock|leds|lock|refresh|open <id>|grid] UI + settings", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|leds|lock|refresh|open|grid|anim] UI", cmd_ui },
   { "sleep", "[now] standby status / sleep now (BTN4 wakes)",   cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 };

@@ -6,7 +6,11 @@
  * symbol, so watching the fingers reveals nothing.
  *
  * Left chord (B1+B2) = back (undo row choice or last symbol); right chord
- * (B3+B4) = cancel. The entered symbols are never drawn. */
+ * (B3+B4) = cancel. The entered symbols are never drawn.
+ *
+ * Change PIN (settings): the current PIN is checked like an unlock (the
+ * vault is locked and unlocked again, so a wrong PIN costs an attempt and
+ * leaves the vault locked), then the new PIN is entered twice. */
 #include <string.h>
 
 #include "crypto.h"
@@ -70,14 +74,87 @@ void ui_pin_start(ui_pin_mode_t mode, ui_screen_t after_unlock)
   wipe();
   p.mode = mode;
   p.after = after_unlock;
-  if (mode == PIN_CREATE1) p.mismatch = false;
+  if (mode == PIN_CREATE1 || mode == PIN_CHANGE_OLD) p.mismatch = false;
   shuffle();
   ui_go(UI_PIN, false);
+}
+
+void ui_pin_cancel(void)
+{
+  wipe();
+}
+
+static void unlock_failed(vault_result_t r, ui_screen_t back)
+{
+  switch (r) {
+    case VAULT_ERR_BAD_PIN:
+      ui_go(UI_DENIED, true);
+      break;
+    case VAULT_ERR_WIPED: {
+      /* the settings went with the vault: defaults, except the display mode
+       * (not a secret), so geek mode shows Vix's ghost on the wiped screen */
+      bool geek = ui_is_geek();
+      ui_settings_load();
+      ui_settings()->geek = geek;
+      ui_go(UI_WIPED, true);
+      break;
+    }
+    default:
+      ui_message("unlock", "unlock FAILED", vault_result_name(r), "", back, 0);
+      break;
+  }
+}
+
+/* Change PIN: the three steps after the current PIN was entered. */
+static void finish_change(void)
+{
+  if (p.mode == PIN_CHANGE_OLD) {
+    vault_lock();                         /* check it exactly like an unlock */
+    vault_result_t r = vault_unlock(p.pin);
+    wipe();
+    if (r != VAULT_OK) {
+      ui_vault_on_lock();
+      ui_gen_wipe();
+      unlock_failed(r, UI_LOCK);
+      return;
+    }
+    p.mode = PIN_CHANGE1;
+    p.mismatch = false;
+    shuffle();
+    ui_redraw();
+    return;
+  }
+  if (p.mode == PIN_CHANGE1) {
+    memcpy(p.first, p.pin, sizeof(p.first));
+    crypto_wipe(p.pin, sizeof(p.pin));
+    p.n = 0;
+    p.mode = PIN_CHANGE2;
+    shuffle();
+    ui_redraw();
+    return;
+  }
+  bool same = crypto_equal(p.first, p.pin, PIN_LEN);
+  vault_result_t r = same ? vault_change_pin(p.pin) : VAULT_ERR_PIN_FORMAT;
+  wipe();
+  if (!same) {
+    p.mismatch = true;
+    p.mode = PIN_CHANGE1;
+    shuffle();
+    ui_redraw();
+  } else if (r == VAULT_OK) {
+    ui_message("pin", "PIN changed", "use the new PIN", "from now on", UI_SETTINGS, 3000);
+  } else {
+    ui_message("pin", "change FAILED", vault_result_name(r), "old PIN still valid", UI_SETTINGS, 0);
+  }
 }
 
 static void finish(void)
 {
   p.pin[PIN_LEN] = '\0';
+  if (p.mode >= PIN_CHANGE_OLD) {
+    finish_change();
+    return;
+  }
   if (p.mode == PIN_CREATE1) {
     memcpy(p.first, p.pin, sizeof(p.first));
     crypto_wipe(p.pin, sizeof(p.pin));
@@ -109,21 +186,11 @@ static void finish(void)
 
   vault_result_t r = vault_unlock(p.pin);
   wipe();
-  switch (r) {
-    case VAULT_OK:
-      ui_vault_on_unlock();
-      if (p.after == UI_TOTP) ui_vault_open_totp(); else ui_go(UI_LIST, false);
-      break;
-    case VAULT_ERR_BAD_PIN:
-      ui_go(UI_DENIED, true);
-      break;
-    case VAULT_ERR_WIPED:
-      ui_settings_load();                 /* the settings went with the vault: defaults */
-      ui_go(UI_WIPED, true);
-      break;
-    default:
-      ui_message("unlock", "unlock FAILED", vault_result_name(r), "", UI_LOCK, 0);
-      break;
+  if (r == VAULT_OK) {
+    ui_vault_on_unlock();
+    if (p.after == UI_TOTP) ui_vault_open_totp(); else ui_go(UI_LIST, false);
+  } else {
+    unlock_failed(r, UI_LOCK);
   }
 }
 
@@ -139,8 +206,10 @@ void ui_pin_event(const button_evt_t *e)
       }
       ui_redraw();
     } else if (e->mask == (BUTTON_MASK(3) | BUTTON_MASK(4))) {   /* cancel */
+      bool change = p.mode >= PIN_CHANGE_OLD;
       wipe();
-      ui_go(vault_state() == VAULT_NONE ? UI_NOVAULT : UI_LOCK, false);
+      if (change && vault_state() == VAULT_UNLOCKED) ui_go(UI_SETTINGS, false);
+      else ui_go(vault_state() == VAULT_NONE ? UI_NOVAULT : UI_LOCK, false);
     }
     return;
   }
@@ -164,13 +233,14 @@ void ui_pin_event(const button_evt_t *e)
 void ui_pin_render(bool full)
 {
   char s[24];
-  const char *title = p.mode == PIN_UNLOCK ? "unlock" : p.mode == PIN_CREATE1 ? "new pin" : "repeat pin";
-  if (p.mode == PIN_UNLOCK) {
+  static const char *const titles[] = { "unlock", "new pin", "repeat pin", "current pin", "new pin", "repeat pin" };
+  const char *title = titles[p.mode];
+  if (p.mode == PIN_UNLOCK || p.mode == PIN_CHANGE_OLD) {
     s[0] = 't'; s[1] = 'r'; s[2] = 'i'; s[3] = 'e'; s[4] = 's'; s[5] = ' ';
     s[6] = (char)('0' + vault_attempts_left());
     s[7] = '\0';
   } else {
-    strcpy(s, p.mode == PIN_CREATE1 ? "1/2" : "2/2");
+    strcpy(s, (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1) ? "1/2" : "2/2");
   }
   ui_status_bar(title, s, false);
 
@@ -185,7 +255,7 @@ void ui_pin_render(bool full)
     }
     if (i == p.n) gfx_hline(x, y + 13, 11, GFX_BLACK);
   }
-  if (p.mismatch && p.mode == PIN_CREATE1) {
+  if (p.mismatch && (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1)) {
     ui_text(UI_MARGIN, 40, "PINs differ, again", UF_12, GFX_BLACK);
   } else {
     ui_text(UI_MARGIN, 40, p.row < 0 ? "pick ROW of symbol" : "pick COLUMN", UF_12, GFX_BLACK);

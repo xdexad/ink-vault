@@ -5,7 +5,9 @@ Everything in this directory is public once pushed.
 
     media/
       photos/    photos of the hardware, one file per shot
-      screens/   e-paper screenshots, renders and mockups chosen for publication
+      screens/   e-paper screenshots, renders, GIFs and mockups chosen for publication;
+                 made from the real frame buffer with firmware/tools/screens.py
+                 (scripts in screens/scripts/, demo vault only)
       social/    one directory per post: YYYY-MM-DD_topic/ with post.md and the images used
 
 Naming: YYYY-MM-DD_short-description.ext, lower case, words joined with "-",

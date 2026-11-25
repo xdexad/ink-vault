@@ -1,0 +1,18 @@
+# Geek mode: Vix dozes on the lock screen and wags on the About screen.
+console ui geek
+console ui lock
+gif vix_doze
+anim 3
+png lock_geek
+gif -
+press 4
+pin 1A2B3C 1000
+press 3
+press 2
+press 2
+press 2
+press 4
+gif vix_about
+anim 3
+png about_geek
+console ui strict

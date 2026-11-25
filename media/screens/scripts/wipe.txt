@@ -1,0 +1,18 @@
+# Geek mode: three wrong PINs. Vix gets angry before the last try, then the
+# vault is erased and his ghost floats. ERASES THE VAULT - test vault only.
+gif -
+console ui geek
+console ui lock
+press 4
+pin 000000
+press 4
+pin 000000
+gif vix_angry
+anim 3
+png denied_geek
+gif -
+press 4
+pin 000000
+gif vix_ghost
+anim 3
+png wiped_geek

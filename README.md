@@ -1,87 +1,99 @@
-InkVault
-========
+![InkVault booting on the NUCLEO-C5A3ZG](media/photos/2026-11-25_banner-boot.jpg)
 
-An offline password vault and TOTP keychain with an e-paper display, built on the
-STM32C5 microcontroller (NUCLEO-C5A3ZG).
+# InkVault
 
-InkVault stores passwords, two-factor (TOTP) secrets, SSH keys, certificates and
-encrypted notes. It shows the selected entry on the e-paper screen, types passwords
-into the computer as a USB keyboard and computes TOTP codes from its own real-time
-clock. No phone, cloud account or host software is needed.
+**An offline password vault and 2FA keychain with an e-paper screen.**
+Built on the STM32C5 microcontroller (NUCLEO-C5A3ZG board). No phone, no cloud, no app needed.
 
-The vault key is wrapped by the STM32C5 SAES engine with the device-unique hardware
-key (DHUK), so it can be used but never read by software, and the vault cannot be
-decrypted on another chip.
+Unlock with the shuffled Grid PIN, 2FA codes, password generator (real screen captures):
 
-![Test firmware on the NUCLEO-C5A3ZG](media/photos/2026-11-22_test-fw-v0.2.jpg)
+<p>
+  <img src="media/screens/2026-11-25_unlock.gif" width="200" alt="Unlock with the Grid PIN">
+  <img src="media/screens/2026-11-25_totp.gif" width="200" alt="TOTP codes">
+  <img src="media/screens/2026-11-25_generator.gif" width="200" alt="Password generator">
+</p>
 
-This is an entry for the STM32Cube Innovation Challenge by Elektor and
-STMicroelectronics. Project page on Elektor Labs:
-https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5
+Geek mode with Vix the fox: dozing on the lock screen, wagging on About, angry before the last
+PIN try, a ghost after the vault is erased:
 
-Status
-------
+<p>
+  <img src="media/screens/2026-11-25_vix-doze.gif" width="150" alt="Lock screen: Vix dozing">
+  <img src="media/screens/2026-11-25_vix-about.gif" width="150" alt="About screen: Vix wagging">
+  <img src="media/screens/2026-11-25_vix-angry.gif" width="150" alt="Wrong PIN: Vix angry">
+  <img src="media/screens/2026-11-25_vix-ghost.gif" width="150" alt="Vault erased: Vix's ghost">
+</p>
 
-Early development. Working on the board: clock tree, UART console, four debounced
-buttons, e-paper driver with full three-colour refresh (about 21 s) and fast
-black/white partial refresh (about 0.8 s). Everything else is planned.
+## What it does
 
-Planned:
+- 🔑 **Stores passwords**, 2FA (TOTP) secrets and notes, encrypted in the chip's flash.
+- ⌨️ **Types a password** into any computer as a USB keyboard, after you confirm with a button.
+- ⏱️ **Shows 2FA codes** from its own real-time clock.
+- 🎲 **Generates passwords** and passphrases with the hardware random number generator.
+- 🔒 **Unlocks with a 6-symbol PIN** on a shuffled grid. Three wrong PINs erase the vault.
+- 💤 **Sleeps** when idle. The e-paper keeps the picture without power.
+- 🦊 Optional **geek mode** with Vix the fox, animated on the e-paper.
 
-- encrypted vault in internal flash, key wrapped with SAES + DHUK
-- unlock with a 6-symbol PIN entered on a shuffled grid with four buttons,
-  vault erased after 3 wrong attempts
-- password typing as a USB HID keyboard (US layout), after button confirmation
-- TOTP / HOTP (RFC 6238 / RFC 4226) on the HASH peripheral
-- password and passphrase generator on the hardware TRNG
-- read-only USB drive for VPN profiles and certificates while unlocked
-- portable encrypted backup, companion tool over USB
-- MPU isolation, tamper detection, low-power standby with RTC
-- stretch goal: FIDO2 / U2F with the PKA and CCB
+## Why it is safe
 
-Hardware
---------
+- The vault key is locked inside the chip's crypto engine (SAES with the device-unique key).
+  Software can use it but never read it. A copy of the flash is useless on another chip.
+- The device works offline. Nothing leaves it until you press a button.
+- Secrets are wiped from the screen and memory when the vault locks.
 
-- NUCLEO-C5A3ZG (STM32C5A3ZG, Cortex-M33, 144 MHz, 1 MB flash, 256 KB RAM)
-- WeAct Studio 2.9" e-paper, 296 x 128, black/white/red, SSD1680, SPI
-- four push buttons next to the lower half of the screen
+## Hardware
 
-Connect the display before powering the board. Hot-plugging the display trips the
-over-current protection of the Nucleo.
+<img src="media/photos/2026-11-25_boot-front.jpg" width="280" align="right" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
 
-Building and flashing
----------------------
+| Part | Notes |
+|---|---|
+| NUCLEO-C5A3ZG | STM32C5A3ZG, Cortex-M33, 144 MHz, 1 MB flash |
+| WeAct 2.9" e-paper | 296 × 128, black / white / red, SSD1680, SPI |
+| 4 push buttons | B1–B4 next to the screen |
 
-Requirements: arm-none-eabi-gcc, CMake, Ninja, STM32CubeProgrammer CLI.
-The hardware configuration is made with STM32CubeMX2 (firmware/inkvault.ioc2),
-the drivers are STM32 HAL2.
+Connect the display **before** powering the board.
 
-    firmware/tools/build_flash.sh            # build only
-    firmware/tools/build_flash.sh flash      # build, flash, verify, reset
+<br clear="all">
 
-The firmware has a console on the ST-LINK virtual COM port (115200 8N1):
+## Build and flash
 
-    python3 firmware/tools/uart.py cmd "help"
+You need `arm-none-eabi-gcc`, CMake, Ninja and STM32CubeProgrammer.
 
-The flash script never writes option bytes. Readout protection (RDP) for a
-finished device is a manual step and is never enabled during development.
+```sh
+firmware/tools/build_flash.sh          # build
+firmware/tools/build_flash.sh flash    # build, flash, reset
+```
 
-Repository layout
------------------
+The firmware has a test console on the ST-LINK serial port (115200 baud):
 
-    firmware/        STM32CubeMX2 project, application code in inkvault_cmake/app/
-    firmware/tools/  build/flash script, UART console helper, font generator
-    media/           photos and material for publications
-    datasheets/      index of the vendor documents used (the PDFs are not included)
+```sh
+python3 firmware/tools/uart.py cmd "help"
+```
 
-License
--------
+The scripts never touch option bytes or readout protection.
 
-MIT, see LICENSE.
+## Status
 
-Third-party code keeps its own license: STM32 HAL2 drivers and device files
-(BSD-3-Clause, STMicroelectronics, see the LICENSE.md files in
-firmware/inkvault_cmake/), bitmap fonts generated from DejaVu Sans Mono (DejaVu
-fonts license), Terminus Font (SIL OFL 1.1), partial-refresh waveform from the
-WeAct Studio e-paper examples, EFF Large Wordlist for passphrases (Electronic
-Frontier Foundation, CC BY 3.0 US; firmware/tools/data/README.md).
+Work in progress for the **STM32Cube Innovation Challenge** (Elektor + STMicroelectronics).
+Firmware 0.10: vault, PIN, TOTP, typing, generator, settings, sleep and Vix animations work on the board.
+Next: companion app, backups, USB drive with files, power measurements, enclosure.
+
+[Project page on Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5)
+
+## More
+
+| File | What's inside |
+|---|---|
+| [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
+| [st-errata.md](st-errata.md) | ST quirks found along the way |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+Third-party parts keep their licenses:
+- STM32 HAL2 drivers and device files: BSD-3-Clause, STMicroelectronics
+- Terminus Font: SIL OFL 1.1
+- Bitmap fonts from DejaVu Sans Mono: DejaVu fonts license
+- Partial-refresh waveform: WeAct Studio e-paper examples
+- EFF Large Wordlist: Electronic Frontier Foundation, CC BY 3.0 US
+  ([details](firmware/tools/data/README.md))

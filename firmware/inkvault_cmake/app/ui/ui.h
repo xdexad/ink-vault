@@ -40,6 +40,12 @@ void ui_refresh_entries(void);
 void ui_gen_get_options(pwgen_opts_t *o);
 bool ui_gen_set_options(const pwgen_opts_t *o);
 
+/* Vix animation of the current screen: play n loops, freeze on a step
+ * (frame captures), print the state. False = none on this screen. */
+bool ui_anim_play(uint8_t loops);
+bool ui_anim_freeze(int step);
+void ui_anim_status(void);
+
 /* Development: current Grid PIN layout (same as on screen), "" if not on the PIN screen. */
 void ui_debug_grid(char out[17]);
 

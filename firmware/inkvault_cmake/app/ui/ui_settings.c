@@ -86,16 +86,16 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_SLEEP]    = { "standby when locked", "and idle; the screen", "stays, B4 wakes" },
     [ROW_CLOCK]    = { "set over USB:", "inkvault_link.py", "time sync" },
     [ROW_LAYOUT]   = { "keyboard typing", "assumes the US", "layout on the host" },
-    [ROW_PIN]      = { "6 hex symbols,", "Grid PIN entry", "" },
+    [ROW_PIN]      = { "6 hex symbols, Grid", "entry; CHANGE asks", "the current PIN" },
     [ROW_WIPE]     = { "wrong PINs in a row", "erase the vault", "" },
-    [ROW_VERSION]  = { "InkVault firmware", "", "" },
+    [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
   };
   for (int i = 0; i < 3; i++) l[i] = help[row][i];
 }
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_SLEEP;
+  return row <= ROW_SLEEP || row == ROW_PIN || row == ROW_VERSION;
 }
 
 void ui_settings_render(bool full)
@@ -132,6 +132,8 @@ void ui_settings_render(bool full)
     k[4].style = UK_PRIMARY;
   } else if (!row_changeable(st.sel)) {
     k[4].label = NULL;
+  } else if (st.sel == ROW_VERSION) {
+    k[4].label = "ABOUT";
   }
   ui_softkeys(k);
 }
@@ -185,6 +187,13 @@ void ui_settings_event(const button_evt_t *e)
     if (st.sel == ROW_TZ) {
       st.tz_before = ui_settings()->tz_min;
       st.editing = true;
+    } else if (st.sel == ROW_PIN) {
+      st.save_failed = !ui_settings_commit(true);   /* nothing pending across the PIN flow */
+      ui_pin_start(PIN_CHANGE_OLD, UI_SETTINGS);
+      return;
+    } else if (st.sel == ROW_VERSION) {
+      ui_about_open(UI_SETTINGS);
+      return;
     } else {
       change(st.sel);
     }

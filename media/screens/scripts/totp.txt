@@ -1,0 +1,8 @@
+# TOTP codes (big digits). Starts unlocked on the entry list.
+gif totp
+shot 1200
+press 3
+press 2
+press 4 3000
+press 2 3000
+press 3 1500

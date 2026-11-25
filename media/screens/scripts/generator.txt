@@ -1,0 +1,13 @@
+# Password generator. Starts unlocked on the entry list.
+gif generator
+press 3
+press 4 2500
+press 1 2500
+press 2
+press 4
+press 3 2500
+press 1 2500
+press 2
+press 4
+press 3 1500
+press 3 1500

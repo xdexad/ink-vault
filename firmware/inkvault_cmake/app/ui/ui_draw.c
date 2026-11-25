@@ -51,6 +51,42 @@ void ui_text_right(int x_right, int y, const char *s, ui_font_t f, gfx_color_t c
   ui_text(x_right - ui_text_w(s, f), y, s, f, c);
 }
 
+/* Glyph pixel of a font (outside the cell = 0). */
+static bool glyph_bit(const font_t *f, char ch, int col, int row)
+{
+  if (col < 0 || row < 0 || col >= f->width || row >= f->height) return false;
+  if (ch < f->first || ch > f->last) return false;
+  const uint8_t *g = f->bitmap + (uint32_t)(ch - f->first) * f->height * f->bytes_per_row;
+  return (g[row * f->bytes_per_row + (col >> 3)] & (0x80u >> (col & 7))) != 0u;
+}
+
+/* Text at twice the size with the EPX / Scale2x rule: each pixel becomes a
+ * 2x2 block whose corners take the colour of two equal neighbours, so the
+ * diagonals stay smooth instead of turning into stairs. */
+int ui_text_big(int x, int y, const char *s, ui_font_t fi, gfx_color_t c)
+{
+  const font_t *f = fonts[fi];
+  for (; *s; s++, x += 2 * f->width) {
+    if (*s == ' ') continue;
+    for (int r = 0; r < f->height; r++) {
+      for (int k = 0; k < f->width; k++) {
+        bool p = glyph_bit(f, *s, k, r);
+        bool a = glyph_bit(f, *s, k, r - 1), b = glyph_bit(f, *s, k + 1, r);
+        bool l = glyph_bit(f, *s, k - 1, r), d = glyph_bit(f, *s, k, r + 1);
+        bool e[4] = { p, p, p, p };
+        if (l == a && l != d && a != b) e[0] = a;
+        if (a == b && a != l && b != d) e[1] = b;
+        if (d == l && d != b && l != a) e[2] = l;
+        if (b == d && b != a && d != l) e[3] = d;
+        for (int q = 0; q < 4; q++) {
+          if (e[q]) gfx_pixel(x + 2 * k + (q & 1), y + 2 * r + (q >> 1), c);
+        }
+      }
+    }
+  }
+  return x;
+}
+
 void ui_status_bar(const char *left, const char *right, bool fox)
 {
   gfx_fill_rect(0, 0, UI_W, UI_BAR_H, GFX_BLACK);

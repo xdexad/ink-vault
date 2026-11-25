@@ -25,7 +25,7 @@
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
-  "menu", "gen", "genopt", "settings", "sleep",
+  "menu", "gen", "genopt", "settings", "sleep", "about",
 };
 
 static struct {
@@ -45,6 +45,7 @@ static struct {
   char msg[3][22];
   ui_screen_t msg_next;
   uint32_t msg_ms;
+  ivg_asset_id_t msg_anim;   /* IVG_ASSET_COUNT = none */
 } u;
 
 /* ------------------------------------------------------------------ */
@@ -85,6 +86,7 @@ void ui_go(ui_screen_t s, bool full)
   u.screen = s;
   u.entered_ms = HAL_GetTick();
   if (full) u.full_pending = true;
+  ui_anim_reset();
   update_leds();
   display_request(false);
 }
@@ -97,6 +99,13 @@ void ui_redraw(void)
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
                 uint32_t ms)
 {
+  ui_message_anim(IVG_ASSET_COUNT, title, l1, l2, l3, next, ms);
+}
+
+void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, const char *l2,
+                     const char *l3, ui_screen_t next, uint32_t ms)
+{
+  u.msg_anim = anim;
   snprintf(u.msg_title, sizeof(u.msg_title), "%s", title ? title : "");
   snprintf(u.msg[0], sizeof(u.msg[0]), "%s", l1 ? l1 : "");
   snprintf(u.msg[1], sizeof(u.msg[1]), "%s", l2 ? l2 : "");
@@ -203,20 +212,20 @@ static void render_lock(bool full)
 
   int y = 88;
   if (u.set.geek) {
-    ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, y, full, false);
-    ui_text(88, y, "z", UF_12, GFX_BLACK);
-    ui_text(94, y - 6, "Z", UF_14B, GFX_BLACK);
-    ui_text_center(y + 38, "vix guards", UF_12, GFX_BLACK);
-    ui_text_center(y + 50, "your vault", UF_12, GFX_BLACK);
-    y += 70;
-    ui_asset(IVG_VIX_CHIBI, 0, UI_MARGIN, y, full, false);
+    ui_anim_sprite(IVG_ANIM_DOZE, 14, 76, 3);     /* Vix dozes: a few breaths, then rests */
+    ui_text(98, 92, "z", UF_12, GFX_BLACK);
+    ui_text(104, 84, "Z", UF_14B, GFX_BLACK);
+    snprintf(s, sizeof(s), "device %s", u.fingerprint);
+    ui_text_center(180, s, UF_12, GFX_BLACK);
+    ui_text_center(193, "is it yours?", UF_12, GFX_BLACK);
+    y = 212;
   } else {
     ui_asset(IVG_FOX_MINI, 0, 14, y + 8, full, false);
+    ui_text(46, y, "device", UF_12, GFX_BLACK);
+    ui_text(46, y + 12, u.fingerprint, UF_12, GFX_BLACK);
+    ui_text(46, y + 24, "is it yours?", UF_12, GFX_BLACK);
+    y += 44;
   }
-  ui_text(46, y, "device", UF_12, GFX_BLACK);
-  ui_text(46, y + 12, u.fingerprint, UF_12, GFX_BLACK);
-  ui_text(46, y + 24, "is it yours?", UF_12, GFX_BLACK);
-  y += 44;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   ui_text_center(y + 8, "offline " UI_SYM_MIDDOT " sealed", UF_12, GFX_BLACK);
 
@@ -248,7 +257,11 @@ static void render_denied(bool full)
 
   snprintf(s, sizeof(s), "tries %u", left);
   ui_status_bar("unlock", s, false);
-  if (u.set.geek) {
+  int y = 92;
+  if (u.set.geek && left == 1u) {
+    ui_anim_sprite(IVG_ANIM_ANGRY, 14, 16, 3);   /* last try: Vix is not amused */
+    y = 118;
+  } else if (u.set.geek) {
     ui_asset(IVG_VIX_HEAD_HD, IVG_VIX_HEAD_HD_DIZZY, 24, 22, full, false);
   } else {
     for (int row = 0; row < 46; row++) {          /* warning triangle */
@@ -258,14 +271,15 @@ static void render_denied(bool full)
     gfx_fill_rect(61, 44, 6, 16, GFX_WHITE);
     gfx_fill_rect(61, 64, 6, 6, GFX_WHITE);
   }
-  ui_text_center(92, "WRONG PIN", UF_20B, red);
+  ui_text_center(y, "WRONG PIN", UF_20B, red);
   snprintf(s, sizeof(s), left == 1u ? "%u try left" : "%u tries left", left);
-  ui_text_center(118, s, UF_16B, GFX_BLACK);
+  ui_text_center(y + 26, s, UF_16B, GFX_BLACK);
   if (left == 1u) {
-    gfx_rect(8, 142, UI_W - 16, 46, GFX_BLACK);
-    ui_text_center(147, "next failure", UF_12, GFX_BLACK);
-    ui_text_center(160, "WIPES the vault", UF_12, red);
-    ui_text_center(173, "backup ready?", UF_12, GFX_BLACK);
+    y += 50;
+    gfx_rect(8, y, UI_W - 16, 46, GFX_BLACK);
+    ui_text_center(y + 5, "next failure", UF_12, GFX_BLACK);
+    ui_text_center(y + 18, "WIPES the vault", UF_12, red);
+    ui_text_center(y + 31, "backup ready?", UF_12, GFX_BLACK);
   }
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "RETRY", UK_NORMAL, -1 } };
   ui_softkeys(k);
@@ -277,7 +291,7 @@ static void render_wiped(bool full)
   ui_status_bar("vault", "erased", false);
   int y = 26;
   if (u.set.geek) {
-    ui_asset(IVG_VIX_GHOST, 0, 14, 22, full, false);
+    ui_anim_sprite(IVG_ANIM_GHOST, 14, 22, 4);
     y = 126;
   } else {
     ui_text_center(y + 10, "VAULT", UF_20B, red);
@@ -313,9 +327,14 @@ static void render_sleep(void)
 
 static void render_message(void)
 {
+  int y = 100;
   ui_status_bar(u.msg_title, NULL, u.set.geek);
+  if (u.set.geek && u.msg_anim < IVG_ASSET_COUNT) {
+    ui_anim_sprite(u.msg_anim, 14, 20, 4);
+    y = 128;
+  }
   for (int i = 0; i < 3; i++) {
-    ui_text_center(100 + 16 * i, u.msg[i], i == 0 ? UF_14B : UF_12, GFX_BLACK);
+    ui_text_center(y + 16 * i, u.msg[i], i == 0 ? UF_14B : UF_12, GFX_BLACK);
   }
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, K_NONE, { "OK", UK_NORMAL, -1 } };
   ui_softkeys(k);
@@ -338,6 +357,7 @@ static void ui_render(bool full)
     case UI_SLEEP:   render_sleep();      break;
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
+    case UI_ABOUT:   ui_about_render(full); break;
     case UI_GEN:
     case UI_GENOPT:  ui_gen_render(u.screen, full); break;
     default:         ui_vault_render(u.screen, full); break;
@@ -365,6 +385,7 @@ void ui_lock(void)
   vault_lock();
   ui_vault_on_lock();
   ui_gen_wipe();
+  ui_pin_cancel();
   ui_go(home(), true);       /* FULL: clears ghosts of secrets */
 }
 
@@ -423,6 +444,9 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_SETTINGS:
       ui_settings_event(e);
+      break;
+    case UI_ABOUT:
+      ui_about_event(e);
       break;
     case UI_GEN:
     case UI_GENOPT:
@@ -492,7 +516,7 @@ void ui_tick(void)
   }
 
   if (u.screen == UI_BOOT && (now - u.entered_ms) > BOOT_SHOW_MS && !display_busy()) {
-    ui_go(home(), false);
+    ui_go(home(), true);     /* FULL: a PARTIAL left a ghost of the boot log behind */
   }
   if (u.screen == UI_MESSAGE && u.msg_ms != 0u && (now - u.entered_ms) > u.msg_ms) {
     ui_go(u.msg_next, false);
@@ -511,6 +535,7 @@ void ui_tick(void)
     ui_lock();
   }
   ui_vault_tick(u.screen);
+  ui_anim_poll();
 }
 
 void ui_init(bool crypto_ok)

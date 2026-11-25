@@ -30,6 +30,8 @@ int ui_text_w(const char *s, ui_font_t f);
 int ui_font_h(ui_font_t f);
 void ui_text_center(int y, const char *s, ui_font_t f, gfx_color_t c);
 void ui_text_right(int x_right, int y, const char *s, ui_font_t f, gfx_color_t c);
+/* Twice the size, diagonals smoothed (EPX); width 2 * ui_text_w(). Digits and letters only. */
+int ui_text_big(int x, int y, const char *s, ui_font_t f, gfx_color_t c);
 
 /* Inverted bar at the top: left context, right state; optional mini fox. */
 void ui_status_bar(const char *left, const char *right, bool fox);

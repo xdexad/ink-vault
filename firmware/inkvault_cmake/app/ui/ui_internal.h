@@ -26,10 +26,14 @@ typedef enum {
   UI_GENOPT,
   UI_SETTINGS,
   UI_SLEEP,
+  UI_ABOUT,
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
-typedef enum { PIN_UNLOCK, PIN_CREATE1, PIN_CREATE2 } ui_pin_mode_t;
+typedef enum {
+  PIN_UNLOCK, PIN_CREATE1, PIN_CREATE2,
+  PIN_CHANGE_OLD, PIN_CHANGE1, PIN_CHANGE2,   /* change PIN from the settings */
+} ui_pin_mode_t;
 
 /* Button positions as quadrant indices (reading order of the 2x2 block). */
 #define UI_Q_B1 0   /* upper left  */
@@ -48,6 +52,9 @@ bool ui_is_geek(void);
 /* Message screen: up to 3 lines, then go to next (after ms, or B4). */
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
                 uint32_t ms);
+/* Same with an animated Vix above the text (geek mode; IVG_ASSET_COUNT = none). */
+void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, const char *l2,
+                     const char *l3, ui_screen_t next, uint32_t ms);
 
 /* Settings (ui.c): the live copy; mark after a change, commit applies it
  * and with store = true writes it to the vault state record. */
@@ -67,6 +74,7 @@ void ui_pin_start(ui_pin_mode_t mode, ui_screen_t after_unlock);
 void ui_pin_render(bool full);
 void ui_pin_event(const button_evt_t *e);
 void ui_pin_debug_grid(char out[17]);
+void ui_pin_cancel(void);               /* wipe a half-entered PIN (lock) */
 
 /* ui_vault.c */
 void ui_vault_on_unlock(void);       /* build the entry cache */
@@ -82,6 +90,19 @@ void ui_vault_open_entry(uint16_t id);   /* FULL refresh */
 void ui_menu_open(void);
 void ui_menu_render(bool full);
 void ui_menu_event(const button_evt_t *e);
+
+/* ui_anim.c: one animated sprite per screen (see the file header). */
+void ui_anim_sprite(ivg_asset_id_t id, int x, int y, uint8_t loops);   /* from a render function */
+void ui_anim_poll(void);
+void ui_anim_reset(void);                /* screen change */
+bool ui_anim_replay(uint8_t loops);
+bool ui_anim_hold(int step);             /* console: freeze on a step (captures) */
+void ui_anim_print(void);
+
+/* ui_about.c */
+void ui_about_open(ui_screen_t back);
+void ui_about_render(bool full);
+void ui_about_event(const button_evt_t *e);
 
 /* ui_gen.c */
 void ui_gen_open(void);

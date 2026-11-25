@@ -50,6 +50,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/vault/vault.c
   app/vault/vlog.c
   app/ui/ui.c
+  app/ui/ui_about.c
+  app/ui/ui_anim.c
   app/ui/ui_draw.c
   app/ui/ui_gen.c
   app/ui/ui_menu.c

@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "ui_internal.h"
 #include "vault.h"
+#include "version.h"
 
 typedef struct {
   const char *label;
@@ -13,11 +14,13 @@ typedef struct {
 } item_t;
 
 static void open_totp(void) { ui_vault_open_totp(); }
+static void open_about(void) { ui_about_open(UI_MENU); }
 
 static const item_t items[] = {
   { "generator",  "trng", ui_gen_open },
   { "totp codes", NULL,   open_totp },
   { "settings",   NULL,   ui_settings_open },
+  { "about",      "v" FW_VERSION_SHORT, open_about },
   { "lock now",   NULL,   ui_lock },
 };
 #define N_ITEMS ((int)(sizeof(items) / sizeof(items[0])))

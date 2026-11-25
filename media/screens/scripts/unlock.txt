@@ -1,0 +1,7 @@
+# Lock screen -> Grid PIN -> entry list (strict mode). Demo vault only.
+console ui strict
+console ui lock
+gif unlock
+shot 2500
+press 4
+pin 1A2B3C 2500

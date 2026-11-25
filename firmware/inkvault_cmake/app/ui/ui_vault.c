@@ -313,25 +313,27 @@ static void render_totp(bool full)
   if (!valid || !otp_entry_code(id, t, &code, &inf) || !otp_entry_code(id, (uint64_t)t + inf.period, &next, NULL)) {
     ui_text_center(90, valid ? "no code" : "clock not set", UF_14B, GFX_BLACK);
   } else {
+    /* the code in two lines of double-size digits (32 x 64 each): readable
+     * from arm's length; 8 digits fill the width exactly */
     char d[12];
     snprintf(d, sizeof(d), "%0*lu", inf.digits, (unsigned long)code);
     int split = (inf.digits == 8) ? 4 : 3;
     snprintf(s, sizeof(s), "%.*s", split, d);
-    ui_text_center(64, s, UF_32B, GFX_BLACK);
-    ui_text_center(100, d + split, UF_32B, GFX_BLACK);
+    ui_text_big((UI_W - 2 * ui_text_w(s, UF_32B)) / 2, 54, s, UF_32B, GFX_BLACK);
+    ui_text_big((UI_W - 2 * ui_text_w(d + split, UF_32B)) / 2, 120, d + split, UF_32B, GFX_BLACK);
     uint32_t left = inf.period - t % inf.period;
-    ui_progress(UI_MARGIN, 144, UI_W - 2 * UI_MARGIN, 14, 15, (int)((left * 15u + inf.period - 1u) / inf.period));
+    ui_progress(UI_MARGIN, 189, UI_W - 2 * UI_MARGIN, 11, 15, (int)((left * 15u + inf.period - 1u) / inf.period));
     snprintf(s, sizeof(s), "%lus left", (unsigned long)left);
-    ui_text(UI_MARGIN, 164, s, UF_12, GFX_BLACK);
-    snprintf(s, sizeof(s), "%s %us", otp_algo_name(inf.algo), inf.period);
-    for (char *c = s; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
-    ui_text_right(UI_W - UI_MARGIN, 164, s, UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 204, s, UF_12, GFX_BLACK);
     char c[16];
     code_str(next, inf.digits, c);
     snprintf(s, sizeof(s), "next %s", c);
-    ui_text(UI_MARGIN, 186, s, UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 217, s, UF_12, GFX_BLACK);
+    snprintf(s, sizeof(s), "%s %us", otp_algo_name(inf.algo), inf.period);
+    for (char *ch = s; *ch; ch++) if (*ch >= 'A' && *ch <= 'Z') *ch = (char)(*ch - 'A' + 'a');
+    ui_text(UI_MARGIN, 230, s, UF_12, GFX_BLACK);
     if (ui_is_geek()) {
-      ui_asset(IVG_VIX_HEAD, left <= 5u ? IVG_VIX_HEAD_ALERT : IVG_VIX_HEAD_SLY, 44, 206, full, false);
+      ui_asset(IVG_VIX_HEAD, left <= 5u ? IVG_VIX_HEAD_ALERT : IVG_VIX_HEAD_SLY, 88, 205, full, false);
     }
     v.otp_slot = t / 2u;
   }
@@ -420,7 +422,7 @@ static void do_type(void)
     usb_kbd_abort();
     ui_message("confirm", "typing failed", "nothing typed", "", v.back, 0);
   } else {
-    ui_message("typing", "typing...", "keep the focus", "on the field", v.back, 2500);
+    ui_message_anim(IVG_ANIM_TYPING2, "typing", "typing...", "keep the focus", "on the field", v.back, 3500);
   }
 }
 
