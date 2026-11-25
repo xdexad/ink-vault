@@ -42,6 +42,10 @@ PIN try, a ghost after the vault is erased:
 
 ## Hardware
 
+<table>
+<tr>
+<td valign="top">
+
 | Part | Notes |
 |---|---|
 | NUCLEO-C5A3ZG | STM32C5A3ZG, Cortex-M33, 144 MHz, 1 MB flash |
@@ -50,9 +54,12 @@ PIN try, a ghost after the vault is erased:
 
 Connect the display **before** powering the board.
 
-<p align="center">
-  <img src="media/photos/2026-11-25_boot-front.jpg" width="360" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
-</p>
+</td>
+<td valign="top" align="right" width="300">
+<img src="media/photos/2026-11-25_boot-front.jpg" width="280" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
+</td>
+</tr>
+</table>
 
 ## More
 

@@ -19,3 +19,4 @@ datasheets/*
 
 # GCC stack-usage files
 *.su
+
