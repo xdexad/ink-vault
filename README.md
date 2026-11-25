@@ -42,8 +42,6 @@ PIN try, a ghost after the vault is erased:
 
 ## Hardware
 
-<img src="media/photos/2026-11-25_boot-front.jpg" width="280" align="right" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
-
 | Part | Notes |
 |---|---|
 | NUCLEO-C5A3ZG | STM32C5A3ZG, Cortex-M33, 144 MHz, 1 MB flash |
@@ -52,37 +50,15 @@ PIN try, a ghost after the vault is erased:
 
 Connect the display **before** powering the board.
 
-<br clear="all">
-
-## Build and flash
-
-You need `arm-none-eabi-gcc`, CMake, Ninja and STM32CubeProgrammer.
-
-```sh
-firmware/tools/build_flash.sh          # build
-firmware/tools/build_flash.sh flash    # build, flash, reset
-```
-
-The firmware has a test console on the ST-LINK serial port (115200 baud):
-
-```sh
-python3 firmware/tools/uart.py cmd "help"
-```
-
-The scripts never touch option bytes or readout protection.
-
-## Status
-
-Work in progress for the **STM32Cube Innovation Challenge** (Elektor + STMicroelectronics).
-Firmware 0.10: vault, PIN, TOTP, typing, generator, settings, sleep and Vix animations work on the board.
-Next: companion app, backups, USB drive with files, power measurements, enclosure.
-
-[Project page on Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5)
+<p align="center">
+  <img src="media/photos/2026-11-25_boot-front.jpg" width="360" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
+</p>
 
 ## More
 
-| File | What's inside |
+| Link | What's inside |
 |---|---|
+| [Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5) | Project page for the STM32Cube Innovation Challenge |
 | [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
 | [st-errata.md](st-errata.md) | ST quirks found along the way |
 
