@@ -55,8 +55,8 @@ PIN try, a ghost after the vault is erased:
 Connect the display **before** powering the board.
 
 </td>
-<td valign="top" align="right" width="300">
-<img src="media/photos/2026-11-25_boot-front.jpg" width="280" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
+<td valign="top" align="right" width="320">
+<img src="media/photos/2026-11-25_front.jpg" width="300" alt="InkVault boot self-test on the NUCLEO-C5A3ZG">
 </td>
 </tr>
 </table>
