@@ -48,8 +48,8 @@ PIN try, a ghost after the vault is erased:
 
 | Part | Notes |
 |---|---|
-| NUCLEO-C5A3ZG | STM32C5A3ZG, Cortex-M33, 144 MHz, 1 MB flash |
-| WeAct 2.9" e-paper | 296 × 128, black / white / red, SSD1680, SPI |
+| NUCLEO-C5A3ZG | STM32C5A3ZG, Cortex-M33<br>144 MHz, 1 MB flash |
+| WeAct 2.9" e-paper | 296 × 128, black / white / red<br>SSD1680, SPI |
 | 4 push buttons | B1–B4 next to the screen |
 
 Connect the display **before** powering the board.
