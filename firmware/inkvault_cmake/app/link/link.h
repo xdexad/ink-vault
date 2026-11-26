@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  2u
+#define LINK_PROTO_VERSION  3u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */
@@ -22,6 +22,10 @@
 #define LINK_CMD_GET        0x12u   /* v2: public fields of one entry */
 #define LINK_CMD_PUT        0x13u   /* v2: add / change an entry (confirmed) */
 #define LINK_CMD_DELETE     0x14u   /* v2: delete an entry (confirmed) */
+#define LINK_CMD_BACKUP     0x15u   /* v3: start an encrypted backup (confirmed) -> header */
+#define LINK_CMD_BACKUP_READ 0x16u  /* v3: record n of the running backup */
+#define LINK_CMD_RESTORE    0x17u   /* v3: start a restore from a header (confirmed, words) */
+#define LINK_CMD_RESTORE_WRITE 0x18u /* v3: pass u8, index u32, record: check / apply */
 #define LINK_RSP_BAD_FRAME  0xFFu   /* answer to a frame that failed COBS/CRC */
 
 /* Field tag of PUT outside the entry fields: let the device generate the
@@ -52,6 +56,8 @@
 #define LINK_ERR_FULL       11u   /* v2: vault full */
 #define LINK_ERR_NO_REQUEST 12u   /* v2: POLL without a request */
 #define LINK_ERR_DEVICE     13u   /* v2: flash / crypto error */
+#define LINK_ERR_NO_KEY     14u   /* v3: no backup words set up on the device */
+#define LINK_ERR_AUTH       15u   /* v3: backup does not authenticate (wrong key / damaged) */
 
 typedef struct {
   uint32_t frames_ok;

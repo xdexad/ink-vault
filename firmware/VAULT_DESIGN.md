@@ -22,7 +22,7 @@ Status: **implemented** (firmware 0.5–0.10). The device state lives in flash b
 | `K_pin` | 256 bit | RAM only, during unlock | `K_pin = SAES-ECB[DHUK]( SHA-256(salt ‖ PIN ‖ "InkVault PIN v1") )` (two 16-byte blocks) |
 | `VK` vault key | 256 bit | flash only wrapped: `AES-256-GCM(K_pin, VK)`; RAM while unlocked | encrypts records |
 | record nonce | 96 bit | per record, from the TRNG | AES-GCM nonce, never reused |
-| backup key (M2) | 256 bit | from the backup passphrase, PBKDF2-HMAC-SHA256 on the HASH peripheral | portable backup only |
+| backup key | 256 bit | PBKDF2-HMAC-SHA256 (HASH peripheral) from six device-generated words; stored in the system record (id 511), encrypted with VK | portable backup only ([BACKUP_FORMAT.md](BACKUP_FORMAT.md)) |
 
 - A wrong PIN produces a wrong `K_pin`, so the GCM tag of the wrapped `VK` fails: the tag *is* the PIN
   check, no PIN hash is stored.
@@ -115,6 +115,9 @@ never change once vaults exist.
    `entry list|add|show|type|del|stats|gc|stress`; passwords are never printed, only typed via USB.
    Stress: 2700 random updates (16–2047 B) with hundreds of GC rounds, read back and compared: 0 errors
    after the RNG seed-error fix (st-errata IV-ERR-011) and the GCM padding fix (IV-ERR-010).
+5. **Done 2026-11-25 (0.12):** id 511 is the system record (type 0xB0, the backup key; never listed,
+   read or changed by the entry functions, the console or the link); entries use ids 1–510.
+   Encrypted backup and restore: [BACKUP_FORMAT.md](BACKUP_FORMAT.md).
 5. **TOTP done 2026-11-23:** `app/otp/` — HOTP/TOTP with HMAC-SHA1/256/512 on the HASH peripheral, 6–8
    digits, any period, 64-bit counter; Base32 decoding (RFC 4648); TOTP entries (fields secret, digits,
    period, algo); boot self-test with all RFC 4226 App. D and RFC 6238 App. B vectors (28); live codes

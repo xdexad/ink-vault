@@ -19,6 +19,7 @@ static void open_about(void) { ui_about_open(UI_MENU); }
 static const item_t items[] = {
   { "generator",  "trng", ui_gen_open },
   { "totp codes", NULL,   open_totp },
+  { "backup words", NULL, ui_backup_open },
   { "settings",   NULL,   ui_settings_open },
   { "about",      "v" FW_VERSION_SHORT, open_about },
   { "lock now",   NULL,   ui_lock },

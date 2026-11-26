@@ -57,6 +57,8 @@ a second to load, then they loop on their own. ↓
 - ⏱️ **Shows 2FA codes** from its own real-time clock.
 - 🎲 **Generates passwords** and passphrases with the hardware random number generator.
 - 🖥️ **Companion CLI** adds and edits entries from a computer; every change is confirmed on the device.
+- 💾 **Encrypted backups**, locked with six words the device makes and shows only on its own screen.
+  Restore on any InkVault ([format](firmware/BACKUP_FORMAT.md)).
 - 🔒 **Unlocks with a 6-symbol PIN** on a shuffled grid. Three wrong PINs erase the vault.
 - 💤 **Sleeps** when idle. The e-paper keeps the picture without power.
 - 🦊 Optional **geek mode** with Vix the fox, animated on the e-paper.

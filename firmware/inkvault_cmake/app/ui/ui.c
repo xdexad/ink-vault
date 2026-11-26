@@ -25,7 +25,7 @@
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
-  "menu", "gen", "genopt", "settings", "sleep", "about", "link",
+  "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup",
 };
 
 static struct {
@@ -359,6 +359,7 @@ static void ui_render(bool full)
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
     case UI_LINK:    ui_link_render(full); break;
+    case UI_BACKUP:  ui_backup_render(full); break;
     case UI_GEN:
     case UI_GENOPT:  ui_gen_render(u.screen, full); break;
     default:         ui_vault_render(u.screen, full); break;
@@ -386,6 +387,7 @@ void ui_lock(void)
   vault_lock();
   ui_vault_on_lock();
   ui_gen_wipe();
+  ui_backup_wipe();
   ui_pin_cancel();
   ui_go(home(), true);       /* FULL: clears ghosts of secrets */
 }
@@ -451,6 +453,9 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_LINK:
       ui_link_event(e);
+      break;
+    case UI_BACKUP:
+      ui_backup_event(e);
       break;
     case UI_GEN:
     case UI_GENOPT:
@@ -539,6 +544,7 @@ void ui_tick(void)
     ui_lock();
   }
   ui_vault_tick(u.screen);
+  ui_backup_tick();
   ui_anim_poll();
 }
 
@@ -627,6 +633,13 @@ bool ui_open_entry(uint16_t id)
 }
 
 void ui_refresh_entries(void) { ui_vault_mark_dirty(); ui_redraw(); }
+
+bool ui_open_backup(void)
+{
+  if (vault_state() != VAULT_UNLOCKED) return false;
+  ui_backup_open();
+  return true;
+}
 
 void ui_debug_grid(char out[17])
 {

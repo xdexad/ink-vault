@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "backup.h"
 #include "boot_dfu.h"
 #include "buttons.h"
 #include "console.h"
@@ -860,6 +861,39 @@ static void cmd_ui(int argc, char **argv)
                  vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
 }
 
+/* Backup words and transfers. The words are never printed here. */
+static void cmd_backup(int argc, char **argv)
+{
+  const char *sub = (argc > 1) ? argv[1] : "status";
+  if (strcmp(sub, "bench") == 0) {
+    uint32_t n = argc > 2 ? (uint32_t)atoi(argv[2]) : 1000u;
+    uint8_t u[CRYPTO_SHA256_LEN] = { 0 };
+    static const char pass[] = "abacus abdomen abdominal abide abiding ability";
+    uint32_t t0 = HAL_GetTick();
+    for (uint32_t i = 0; i < n; i++) (void)crypto_hmac_sha256(pass, sizeof(pass) - 1u, u, sizeof(u), u);
+    uint32_t ms = HAL_GetTick() - t0;
+    console_printf("%lu HMAC-SHA256 in %lu ms; %u iterations take ~%lu ms\n", (unsigned long)n, (unsigned long)ms,
+                   BACKUP_ITERATIONS, (unsigned long)(n ? (uint64_t)ms * BACKUP_ITERATIONS / n : 0u));
+    return;
+  }
+  if (vault_key() == NULL) {
+    console_puts("vault locked\n");
+    return;
+  }
+  if (strcmp(sub, "words") == 0) {
+    console_printf("backup words setup: %s\n", ui_open_backup() ? "on screen" : "not possible");
+  } else if (strcmp(sub, "forget") == 0 && argc > 2 && strcmp(argv[2], "yes") == 0) {
+    backup_abort();
+    console_printf("backup key: %s\n", vlog_result_name(vlog_sys_delete()));
+  } else if (strcmp(sub, "status") == 0) {
+    console_printf("backup words: %s, %u entries, export %s, restore %s\n", backup_key_exists() ? "set" : "none",
+                   backup_entry_count(), backup_export_active() ? "running" : "-",
+                   backup_restore_active() ? "running" : "-");
+  } else {
+    console_puts("usage: backup [status | words | bench [n] | forget yes]\n");
+  }
+}
+
 static void cmd_sleep(int argc, char **argv)
 {
   if (argc > 1 && strcmp(argv[1], "now") == 0) {
@@ -1012,6 +1046,7 @@ static const console_cmd_t commands[] = {
   { "vault", "[create|unlock <PIN>|lock|pin <NEW>|wipe yes]",   cmd_vault },
   { "totp",  "[list|add <title> <base32> ...|test] TOTP codes", cmd_totp },
   { "entry", "[list|add|show|type|del|stats|gc|stress] entries", cmd_entry },
+  { "backup","[status|words|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },

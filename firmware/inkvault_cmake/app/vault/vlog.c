@@ -267,17 +267,27 @@ static vlog_result_t write_record(uint16_t id, uint8_t type, uint8_t flags, cons
   return VLOG_OK;
 }
 
+static bool present(uint16_t id)
+{
+  return id != 0u && id < VLOG_MAX_IDS && idx[id].off != 0u && !(idx[id].flags & VLOG_FLAG_DELETED);
+}
+
+static vlog_result_t delete_any(uint16_t id)
+{
+  if (!present(id)) return VLOG_ERR_NOT_FOUND;
+  return write_record(id, idx[id].type, VLOG_FLAG_DELETED, NULL, 0);
+}
+
 vlog_result_t vlog_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
 {
+  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
   return write_record(id, type, 0, data, len);
 }
 
 vlog_result_t vlog_delete(uint16_t id)
 {
-  if (id == 0u || id >= VLOG_MAX_IDS || idx[id].off == 0u || (idx[id].flags & VLOG_FLAG_DELETED)) {
-    return VLOG_ERR_NOT_FOUND;
-  }
-  return write_record(id, idx[id].type, VLOG_FLAG_DELETED, NULL, 0);
+  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  return delete_any(id);
 }
 
 /* ------------------------------------------------------------------ */
@@ -285,19 +295,17 @@ vlog_result_t vlog_delete(uint16_t id)
 
 bool vlog_exists(uint16_t id, uint8_t *type, uint16_t *len)
 {
-  if (id == 0u || id >= VLOG_MAX_IDS || idx[id].off == 0u || (idx[id].flags & VLOG_FLAG_DELETED)) {
-    return false;
-  }
+  if (id >= VLOG_ID_SYSTEM || !present(id)) return false;
   if (type) *type = idx[id].type;
   if (len) *len = idx[id].len;
   return true;
 }
 
-vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
+static vlog_result_t get_any(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
 {
   const uint8_t *key = vault_key();
   if (key == NULL) return VLOG_ERR_LOCKED;
-  if (!vlog_exists(id, NULL, NULL)) return VLOG_ERR_NOT_FOUND;
+  if (!present(id)) return VLOG_ERR_NOT_FOUND;
   if (idx[id].len > max) return VLOG_ERR_TOO_BIG;
 
   rec_hdr_t h;
@@ -315,9 +323,29 @@ vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint
   return VLOG_OK;
 }
 
+vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
+{
+  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  return get_any(id, type, out, max, len);
+}
+
+vlog_result_t vlog_sys_put(const void *data, uint16_t len)
+{
+  return write_record(VLOG_ID_SYSTEM, VLOG_TYPE_SYSTEM, 0, data, len);
+}
+
+vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len)
+{
+  return get_any(VLOG_ID_SYSTEM, NULL, buf, max, len);
+}
+
+bool vlog_sys_exists(void) { return present(VLOG_ID_SYSTEM); }
+
+vlog_result_t vlog_sys_delete(void) { return delete_any(VLOG_ID_SYSTEM); }
+
 uint16_t vlog_new_id(void)
 {
-  for (uint16_t id = 1; id < VLOG_MAX_IDS; id++) {
+  for (uint16_t id = 1; id < VLOG_ID_SYSTEM; id++) {
     if (idx[id].off == 0u || (idx[id].flags & VLOG_FLAG_DELETED)) return id;
   }
   return 0;
@@ -325,7 +353,7 @@ uint16_t vlog_new_id(void)
 
 uint16_t vlog_next(uint16_t after)
 {
-  for (uint16_t id = (uint16_t)(after + 1u); id < VLOG_MAX_IDS; id++) {
+  for (uint16_t id = (uint16_t)(after + 1u); id < VLOG_ID_SYSTEM; id++) {
     if (vlog_exists(id, NULL, NULL)) return id;
   }
   return 0;

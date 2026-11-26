@@ -38,6 +38,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/cobs.c
   app/link/link.c
   app/link/link_vault.c
+  app/backup/backup.c
   app/otp/base32.c
   app/otp/otp.c
   app/otp/otp_entry.c
@@ -56,6 +57,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_draw.c
   app/ui/ui_gen.c
   app/ui/ui_link.c
+  app/ui/ui_words.c
+  app/ui/ui_backup.c
   app/ui/ui_menu.c
   app/ui/ui_pin.c
   app/ui/ui_settings.c
@@ -79,6 +82,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   app/crypto
   app/storage
   app/vault
+  app/backup
   app/otp
   app/gen
   app/ui

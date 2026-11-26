@@ -36,6 +36,8 @@ const char *ui_screen_name(void);
 bool ui_open_entry(uint16_t id);
 /* Re-read the entry list (after console changes). */
 void ui_refresh_entries(void);
+/* Open the backup words setup (unlocked only). */
+bool ui_open_backup(void);
 /* Password generator options (shared by the generator screen and the console). */
 void ui_gen_get_options(pwgen_opts_t *o);
 bool ui_gen_set_options(const pwgen_opts_t *o);
@@ -55,6 +57,16 @@ void ui_anim_status(void);
 bool ui_link_ask(const char *head, const char *const lines[5]);
 int ui_link_answer(void);
 void ui_link_done(const char *msg1, const char *msg2, bool to_list);
+/* Restore: switch the (allowed) request screen to entering the six backup
+ * words; retry = the last words did not match. result: 0 entering, 1 done
+ * (word numbers copied out and wiped on the screen), -1 cancelled / left. */
+void ui_link_words(bool retry);
+int ui_link_words_result(uint16_t idx[6]);
+/* Restore: progress of the key derivation on the request screen. */
+void ui_link_progress(const char *what, uint8_t percent);
+/* Short message after a companion transfer (backup sent, restored); the
+ * entry list is re-read. Ignored while something is being entered. */
+void ui_link_notice(const char *m1, const char *m2);
 
 /* Development: current Grid PIN layout (same as on screen), "" if not on the PIN screen. */
 void ui_debug_grid(char out[17]);

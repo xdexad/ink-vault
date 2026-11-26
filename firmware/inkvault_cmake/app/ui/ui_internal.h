@@ -28,6 +28,7 @@ typedef enum {
   UI_SLEEP,
   UI_ABOUT,
   UI_LINK,                 /* companion request (ui_link.c) */
+  UI_BACKUP,               /* backup words setup (ui_backup.c) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -104,6 +105,20 @@ void ui_anim_print(void);
 /* ui_link.c (the rest is in ui.h) */
 void ui_link_render(bool full);
 void ui_link_event(const button_evt_t *e);
+
+/* ui_words.c: word picker for the six backup words (restore). */
+void ui_words_reset(void);
+void ui_words_take(uint16_t idx[6]);
+uint8_t ui_words_done(void);
+void ui_words_render(int y, ui_key_t keys[5]);
+int ui_words_event(const button_evt_t *e);   /* 0 go on, 1 complete, -1 cancel */
+
+/* ui_backup.c: set up the backup words (menu). */
+void ui_backup_open(void);
+void ui_backup_render(bool full);
+void ui_backup_event(const button_evt_t *e);
+void ui_backup_tick(void);
+void ui_backup_wipe(void);                  /* lock: forget the words */
 
 /* ui_about.c */
 void ui_about_open(ui_screen_t back);

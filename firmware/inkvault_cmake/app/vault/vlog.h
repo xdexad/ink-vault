@@ -27,6 +27,8 @@
 #include <stdint.h>
 
 #define VLOG_MAX_IDS      512u    /* ids 1..511 */
+#define VLOG_ID_SYSTEM    511u    /* device record (backup key): never an entry */
+#define VLOG_TYPE_SYSTEM  0xB0u
 #define VLOG_MAX_DATA     4000u   /* plaintext bytes per record */
 
 #define VLOG_FLAG_DELETED 0x01u
@@ -60,6 +62,9 @@ void vlog_scan(void);
 /* Forget everything (after vault wipe). */
 void vlog_reset(void);
 
+/* Entry ids are 1..VLOG_ID_SYSTEM-1: every function below except the
+ * vlog_sys_* ones ignores the system record. */
+
 /* Allocate the lowest unused id (0 if none). */
 uint16_t vlog_new_id(void);
 bool vlog_exists(uint16_t id, uint8_t *type, uint16_t *len);
@@ -70,6 +75,11 @@ vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *buf, uint16_t max, uint
 vlog_result_t vlog_delete(uint16_t id);
 /* Iterate current records: returns the next id > after, 0 at the end. */
 uint16_t vlog_next(uint16_t after);
+/* The system record (VLOG_ID_SYSTEM), encrypted like an entry. */
+vlog_result_t vlog_sys_put(const void *data, uint16_t len);
+vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len);
+bool vlog_sys_exists(void);
+vlog_result_t vlog_sys_delete(void);
 /* Force one garbage collection round (test). */
 vlog_result_t vlog_gc(void);
 

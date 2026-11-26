@@ -12,12 +12,18 @@
  *   the host polls (POLL) for the outcome, which stays readable until the
  *   next request.
  * - A pending request may carry secrets (a new password): it is kept in RAM
- *   only until it is executed, refused or cancelled, then wiped. */
+ *   only until it is executed, refused or cancelled, then wiped.
+ * - Backup (v3): BACKUP is confirmed on the device, then the host reads the
+ *   encrypted records (BACKUP_READ). RESTORE is confirmed and, unless the
+ *   backup was made with this device's words, the owner enters the six words
+ *   on the device; the host then sends the records twice (RESTORE_WRITE pass
+ *   0 checks everything, pass 1 replaces the entries). See app/backup. */
 #include "link_vault.h"
 
 #include <stdio.h>
 #include <string.h>
 
+#include "backup.h"
 #include "crypto.h"
 #include "entries.h"
 #include "main.h"
@@ -29,12 +35,15 @@
 #include "vlog.h"
 
 #define CONFIRM_TIMEOUT_MS  60000u
+#define WORDS_TIMEOUT_MS    600000u  /* restore: entering the six words */
+#define KDF_SLICE_MS        25u      /* key derivation work per main-loop pass */
 #define TIME_GRANT_MS       15000u   /* SET_TIME accepted after a confirmed request */
 #define TIME_FREE_DELTA_S   300      /* smaller clock corrections need no confirmation */
 #define MAX_FIELDS          16u
 #define LIST_TITLE_MAX      48u
 
-typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME } op_t;
+typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE } op_t;
+typedef enum { RS_CONFIRM = 0, RS_WORDS, RS_KDF } restore_phase_t;
 typedef enum { ST_IDLE = 0, ST_WAITING, ST_DONE } op_state_t;
 
 static struct {
@@ -42,8 +51,11 @@ static struct {
   op_t op;
   op_state_t state;
   uint8_t status;                     /* outcome (ST_DONE) */
-  uint8_t result[2];
+  uint8_t result[BACKUP_HDR_LEN];
   uint16_t result_len;
+  restore_phase_t phase;              /* OP_RESTORE */
+  uint8_t kdf_shown;                  /* progress shown on the screen */
+  bool export_noticed;                /* "backup saved" shown */
   uint8_t req[LINK_MAX_PAYLOAD];      /* the pending request (may hold secrets) */
   uint16_t req_len;
   uint32_t t0;
@@ -93,6 +105,15 @@ static void finish(uint8_t status, uint16_t id)
   put16(s.result, id);
   s.result_len = (status == LINK_OK && (s.op == OP_PUT || s.op == OP_DELETE)) ? 2u : 0u;
   s.state = ST_DONE;
+}
+
+static void finish_data(uint8_t status, const uint8_t *data, uint16_t len)
+{
+  finish(status, 0);
+  if (status == LINK_OK && len <= sizeof(s.result)) {
+    memcpy(s.result, data, len);
+    s.result_len = len;
+  }
 }
 
 static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, const char *const lines[5])
@@ -299,7 +320,7 @@ static uint8_t cmd_delete(const uint8_t *p, uint16_t len)
   uint16_t n = 0;
   if (entry_summary(id, &tags, title, sizeof(title) - 1u, &n) != VLOG_OK) n = 0;
   title[n] = '\0';
-  const char *lines[5] = { title, entry_type_name(type), "", "cannot be undone", "(no backup yet)" };
+  const char *lines[5] = { title, entry_type_name(type), "", "cannot be undone", "" };
   return start(OP_DELETE, p, len, "DELETE ENTRY?", lines);
 }
 
@@ -351,6 +372,161 @@ bool link_vault_time_check(uint32_t unix_s, uint8_t *status)
   const char *lines[5] = { l1, l2, l3, "", "2FA codes follow it" };
   *status = start(OP_TIME, NULL, 0, "SET CLOCK?", lines);
   return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* BACKUP, RESTORE                                                     */
+
+static uint8_t backup_status(backup_result_t r)
+{
+  switch (r) {
+    case BACKUP_OK:         return LINK_OK;
+    case BACKUP_ERR_NO_KEY: return LINK_ERR_NO_KEY;
+    case BACKUP_ERR_LOCKED: return LINK_ERR_LOCKED;
+    case BACKUP_ERR_FORMAT: return LINK_ERR_VALUE;
+    case BACKUP_ERR_AUTH:   return LINK_ERR_AUTH;
+    case BACKUP_ERR_STATE:  return LINK_ERR_NO_REQUEST;
+    default:                return LINK_ERR_DEVICE;
+  }
+}
+
+static uint8_t cmd_backup(uint16_t len)
+{
+  if (len) return LINK_ERR_LENGTH;
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;
+  if (!backup_key_exists()) return LINK_ERR_NO_KEY;
+  char l1[22];
+  snprintf(l1, sizeof(l1), "all %u entries,", backup_entry_count());
+  const char *lines[5] = { l1, "locked with your", "backup words.", "the computer gets", "only ciphertext." };
+  return start(OP_BACKUP, NULL, 0, "EXPORT BACKUP?", lines);
+}
+
+static void exec_backup(void)
+{
+  uint8_t hdr[BACKUP_HDR_LEN];
+  bool valid;
+  uint32_t now = 0;
+  uint16_t ms;
+  valid = rtc_clock_get_unix(&now, &ms);
+  backup_result_t r = backup_export_begin(valid ? now : 0u, hdr);
+  finish_data(backup_status(r), hdr, sizeof(hdr));
+  s.export_noticed = false;
+  ui_link_done(r == BACKUP_OK ? "backup allowed" : "backup FAILED", r == BACKUP_OK ? "sending..." : backup_result_name(r),
+               false);
+}
+
+/* Request: index u32. Response: the record ([flags][len][ciphertext][tag]). */
+static uint8_t cmd_backup_read(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (len != 4u) return LINK_ERR_LENGTH;
+  uint32_t index = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+  bool last = false;
+  backup_result_t r = backup_export_next(index, out, olen, &last);
+  if (r == BACKUP_OK && last && !s.export_noticed) {
+    s.export_noticed = true;
+    ui_link_notice("backup sent", "encrypted");
+  }
+  return backup_status(r);
+}
+
+static uint8_t cmd_restore(const uint8_t *p, uint16_t len)
+{
+  backup_info_t inf;
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;          /* do not disturb a running request */
+  uint8_t st = backup_status(backup_restore_begin(p, len, &inf));
+  if (st != LINK_OK) return st;
+  bool stored = backup_restore_use_stored_key();
+  char l1[32], l2[32], l3[32];
+  if (inf.created != 0u) {
+    rtc_datetime_t dt;
+    rtc_unix_to_datetime((uint32_t)((int64_t)inf.created + ui_tz() * 60), &dt);
+    snprintf(l1, sizeof(l1), "made %04u-%02u-%02u", dt.year, dt.month, dt.day);
+  } else {
+    snprintf(l1, sizeof(l1), "date unknown");
+  }
+  snprintf(l2, sizeof(l2), "%u entries in it", inf.entries);
+  snprintf(l3, sizeof(l3), "replaces all %u here", backup_entry_count());
+  const char *lines[5] = { l1, l2, l3, "", stored ? "" : "then: enter words" };
+  st = start(OP_RESTORE, NULL, 0, "RESTORE ALL?", lines);
+  if (st != LINK_PENDING) {
+    backup_abort();
+  } else {
+    s.phase = RS_CONFIRM;
+  }
+  return st;
+}
+
+/* Request: pass u8, index u32, record. Response: done u8, entries u16. */
+static uint8_t cmd_restore_write(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (len < 5u) return LINK_ERR_LENGTH;
+  uint32_t index = (uint32_t)p[1] | ((uint32_t)p[2] << 8) | ((uint32_t)p[3] << 16) | ((uint32_t)p[4] << 24);
+  bool done = false;
+  uint16_t count = 0;
+  backup_result_t r = backup_restore_record(p[0], index, &p[5], (uint16_t)(len - 5u), &done, &count);
+  if (p[0] == 1u && (index == 0u || done)) ui_refresh_entries();
+  if (r == BACKUP_OK && p[0] == 1u && done) {
+    char m[22];
+    snprintf(m, sizeof(m), "%u entries", count);
+    ui_link_notice("backup restored", m);
+  }
+  out[0] = done ? 1u : 0u;
+  put16(&out[1], count);
+  *olen = 3;
+  return backup_status(r);
+}
+
+/* Restore after the owner allowed it: words, key derivation. */
+static void restore_poll(void)
+{
+  uint16_t idx[BACKUP_WORDS];
+  if (!unlocked()) {
+    finish(LINK_ERR_DENIED, 0);
+    backup_abort();
+    return;
+  }
+  if (s.phase == RS_WORDS) {
+    int w = ui_link_words_result(idx);
+    if (w == 0 && (HAL_GetTick() - s.t0) > WORDS_TIMEOUT_MS) w = -1;
+    if (w < 0) {
+      finish(LINK_ERR_DENIED, 0);
+      backup_abort();
+      ui_link_done("restore", "cancelled", false);
+    } else if (w > 0) {
+      bool ok = backup_restore_kdf_start(idx);
+      crypto_wipe(idx, sizeof(idx));
+      if (!ok) {
+        finish(LINK_ERR_DEVICE, 0);
+        backup_abort();
+        ui_link_done("restore FAILED", "", false);
+        return;
+      }
+      s.phase = RS_KDF;
+      s.kdf_shown = 0;
+      ui_link_progress("checking words", 0);
+    }
+    return;
+  }
+  /* RS_KDF */
+  int k = backup_kdf_step(KDF_SLICE_MS);
+  if (k == 0) {
+    uint8_t pc = backup_kdf_percent();
+    if (pc >= s.kdf_shown + 25u) {
+      s.kdf_shown = pc;
+      ui_link_progress("checking words", pc);
+    }
+  } else if (k < 0) {
+    finish(LINK_ERR_DEVICE, 0);
+    backup_abort();
+    ui_link_done("restore FAILED", "", false);
+  } else if (backup_restore_check_key()) {
+    finish(LINK_OK, 0);
+    ui_link_done("words accepted", "receiving backup", false);
+  } else {
+    s.phase = RS_WORDS;
+    s.t0 = HAL_GetTick();
+    ui_link_words(true);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -441,6 +617,7 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
         s.state = ST_IDLE;
         ui_link_done(NULL, NULL, false);
       }
+      backup_abort();
       return LINK_OK;
     default:
       break;
@@ -455,24 +632,41 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
     case LINK_CMD_GET:    return cmd_get(p, len, out, olen);
     case LINK_CMD_PUT:    return cmd_put(p, len);
     case LINK_CMD_DELETE: return cmd_delete(p, len);
+    case LINK_CMD_BACKUP: return cmd_backup(len);
+    case LINK_CMD_BACKUP_READ: return cmd_backup_read(p, len, out, olen);
+    case LINK_CMD_RESTORE: return cmd_restore(p, len);
+    case LINK_CMD_RESTORE_WRITE: return cmd_restore_write(p, len, out, olen);
     default:              return LINK_ERR_UNKNOWN;
   }
 }
 
 void link_vault_poll(void)
 {
-  if (!unlocked()) s.session = false;
+  static bool was_unlocked;
+  if (!unlocked()) {
+    s.session = false;
+    if (was_unlocked) backup_abort();                      /* the vault locked: forget transfers */
+    was_unlocked = false;
+  } else {
+    was_unlocked = true;
+  }
   if (s.state != ST_WAITING) return;
+  if (s.op == OP_RESTORE && s.phase != RS_CONFIRM) {
+    restore_poll();
+    return;
+  }
 
   int a = ui_link_answer();
   if (a == 0 && (HAL_GetTick() - s.t0) > CONFIRM_TIMEOUT_MS) {
     finish(LINK_ERR_DENIED, 0);
+    backup_abort();
     ui_link_done("timed out", "nothing changed", false);
     return;
   }
   if (a == 0) return;
   if (a < 0 || (s.op != OP_TIME && !unlocked())) {
     finish(LINK_ERR_DENIED, 0);
+    if (s.op == OP_RESTORE) backup_abort();
     ui_link_done(NULL, NULL, false);
     return;
   }
@@ -487,6 +681,19 @@ void link_vault_poll(void)
       break;
     case OP_DELETE:
       exec_delete();
+      break;
+    case OP_BACKUP:
+      exec_backup();
+      break;
+    case OP_RESTORE:
+      if (backup_restore_has_key()) {
+        finish(LINK_OK, 0);
+        ui_link_done("restore allowed", "receiving backup", false);
+      } else {
+        s.phase = RS_WORDS;
+        s.t0 = HAL_GetTick();
+        ui_link_words(false);
+      }
       break;
     case OP_TIME:
       s.time_grant_ms = HAL_GetTick() + TIME_GRANT_MS;
