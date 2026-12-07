@@ -56,10 +56,10 @@ vault is unlocked.
 The whole agent side runs against a simulated device with the same policy and a synthetic vault:
 
 ```bash
-python3 demo/server.py                                   # demo sites on http://127.0.0.1:8800
-cd host && python3 -m inkvault_app daemon --mock --open    # the app with a simulated device
-cd host && python3 -m inkvault_agent fill --mock           # one fill of the active Firefox window
-host/e2e/regress.sh                                      # every demo step end to end against the mock
+python3 demo/server.py                                     # terminal 1: demo sites on port 8800
+(cd host && python3 -m inkvault_app daemon --mock --open)  # terminal 2: the app with a simulated device
+(cd host && python3 -m inkvault_agent fill --mock)         # one fill of the active Firefox window
+host/e2e/regress.sh                                        # every demo step end to end against the mock
 ```
 
 In mock mode the "device screen" is printed instead of shown on the e-paper, and approvals are answered by the

@@ -5,8 +5,7 @@
  * Generic requests (session, new / changed / deleted entry, clock, backup,
  * restore, firmware update) use ui_link_ask(). The FILL screens (request, entry
  * pick, BLOCKED, NO ENTRY, FILL FORM, typing, fill ended) and the PAIR screen
- * with the SAS follow the e-paper design (design/tools/screens_fill.py
- * is the pixel reference): partial refresh only, black / white, emphasis by
+ * with the SAS follow the InkVault e-paper design: partial refresh only, black / white, emphasis by
  * inversion and frames; B1 = deny, hold B4 = allow, never moved.
  *
  * The link modules (app/link/) ask and poll ui_link_answer(); this module never

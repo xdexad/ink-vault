@@ -9,7 +9,7 @@
  * Keys: HKDF-SHA256(ECDH secret, salt = host_pub || dev_pub, info = "InkVault
  * link v4") -> 32 B host->device, 32 B device->host. The private scalar and the
  * shared secret are wiped right after HKDF; the session keys on lock, USB reset,
- * port close, a failed pairing or counter exhaustion (SEC-06d). */
+ * port close, a failed pairing or counter exhaustion. */
 #include "link_secure.h"
 
 #include <stdio.h>
@@ -153,7 +153,7 @@ uint8_t link_secure_reveal(const uint8_t *p, uint16_t len)
 uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *icmd, uint8_t *inner, uint16_t *ilen,
                          uint32_t *ctr)
 {
-  if (x.st != S_PAIRED) return LINK_ERR_NO_SESSION;       /* SEC-06c: never parsed as plain */
+  if (x.st != S_PAIRED) return LINK_ERR_NO_SESSION;       /* never parsed as plain */
   if (len < LINK_SECURE_OVERHEAD) return LINK_ERR_LENGTH;
   uint32_t c = get32le(p);
   if (c <= x.rx_ctr) return LINK_ERR_FRAME;               /* replay or reorder: before any crypto */
@@ -162,7 +162,7 @@ uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *i
   nonce_of(0u, c, nonce);
   static uint8_t plain[LINK_MAX_PAYLOAD];
   if (!crypto_gcm_decrypt(x.k_hd, nonce, aad, sizeof(aad), p + 4, plain, n, p + 4 + n)) return LINK_ERR_FRAME;
-  if (c == 0xFFFFFFFFuL) {                                /* SEC-06b: exhausted — only an authentic frame */
+  if (c == 0xFFFFFFFFuL) {                                /* exhausted — only an authentic frame */
     crypto_wipe(plain, sizeof(plain));                    /* ends the session (no unauthenticated teardown) */
     wipe();
     return LINK_ERR_FRAME;
@@ -183,7 +183,7 @@ bool link_secure_seal(uint8_t seq, uint32_t req_ctr, uint8_t status, const uint8
   if (x.st != S_PAIRED || x.tx_ctr >= 0xFFFFFFFEuL || 4u + 1u + dlen + CRYPTO_GCM_TAG > LINK_MAX_PAYLOAD) return false;
   uint32_t c = ++x.tx_ctr;
   uint8_t nonce[CRYPTO_GCM_NONCE], aad[6] = { (uint8_t)(LINK_CMD_SECURE | 0x80u), seq, 0, 0, 0, 0 };
-  put32le(&aad[2], req_ctr);                              /* SEC-06a: bound to its request */
+  put32le(&aad[2], req_ctr);                              /* bound to its request */
   nonce_of(1u, c, nonce);
   static uint8_t plain[LINK_MAX_PAYLOAD];
   plain[0] = status;

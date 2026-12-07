@@ -471,7 +471,7 @@ bool link_vault_time_check(uint32_t unix_s, uint8_t *status)
   int64_t d = (int64_t)unix_s - (int64_t)now;
   uint32_t ad = (uint32_t)(d < 0 ? -d : d);
   /* Small corrections are free, but only TIME_FREE_DELTA_S in total since boot or the
-   * last owner-confirmed change (locking does not reset it: SEC-03b) */
+   * last owner-confirmed change (locking does not reset it) */
   if (ad <= (uint32_t)TIME_FREE_DELTA_S && s.time_free_used + ad <= (uint32_t)TIME_FREE_DELTA_S) {
     s.time_free_used += ad;
     return true;
@@ -994,7 +994,7 @@ void link_vault_poll(void)
       ui_link_done("update mode", "rebooting...", false);
       break;
     case OP_TIME:
-      s.time_free_used = 0;              /* SEC-03b: the free budget restarts only after an owner-confirmed change */
+      s.time_free_used = 0;              /* the free budget restarts only after an owner-confirmed change */
       s.time_req_unix = (uint32_t)s.req[0] | (uint32_t)s.req[1] << 8 | (uint32_t)s.req[2] << 16 |
                         (uint32_t)s.req[3] << 24;
       s.time_req_tick = s.t0;

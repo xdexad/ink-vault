@@ -2,14 +2,16 @@
 
 Anomalies we found on the **STM32C5A3ZGT6 (NUCLEO-C5A3ZG)**, its **HAL2 / LL drivers**, **STM32CubeMX2**,
 the **ROM bootloader** and **STM32CubeProgrammer** that are **not described** (or not clearly described)
-in ST's documentation (RM0522, ES0677, AN2606, HAL2 headers). Official silicon errata are in
-`datasheets/mcu/es0677_stm32c5a3_errata_md/` — check there first.
+in ST's documentation (RM0522, ES0677, AN2606, HAL2 headers). Official silicon errata: ST's errata sheet
+ES0677 (st.com) — check there first.
 
 Every such anomaly gets an entry, one entry per issue; say honestly whether it is **confirmed** (reproduced, root cause clear), **suspected** (seen once
 or cause unclear) or **by design** (later found documented — keep the entry, point to the document).
 
 Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 drivers 2.1.0
-(STM32CubeC5), STM32CubeProgrammer 2.23.0, GCC 12.3 (CubeIDE 1.17), ROM bootloader V3.0 (USB DFU).
+(STM32CubeC5), STM32CubeProgrammer 2.23.0, Arm GNU Toolchain 12.2–14.3 (CubeMX2 toolchain file GCC 14.3.1;
+also built with GCC 12.2 on ARM64 Linux), ST's OpenOCD fork with the `stm32c5x` target, ROM bootloader V3.0
+(USB DFU).
 
 ## Entry format
 
@@ -51,7 +53,7 @@ Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 dr
 - Found: 2026-11-23, review of the first generation: `HAL_LPDMA1_TRIGGER_COMP1_OUT`, single burst.
 - Description: with that trigger every burst waits for COMP1, which the project does not use, so the
   transfer would never run.
-- Workaround: user set Trigger = none and regenerated; the e-paper driver also detects a set trigger
+- Workaround: Trigger set to none in CubeMX2 and the code regenerated; the e-paper driver also detects a set trigger
   (`LPDMA1_CH0->CTR2.TRIGPOL`) and falls back to blocking SPI.
 - Reported to ST: no
 
@@ -66,9 +68,9 @@ Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 dr
 
 ## IV-ERR-005 — CubeMX2: no visible switch for the HAL FLASH program/erase features
 - Component / version: STM32CubeMX2 1.2.0, `USE_HAL_FLASH_PROGRAM_BY_ADDR`, `USE_HAL_FLASH_ERASE_PAGE`
-- Status: suspected (UI not found by the user; may exist somewhere)
+- Status: suspected (the option could not be found in the UI; it may exist somewhere)
 - Found: 2026-11-23, while preparing the vault flash driver.
-- Description: the generated `stm32c5xx_hal_conf.h` has the program/erase features at 0 and the user could
+- Description: the generated `stm32c5xx_hal_conf.h` has the program/erase features at 0 and we could
   not find where to enable them (a "Flash" item exists but shows no such options).
 - Workaround: `app/storage/nvm.c` uses the LL layer (register level).
 - Reported to ST: no

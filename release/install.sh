@@ -49,6 +49,8 @@ check_packages() {
     fi
     have tesseract || { apt+=(tesseract-ocr); dnf+=(tesseract); notes+=("tesseract: reads screen text when AT-SPI cannot (optional)"); }
     have zbarimg || { apt+=(zbar-tools); dnf+=(zbar); notes+=("zbar: 2FA set-up from a QR image (optional)"); }
+    python3 -c 'import cryptography' 2>/dev/null \
+        || { apt+=(python3-cryptography); dnf+=(python3-cryptography); notes+=("cryptography: encrypted link to SECURE=ON firmware (optional)"); }
     if [ -n "${WAYLAND_DISPLAY:-}" ] && ! printf '%s' "${XDG_CURRENT_DESKTOP:-}" | grep -qi gnome; then
         have grim || { apt+=(grim); dnf+=(grim); notes+=("grim: screenshots on wlroots desktops (optional)"); }
     fi

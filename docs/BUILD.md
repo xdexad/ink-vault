@@ -1,0 +1,90 @@
+# Building and flashing InkVault
+
+How to build the firmware, put it on a NUCLEO-C5A3ZG and run the tests. Wiring: [HARDWARE.md](HARDWARE.md).
+The desktop app is installed separately: [INSTALL.md](INSTALL.md).
+
+## 1. Tools
+
+| Tool | Version | Notes |
+|---|---|---|
+| Arm GNU Toolchain (`arm-none-eabi-gcc`) | 12.2 or newer | Debian/Ubuntu `gcc-arm-none-eabi`, or the one inside STM32CubeIDE |
+| CMake | 3.30 or newer | `pip install cmake` in a venv if the distribution's is older |
+| Ninja | any | |
+| STM32CubeProgrammer CLI | 2.23 | flashing over ST-LINK or USB DFU (x86-64 and ARM64 Linux builds exist) |
+| or: ST's OpenOCD fork | with the `stm32c5x` target | alternative for SWD flashing; board file `firmware/tools/openocd/nucleo-c5a3.cfg` |
+| Python 3 + pyserial | | console and link tools; Pillow for screenshots |
+
+Linux x86-64 and ARM64 (for example a Raspberry Pi class computer) both work. Builds have no warnings with
+the options below; please keep it that way.
+
+## 2. Build
+
+```bash
+firmware/tools/build_flash.sh                 # build only → firmware/inkvault_cmake/build/debug_GCC_NUCLEO-C5A3ZG/inkvault.elf
+CCID=ON GAMES=ON firmware/tools/build_flash.sh # with options
+```
+
+| Option | Default | What it adds |
+|---|---|---|
+| `SECURE=ON` | off | Encrypted, paired link to the desktop app (ECDH P-256, six-digit code compared on the e-paper, AES-256-GCM) |
+| `FLOW=ON` | off | Multi-step sign-ins: one confirmation covers the next pages of the same sign-in |
+| `NEWPW=ON` | off | Change-password pages: the device generates the new password, types it, and keeps it once you confirm that the site accepted it |
+| `CCID=ON` | off | USB smart-card reader with a PIV P-256 key made on the device (SSH, signatures) |
+| `GAMES=ON` | off | A falling-blocks game in the main menu (stores nothing) |
+| `DEMO=1` | off | Demo / release build: no USB debug console, no development commands on the UART console; output in `build/demo_GCC_NUCLEO-C5A3ZG` |
+
+The fill history on the device (CMake `INKVAULT_AUDIT`) is on by default. Hardware set-up (pins, clocks, peripherals) lives in
+`firmware/inkvault.ioc2` (STM32CubeMX2); the generated code is checked in, so CubeMX2 is only needed to change it.
+
+## 3. Flash
+
+Connect the e-paper **before** powering the board (its refresh current trips the Nucleo's protection on
+hot-plug), then plug the ST-LINK USB (CN1).
+
+```bash
+firmware/tools/build_flash.sh flash           # build, flash over SWD, verify, reset
+firmware/tools/build_flash.sh reset           # hardware reset (also wakes the board from Standby)
+firmware/tools/build_flash.sh flash-usb       # over the board's own USB (ROM DFU), needs CubeProgrammer
+```
+
+The script only writes the application flash. It never touches option bytes or readout protection.
+The vault lives in flash bank 2 and survives firmware updates.
+
+If the tools run on another computer (for example an ARM64 board that holds the ST-LINK),
+`firmware/tools/remote.sh build | flash | reset | uart … | test` copies the working tree there over SSH and runs
+the same commands (`IV_HOST=user@host`).
+
+## 4. First start
+
+1. The device shows **no vault yet**. Press **CREATE** (B4) and enter a 6-symbol PIN (hex `0–9 A–F`) twice on the
+   shuffled grid. Three wrong PINs later erase the vault.
+2. Set the clock for 2FA codes: the desktop app does it on connect, or `python3 firmware/tools/inkvault_link.py
+   time sync`.
+3. Add entries with the desktop app or `inkvault_link.py`, then menu → **backup words** and make a first backup
+   ([BACKUP_FORMAT.md](../firmware/BACKUP_FORMAT.md)).
+
+The board's 32 kHz crystal keeps the time while the board has power; the Nucleo has no backup battery, so after
+a power loss the clock must be set again.
+
+## 5. Consoles (development builds)
+
+- ST-LINK virtual COM port, 115200 baud: `python3 firmware/tools/uart.py cmd "help"`. Commands exercise every
+  feature (`info`, `time`, `vault`, `entry`, `press N` / `long N` to emulate the buttons, `fb` for the screen
+  buffer, …). Secrets are never printed.
+- `firmware/tools/fb_png.py out.png` saves the current e-paper picture; `firmware/tools/screens.py` records
+  GIFs from scripts (`media/screens/scripts/`).
+- `firmware/tools/swd_buttons.py` presses buttons over SWD, also on `DEMO=1` builds.
+
+## 6. Tests
+
+```bash
+host/e2e/regress.sh          # everything that needs no board: firmware unit tests (native gcc), link library,
+                             # agent, desktop app, demo sites, security checks, end-to-end on a simulated device
+host/e2e/regress.sh --fuzz   # + a short fuzz run of the link parser
+firmware/tests/host/run.sh   # firmware unit tests only
+```
+
+With a board attached: `python3 host/e2e/run.py --backend board` runs the end-to-end cases on the real device
+(it presses the buttons through the console; set the device clock first), and `host/e2e/hw_checks.py usb|msc|lockcycle|gate|secure|…` checks
+USB, the drive, locking and pairing. The smart-card tests need `libssl-dev`; `firmware/tools/ccid_check.sh`
+checks the card with OpenSC and SSH.

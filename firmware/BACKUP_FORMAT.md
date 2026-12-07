@@ -70,12 +70,16 @@ authenticated by the key check and by every record.
 
 | Size | Field |
 |---|---|
-| 2 | entry id (1–510) |
-| 1 | type: 1 password, 2 TOTP, 3 note, 4 key |
+| 2 | entry id (1–446) |
+| 1 | type: 1 password, 2 TOTP, 3 note, 5 identity profile, 6 payment card |
 | 2 | length L |
 | L | fields: `[tag u8][len u16][value]` … (tags as in LINK_PROTOCOL.md "Entry types and field tags") |
 
 An entry may span records. The stream ends with the record flagged last, at an entry boundary.
+
+Smart-card keys (type 4) never leave the device, not even encrypted: they are not exported, a type 4
+entry in a file is skipped on restore, and a restore deletes the device's own key (the RESTORE screen says so).
+The fill history is not part of a backup.
 
 ## 3. Restoring
 

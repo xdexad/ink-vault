@@ -5,22 +5,22 @@
 ![InkVault booting on the NUCLEO-C5A3ZG](media/photos/2026-11-25_banner-boot.jpg)
 
 **An offline password vault and 2FA keychain with an e-paper screen.**
-Built on the STM32C5 microcontroller (NUCLEO-C5A3ZG board). No phone, no cloud, no app needed —
-and an optional desktop app with a local AI that fills in logins and forms for you, while the
-secrets stay on the device.
+Built on the STM32C5 microcontroller (NUCLEO-C5A3ZG board). It works on its own, with no phone, cloud or app.
+An optional desktop app with a local AI fills in logins and forms for you. The secrets stay on the device.
 
 <p>
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Core: Cortex-M33" src="https://img.shields.io/badge/core-Cortex--M33-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
+  <img alt="Firmware: 0.13" src="https://img.shields.io/badge/firmware-0.13-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
 
 ### ▶ Live from the e-paper
 
-Real screen captures, taken from the device's frame buffer. They are **animated GIFs**: give them
-a second to load, then they loop on their own. ↓
+Real screen captures taken from the device's frame buffer. They are **animated GIFs**: give them a
+second to load, then they loop. ↓
 
 <table>
 <tr>
@@ -54,59 +54,103 @@ a second to load, then they loop on their own. ↓
 
 ## What it does
 
-- 🔑 **Stores passwords**, 2FA (TOTP) secrets, notes, identities and payment cards (never a CVV),
-  encrypted in the chip's flash. Expiry warnings for VPN, SSH and card entries.
-- ⌨️ **Types a password** into any computer as a USB keyboard, after you confirm with a button.
-  Manual mode needs no software at all: pick an entry, press TYPE.
+**On its own**, with no software on the computer:
+
+- 🔑 **Stores** passwords, 2FA (TOTP) secrets, notes, identities and payment cards (never a CVV), encrypted in
+  the chip's flash. Warns before VPN, SSH and card entries expire.
+- ⌨️ **Types** a password into any computer as a USB keyboard: pick an entry, press TYPE, click into the
+  field; typing starts three seconds later.
 - ⏱️ **Shows 2FA codes** from its own real-time clock.
-- 🎲 **Generates passwords** and passphrases with the hardware random number generator.
-- 🧭 **Fills logins and forms** with the desktop app: one hotkey, check the site on the e-paper,
-  hold B4, and the device types. Look-alike sites are refused on the device.
-- 🪪 **Smart card for SSH**: a USB smart-card reader with a P-256 key made on the device
-  (build option `CCID=ON`); every signature waits for a button hold.
-- 🖥️ **Desktop app and CLI** add and edit entries from a computer; every change is confirmed on the device.
-- 💾 **Encrypted backups**, locked with six words the device makes and shows only on its own screen.
-  Restore on any InkVault ([format](firmware/BACKUP_FORMAT.md)).
-- 🔒 **Unlocks with a 6-symbol PIN** on a shuffled grid. Three wrong PINs erase the vault.
-  Locks when idle, when USB goes away, or by hand.
-- 📜 **Fill history** on the device (64 records, never a secret), site QR code for the phone.
-- 💤 **Sleeps** when idle. The e-paper keeps the picture without power.
-- 🦊 Optional **geek mode** with Vix the fox, animated on the e-paper.
+- 🎲 **Generates** passwords and passphrases with the hardware random number generator.
+- 🔒 **Unlocks** with a 6-symbol PIN on a shuffled grid. Three wrong PINs erase the vault. Locks when idle,
+  when USB is unplugged, or by hand.
+- 💾 **Encrypted backups**, opened with six words that the device makes and shows only on its own screen.
+  A backup restores on any InkVault ([format](firmware/BACKUP_FORMAT.md)).
+- 💤 **Sleeps** when idle. The e-paper keeps its picture without power.
 
-## On the computer: local AI autofill (optional)
+**With a computer** (Linux desktop app, all local):
 
-The desktop app `inkvaultd` (Linux) adds one-hotkey filling on top of the device:
+- 🧭 **Fills logins, 2FA, address forms and card details** with one hotkey. The device checks the site
+  itself and refuses look-alike hosts.
+- 🖥️ **Manages entries** from the app or a CLI. Every change is confirmed on the device.
+- 🪪 **Acts as a smart card for SSH**: a USB smart-card reader with a P-256 key generated on the device
+  (build option `CCID=ON`). Every signature waits for a button hold.
+- 🔐 **Encrypted, paired link** to the app (`SECURE=ON`): a six-digit code is compared on the e-paper.
+- 📜 **Fill history** on the device (64 records, never a secret), and a QR code of a site's address for
+  your phone.
+- 📊 **Idle screen** with the computer's CPU and memory load while the app is connected.
 
-1. Press `Ctrl+Alt+P` on a login page, a form or a checkout.
-2. The local agent reads the window: the accessibility tree first, OCR if there is none.
-3. It sends the device a **fill plan**: site, page kind, field types. The plan has no field for a value.
-4. The device checks the site against its own rules and shows the site and the entry on the e-paper.
-5. Hold B4 to allow (B1 or 60 s without a press: nothing is typed). The device types the values itself.
+## How a fill works
 
-The local AI makes new sites work without per-site rules: rules come first, then a small language
-model running offline on the CPU (llama.cpp, optional) labels the fields the rules could not, and may
-only answer from fixed lists (field types, page kinds). A small field classifier of our own raised
-the accuracy on unseen field wording from 70.6 % to 79.9 % at 0.28 ms per field. The AI only ever
-learns which fields to fill, never a stored password, and its phishing hint can only make the device
-stricter. Multi-step sign-ins, address forms, payment pages and `app:` bindings for SSH/VPN prompts are
-supported; CAPTCHA, push approvals, 3-D Secure and system password prompts are left to you.
+<table>
+<tr>
+<td align="center"><img src="media/screens/2026-12-07_fill-login.png" width="128" alt="Fill request: site, entry, what will be typed"></td>
+<td align="center"><img src="media/screens/2026-12-07_fill-form.png" width="128" alt="Address form from an identity profile"></td>
+<td align="center"><img src="media/screens/2026-12-07_blocked.png" width="128" alt="Look-alike site blocked"></td>
+<td align="center"><img src="media/screens/2026-12-07_history.png" width="128" alt="Fill history on the device"></td>
+<td align="center"><img src="media/screens/2026-12-07_qr.png" width="128" alt="QR code of a site address"></td>
+</tr>
+<tr>
+<td align="center"><sub>the device asks:<br>site, entry, fields</sub></td>
+<td align="center"><sub>address forms from<br>an identity profile</sub></td>
+<td align="center"><sub>look-alike site:<br>nothing is typed</sub></td>
+<td align="center"><sub>fill history,<br>never a secret</sub></td>
+<td align="center"><sub>site QR code<br>for the phone</sub></td>
+</tr>
+</table>
 
-Install, demo sites and the threat model: [docs/INSTALL.md](docs/INSTALL.md),
-[docs/DEMO.md](docs/DEMO.md), [docs/SECURITY.md](docs/SECURITY.md). No hardware at hand:
-`cd host && python3 -m inkvault_app daemon --mock --open` runs the app against a simulated device.
+```mermaid
+sequenceDiagram
+    actor You
+    participant App as Desktop app + local AI
+    participant Dev as InkVault
+    participant Site as Login page
+    You->>App: Ctrl+Alt+P
+    App->>App: read the window (accessibility tree, OCR as fallback)<br/>label the fields
+    App->>Dev: fill plan: site, page kind, field types (no values)
+    Dev->>Dev: match the site to an entry<br/>(exact host, look-alikes blocked)
+    Dev->>You: e-paper shows the site and the entry
+    You->>Dev: hold B4 (B1 or 60 s: nothing is typed)
+    Dev->>Site: types the values as a USB keyboard
+```
+
+The local AI makes new sites work without per-site rules. Rules come first. A small field classifier of
+our own handles unusual field wording: on unseen synthetic fields it raised accuracy from 70.6 % to
+79.9 %, at 0.28 ms per field. An optional language model (llama.cpp, offline, on the CPU) labels what is
+left, and may only answer from fixed lists. The AI only learns *which* fields to fill, never a stored
+value, and its phishing hint can only make the device stricter.
+
+Multi-step sign-ins, address forms, payment pages and `app:` entries for SSH/VPN prompts are supported.
+CAPTCHAs, push approvals, 3-D Secure and system password prompts are left to you.
 
 ## Why it is safe
 
-- The vault key is locked inside the chip's crypto engine (SAES with the device-unique key).
-  Software can use it but never read it. A copy of the flash is useless on another chip.
-- The device works offline. Nothing leaves it until you press a button.
+- The vault key is locked inside the chip's crypto engine (SAES with the device-unique key). Software can
+  use it but never read it. A copy of the flash is useless on another chip.
+- The computer never receives a stored password, 2FA seed or card number: no link command returns one.
+- The device decides where a secret may be typed, and nothing is typed without a button press on the
+  device.
 - Secrets are wiped from the screen and memory when the vault locks.
-- The computer never receives a stored password, 2FA seed or card number: no link command returns one,
-  and the device itself decides where a login may be typed (exact host, look-alikes blocked).
-- Optional encrypted, paired link to the app (`SECURE=ON`): ECDH P-256, a six-digit code compared on the
-  e-paper, AES-256-GCM.
-- What it does **not** protect against (a compromised computer sees the typed keystrokes, a development
-  board has no readout protection): [docs/SECURITY.md](docs/SECURITY.md).
+- What it does **not** protect against: a compromised computer sees the typed keystrokes, and a
+  development board has no readout protection. Details in [docs/SECURITY.md](docs/SECURITY.md).
+
+## Try it
+
+**No hardware:** the app and about two dozen fictional demo sites run against a simulated device.
+
+```bash
+python3 demo/server.py                                     # demo sites on http://<site>.localhost:8800
+(cd host && python3 -m inkvault_app daemon --mock --open)  # second terminal: the app, simulated device
+```
+
+**With a board:** wire it as in [docs/HARDWARE.md](docs/HARDWARE.md), then
+
+```bash
+firmware/tools/build_flash.sh flash     # needs arm-none-eabi-gcc, CMake ≥ 3.30, ST-LINK
+```
+
+Build options, first start and tests: [docs/BUILD.md](docs/BUILD.md). Desktop app:
+[docs/INSTALL.md](docs/INSTALL.md). A four-minute demo walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## Hardware
 
@@ -131,30 +175,32 @@ Connect the display **before** powering the board.
 </tr>
 </table>
 
-## More
+## Repository
 
-| Link | What's inside |
+| Path | What is in it |
 |---|---|
-| [Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5) | Project page for the STM32Cube Innovation Challenge |
+| [`firmware/`](firmware/) | STM32C5 firmware (`inkvault_cmake/app/`), console and link tools, unit and fuzz tests |
+| [`host/`](host/) | Desktop app `inkvaultd`, local agent, link library, end-to-end and security tests |
+| [`demo/`](demo/) | Fictional sign-in, form and checkout sites for demos and tests |
+| [`release/`](release/) | Packaging and the no-sudo installer for the desktop app |
+| [`docs/`](docs/) | Build, install, demo, hardware and security documents |
+| [`media/`](media/) | Photos and e-paper captures |
+
+## Documentation
+
+| Document | What's inside |
+|---|---|
+| [docs/BUILD.md](docs/BUILD.md) | Toolchain, build options, flashing, first start, tests |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | Board, pin mapping, buttons, e-paper display |
+| [docs/INSTALL.md](docs/INSTALL.md) · [docs/DEMO.md](docs/DEMO.md) | Desktop app install, demo walkthrough |
+| [docs/SECURITY.md](docs/SECURITY.md) | Threat model, guarantees and limits |
 | [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
 | [firmware/LINK_PROTOCOL.md](firmware/LINK_PROTOCOL.md) | USB link to the computer (protocol v4) |
-| [docs/SECURITY.md](docs/SECURITY.md) | Threat model, guarantees and limits |
-| [docs/INSTALL.md](docs/INSTALL.md) · [docs/DEMO.md](docs/DEMO.md) | Desktop app install, demo walkthrough |
-| [st-errata.md](st-errata.md) | ST quirks found along the way |
+| [firmware/BACKUP_FORMAT.md](firmware/BACKUP_FORMAT.md) | Encrypted backup file and restore |
+| [st-errata.md](st-errata.md) | ST silicon and tool quirks found along the way |
+| [Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5) | Project page for the STM32Cube Innovation Challenge |
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
-
-Third-party parts keep their licenses:
-- STM32 HAL2 drivers and device files: BSD-3-Clause, STMicroelectronics
-- Terminus Font: SIL OFL 1.1
-- Bitmap fonts from DejaVu Sans Mono: DejaVu fonts license
-- Partial-refresh waveform: WeAct Studio e-paper examples
-- EFF Large Wordlist: Electronic Frontier Foundation, CC BY 3.0 US
-  ([details](firmware/tools/data/README.md))
-- QR Code generator library by Project Nayuki: MIT
-  (`firmware/inkvault_cmake/app/third_party/qrcodegen/`)
-- Optional local AI runtime, downloaded by `host/tools/ai_setup.sh`, not part of this repository:
-  llama.cpp (MIT), Qwen3-1.7B / Qwen3-0.6B and SmolVLM-500M-Instruct models (Apache-2.0)
+MIT, see [LICENSE](LICENSE). Third-party parts (ST drivers, CMSIS, the Terminus font, the EFF wordlist,
+the QR code library, the optional local AI runtime) keep their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).

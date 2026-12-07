@@ -6,7 +6,7 @@ Status: **v4, development**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
-link, the audit log and an absolute pointer. Each version is a superset of the previous one;
+link, the audit log, payment cards and the host status line. Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -17,7 +17,7 @@ link, the audit log and an absolute pointer. Each version is a superset of the p
   `/dev/cu.usbmodem*`). Baud rate and line settings are ignored. The host must open the port
   (assert DTR), otherwise the device does not send.
 - The other CDC port (interface 4, "InkVault Console") is the human debug console of development
-  builds; it is not part of the protocol and will be removed from release builds.
+  builds; it is not part of the protocol and is absent in the demo build (`DEMO=1`).
 
 ## Framing
 
@@ -70,7 +70,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x02 | GET_INFO | — | `proto u8`, `fw_major u8`, `fw_minor u8`, `fw_patch u8`, `flags u16`, `uid 3×u32`, `name` ASCII (rest) |
 | 0x03 | GET_TIME | — | `valid u8`, `unix u32` (UTC seconds), `ms u16` |
 | 0x04 | SET_TIME | `unix u32` (2000-01-01 … 2099-12-31) | — |
-| 0x05 | ENTER_DFU | — | 7: "UPDATE FIRMWARE?" on the device → POLL 0, then the device reboots into the ROM USB DFU bootloader after ~300 ms; 4 if refused, not compiled in or not possible (v4: confirmed, SEC-02) |
+| 0x05 | ENTER_DFU | — | 7: "UPDATE FIRMWARE?" on the device → POLL 0, then the device reboots into the ROM USB DFU bootloader after ~300 ms; 4 if refused, not compiled in or not possible (v4: confirmed) |
 | 0x06 | LOCK | — | — (locks the vault now; v2) |
 | 0x07 | POLL | — | outcome of the last confirmed request: status 7 while it waits, then its status and data (v2) |
 | 0x08 | CANCEL | — | — (withdraws a pending request, the device screen goes back; v2) |
@@ -88,7 +88,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x22 | FILL_END | `fill_id u8` | — (v4) |
 | 0x29 | HOST_STATUS | `ver u8 = 1`, `cpu u8`, `ram u8` (0–100, 255 unknown), `n u8` (0–4), n × {`code u8` 1–5, `arg u16`} | — (v4; see "Host status") |
 | 0x28 | FILL_STEP | `fill_id u8`, `dlen u8` + domain, `kind u8`, `n u8`, `indices[n]` | 0, or 4 + reason 6 (v4, flow grant) |
-| 0x26 | SETTINGS_GET | — | `ver 1`, `mode u8`, `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`, `leds u8`, `idle_s u16` (v4; idle_s from F24) |
+| 0x26 | SETTINGS_GET | — | `ver 1`, `mode u8`, `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`, `leds u8`, `idle_s u16` (v4) |
 | 0x27 | SETTINGS_SET | `field u8`, value | 7 → device shows old → new, hold B4 → POLL 0 (v4) |
 | 0x25 | FILL_CONTINUE | `fill_id u8`, `index u8`, `chunk u8` | 7 → POLL → `typed u8`, `more u8` (v4, guarded typing) |
 | 0x23 | AUDIT_READ | `after u32` | `last u32` + `[len u8][record]…`, see "Audit log" (v4; needs a session) |
@@ -103,7 +103,7 @@ bit 7 paired (encrypted link up), bit 8 secure link required (a pairing since bo
 
 `SET_TIME` accepts 2000-01-01 … 2099-12-31. When a vault exists and the clock is set, a change of
 more than 300 s is shown on the device first (answer 7, poll with POLL). Small changes are free only
-up to 300 s **in total** since boot or the last owner-confirmed change (v4, SEC-03; locking does not reset it): ten corrections of 120 s each are
+up to 300 s **in total** since boot or the last owner-confirmed change (v4; locking does not reset it): ten corrections of 120 s each are
 not free, the third one asks. Once allowed, the next
 `SET_TIME` within 15 s is accepted without asking, so the host can send the exact time aligned to a
 whole second.
@@ -137,7 +137,8 @@ refused or cancelled, then wipes it.
 
 ### Entry types and field tags
 
-Types: 1 password (login), 2 totp, 3 note, 5 identity profile (v4).
+Types: 1 password (login), 2 totp, 3 note, 5 identity profile (v4), 6 payment card (v4). Type 4 (smart-card key) is
+made only on the device and is refused by PUT.
 
 | Tag | Field | Value | Readable by GET |
 |---|---|---|---|
@@ -151,7 +152,10 @@ Types: 1 password (login), 2 totp, 3 note, 5 identity profile (v4).
 | 8 | TOTP digits | u8, 6–8 | yes |
 | 9 | TOTP period | u16 seconds, 10–300 | yes |
 | 10 | TOTP algorithm | u8: 0 SHA-1, 1 SHA-256, 2 SHA-512 | yes |
+| 11, 12 | new / previous password (change-password flow) | set by the device only | **no** |
+| 13 | expires | u32 LE unix UTC, see "Entry expiry" | yes |
 | 32–43 | identity profile fields (type 5), see "Identity profiles" | | |
+| 44–47 | payment card fields (type 6), see "Payment card" | | |
 | 0x80 | generate password | empty: the device generates the password with its generator settings | — |
 
 Entry flags (LIST, GET): bit 0 password, bit 1 TOTP secret, bit 2 user, bit 3 url, bit 4 notes,
@@ -159,7 +163,8 @@ bit 6 GET: some public fields did not fit the response, bit 7 LIST: record could
 
 ### PUT
 
-- `id = 0` creates an entry: `type` 1–3 and a title are required, a totp entry needs a secret.
+- `id = 0` creates an entry: `type` 1, 2, 3, 5 or 6 and a title are required; a totp entry needs a secret, an
+  identity profile its profile byte (tag 43), a card its number and expiry.
 - `id ≠ 0` changes an entry: every given field replaces the stored one, a field with length 0
   removes it, all other fields stay. `type = 0` keeps the type. So the host can rename an entry or
   add 2FA to it without knowing its password.
@@ -269,7 +274,7 @@ Answers:
   (table), a plan of only `other` fields, domain not lower-case printable ASCII without spaces.
 - **4 + `reason`** at once when the policy refuses; the device shows why:
   `2` phishing blocked (BLOCKED screen), `3` nothing on the device may fill this (screen
-  "no entry for <domain>").
+  "no entry for <domain>"), `7` card request whose shop host does not fit the screen in full.
 - **7** pending: the request is on the screen. POLL then answers 7 while the owner decides, and
   - 0 + `fill_id u8` (1–255), `n u8` (= the plan's n), `tlen u8` + title of the chosen entry/profile;
   - 4 + `reason`: `1` the owner refused, `4` no answer within 60 s, `5` cancelled (vault locked,
@@ -282,7 +287,7 @@ Answers:
    identical `app:<id>` domain.
 2. **Binding (allows a fill): exact host.** An entry fills only where the plan's domain equals its
    host. An entry URL with an explicit wildcard host `*.base` (e.g. `https://*.northwind-bank.localhost`)
-   matches `base` and every subdomain of it. No implicit "same site" (SEC-07: `a.github.io` and
+   matches `base` and every subdomain of it. No implicit "same site" (`a.github.io` and
    `b.github.io` are different owners).
 3. **Registrable domain** of a host = its last two labels, or the last three if the last two are a
    known public suffix (`co.uk`, `org.uk`, `ac.uk`, `gov.uk`, `com.au`, `net.au`, `org.au`, `co.nz`,
@@ -295,17 +300,17 @@ Answers:
 5. **Look-alike block** (checked first, reason 2): the plan says `risk = 2` (high); or there is no
    candidate and `looks_like` and the title of an entry whose host has **another registrable domain**
    contain one another (ASCII case-insensitive, both at least 3 characters — shorter hints are
-   ignored, SEC-08). The BLOCKED screen says "looks like <title> — but the site is <domain> — nothing
+   ignored). The BLOCKED screen says "looks like <title> — but the site is <domain> — nothing
    was typed". Long domains are shown by their last 20 characters (the part an attacker cannot
    choose); `xn--` labels are shown raw, never decoded.
 6. No candidate → reason 3. Several → the owner picks one on the request screen (B2/B3 move,
    hold B4 allows the selected one).
 7. **identity_form**: the profile given by `profile` (or, if 0, the only profile on the device; with
    two profiles the owner picks). Allowed on any domain; the screen lists every field and the domain;
-   `birth_date` and `id_number` are highlighted in red (SEC-08). No profile → reason 3.
+   `birth_date` and `id_number` are highlighted in red. No profile → reason 3.
 8. Only the confirmed field list is typed, only on FILL_FIELD, each index once.
 9. **Domain charset** (checked on the device, status 5 otherwise): a host name `[a-z0-9.-]`, or `app:`
-   followed by `[a-z0-9:._-]`; 1–100 characters (SEC-08).
+   followed by `[a-z0-9:._-]`; 1–100 characters.
 
 ### Request screens
 
@@ -365,10 +370,10 @@ FILL_END 17                             0
 
 ## Flow grant (v4): one confirmation for a multi-page sign-in
 
-> Build option: `INKVAULT_FLOW_GRANT` (CMake, default **OFF** until the board run; `FLOW=ON
+> Build option: `INKVAULT_FLOW_GRANT` (CMake, default **OFF**, on in the demo build; `FLOW=ON
 > firmware/tools/build_flash.sh`). With it off, a FILL_BEGIN with the flow flag answers the value error and
 > FILL_STEP is not routed (error status); hosts fall back to one FILL_BEGIN per page. SIGN-IN MOVED: when the new host has no entry the screen adds
-> "no entry for this site: nothing will be typed there." (security S3-1).
+> "no entry for this site: nothing will be typed there.".
 
 FILL_BEGIN may end with three more bytes `flags u8` (bit 0 = flow), `max_steps u8` (1–5), `ttl_s u8`
 (1–180); only for login / totp plans (else 5). The plan's fields are the **login kit** of the whole
@@ -398,12 +403,13 @@ the device), 3 sleep_s u16 ∈ {0, 60, 120, 300, 600}, 4 tz_min i16 (−720…84
 device-only), 9 host_info u8 0/1. Needs a vault (8 otherwise); out-of-range → 5. Always shown as "CHANGE SETTING? <name> <old> ->
 <new>" and confirmed with a hold of B4 (7 → POLL). After a pairing since boot (secure builds) only inside SECURE.
 PIN, wipe and autolock off are never changeable over the link. Python: `dev.settings()`, `dev.set_setting(name,
-value, on_pending=None)` (names autolock_s, sleep_s, tz_min, full_refresh "rare|normal|off", mode, leds, idle_s).
+value, on_pending=None)` (names autolock_s, sleep_s, tz_min, full_refresh "rare|normal|off", mode, leds, idle_s,
+usb_lock, host_info).
 
 the idle screen: after `idle_s` without a button and without a new screen, the unlocked device replaces any
 screen that may show vault content (entry, list, TOTP, generator, settings, menu, message, PIN entry) by a
 neutral "screen idle — vault still open" screen (clock, logo, auto-lock time; fast B/W cleanup refresh, so no
-ghost of a secret stays). Never while typing, during a fill or on a request screen (UI_LINK: those end by their
+ghost of a secret stays). Never while typing, during a fill or on a request screen (those end by their
 own 60 s timeout). Any key goes back to the entry list, B3 locks. The auto-lock keeps running separately.
 Default: 2 min in the demo build, 5 min in development builds; stored in the second settings byte (bits 2-4).
 Console: `ui idle <s>` / `ui idle now`.
@@ -418,10 +424,9 @@ password / TOTP fields (title and notes only besides 32–43). GET returns 32–
 41 / 42 (treated as secrets). Console `identity` lists profiles and which fields are set (no values);
 CLI `inkvault_link.py identity add --profile personal --given … --email …`.
 
-## Pairing and encrypted link (v4, firmware option INKVAULT_SECURE_LINK, off by default until reviewed)
+## Pairing and encrypted link (v4, firmware option INKVAULT_SECURE_LINK, off by default)
 
-Commit-then-reveal, so an active man in the middle cannot grind keys until the 6-digit SAS matches
-(SEC-04):
+Commit-then-reveal, so an active man in the middle cannot grind keys until the 6-digit SAS matches:
 
 1. **PAIR_COMMIT (0x30)** `H` (32 B) = SHA-256("IV-COMMIT" ‖ host_pub). The device makes an ephemeral
    P-256 key pair (PKA) and answers 0 + `dev_pub` (65 B, uncompressed). One commit per pairing attempt.
@@ -441,13 +446,13 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
    `[status][data]`; inner payloads are at most 235 bytes each way (LIST pages get shorter).
    A counter that does not increase → status 3; counter 0xFFFFFFFF ends the session.
    SECURE before a completed pairing → status 9; the inner frame is never parsed as plain.
-5. Once a computer was paired since boot, everything except PING, GET_INFO, GET_TIME, LOCK and
-   PAIR_COMMIT / PAIR_REVEAL is accepted only inside SECURE (else 17) — also after the session ended
-   (lock, re-plug, port closed), until the owner confirms a new pairing (SEC-05, S2-01). POLL and
-   CANCEL may come plain only while a pairing waits for the owner (S2-02). A plain PAIR_COMMIT while a
-   session is active answers 6 (no teardown without the key, S2-01b); counter 0xFFFFFFFF ends the
-   session only in an authentic frame (S2-01a). The session and its keys end (and are wiped) on lock, USB reset or a failed
-   pairing. Setting "secure link required" (SEC-05): FILL only inside SECURE even before pairing;
+5. Once a computer was paired since boot, everything except PING, GET_INFO, GET_TIME, LOCK, SETTINGS_GET,
+   HOST_STATUS and PAIR_COMMIT / PAIR_REVEAL is accepted only inside SECURE (else 17) — also after the session ended
+   (lock, re-plug, port closed), until the owner confirms a new pairing. POLL and
+   CANCEL may come plain only while a pairing waits for the owner. A plain PAIR_COMMIT while a
+   session is active answers 6 (no teardown without the key); counter 0xFFFFFFFF ends the
+   session only in an authentic frame. The session and its keys end (and are wiped) on lock, USB reset or a failed
+   pairing. Setting "secure link required": FILL only inside SECURE even before pairing;
    the FILL REQUEST screen shows `link: SECURE <first 2 SAS digits>` or `link: PLAIN`.
 
 ## Capabilities in GET_INFO (v4, build options)
@@ -458,7 +463,8 @@ bit 10 flow grant, bit 11 change password, bit 12 audit log. Python: `dev.info()
 
 Bit 13 **pin_off** (for the app's "debug: PIN off" banner): a development build — its UART console can
 unlock the vault (`vault unlock <PIN>`) and emulate buttons, so the PIN is not only entered on the device. The
-demo build (INKVAULT_DEMO_BUILD) never sets it.
+demo build (INKVAULT_DEMO_BUILD) never sets it. Python: `dev.info()["pin_off"]` (bool; None on firmware
+before 0.13, which did not send it; MockDevice: None unless a test sets `mock.pin_off`).
 
 Bit 14 **expiry** (tag 13, FILL_OK `exp_days`), bit 15 **host_status** (HOST_STATUS 0x29). Python
 `caps["expiry"]`, `caps["host_status"]`.
@@ -491,8 +497,7 @@ Python: `dev.host_status(cpu_pct, ram_pct, codes=[(code | name, arg)])`, MockDev
 the USB drive's medium is present only while the vault is unlocked (inserted freshly formatted after an unlock,
 ejected before the key is wiped on lock, RAM disk wiped); the USB function stays enumerated (a card reader without a
 card). when the USB host was configured while unlocked and then is gone (unconfigured or suspended) for 1.5 s,
-the device locks like the manual lock. Setting `usb_lock` (default on); console `usb stop` emulates the loss. Python: `dev.info()["pin_off"]` (bool; None on firmware
-before 0.13, which did not send it; MockDevice: None unless a test sets `mock.pin_off`).
+the device locks like the manual lock. Setting `usb_lock` (default on); console `usb stop` emulates the loss.
 
 ## Audit log (v4, firmware option INKVAULT_AUDIT, on)
 
@@ -511,8 +516,8 @@ as many as fit the frame; no records = up to date. Record (little endian):
 | 4 | `time` unix UTC |
 | 1 | flags: bit 0 time valid (RTC set) |
 | 1 | result: 1 typed, 2 partial, 3 nothing, 4 refused, 5 blocked, 6 no_entry, 7 timeout, 8 step (flow page), 9 moved, 10 manual (typed from the device menu), 11 pw_saved, 12 pw_kept |
-| 1 | reason (refusal reason 1–6, 0 none) |
-| 1 | kind (1 login, 2 totp, 3 change_password, 4 identity_form, 0 device menu) |
+| 1 | reason (refusal reason 1–7, 0 none) |
+| 1 | kind (1 login, 2 totp, 3 change_password, 4 identity_form, 5 card_form, 0 device menu) |
 | 1 | step (flow page number) |
 | 1 + n | `n`, `types[n]` (wire field types of the request) |
 | 2 | `done` u16: bit i = field i typed (step records: fields announced on that page) |
@@ -524,7 +529,7 @@ Python: `dev.audit(after=0)` → list of dicts (`no, time, result, reason, kind,
 title, note`); MockDevice keeps the same records. Device: menu → "history" (newest first, B1 newer / B2
 older); console `audit [n]`.
 
-## Change password (v4, firmware option INKVAULT_NEW_PASSWORD, off until reviewed)
+## Change password (v4, firmware option INKVAULT_NEW_PASSWORD, off by default)
 
 Plan `page.kind = change_password` with `current_password` and one or two `new_password` fields (plus
 username / email). When the owner allows the fill, the device generates the new password (generator
@@ -559,10 +564,11 @@ absolute-pointer HID interface, allowed only inside an allowed fill before its F
   can at most ask; the device types only an entry bound to the page's domain, only after the owner's
   hold of B4 on a screen that names the site and the fields. A wrong focus can make the device type
   a value into the wrong field of the *same* window: the agent focuses, the device cannot see it.
-- `ENTER_DFU` is confirmed on the device ("UPDATE FIRMWARE?", hold B4) since v4 (SEC-02).
+- `ENTER_DFU` is confirmed on the device ("UPDATE FIRMWARE?", hold B4) since v4.
 - Demo build (`DEMO=1 firmware/tools/build_flash.sh`): no USB debug console interface (only HID,
-  the companion CDC and MSC; `USB_BCD_DEVICE` 0x0052), the ST-LINK UART console keeps only `help`,
-  `info`, `btn`, `time` (read-only), `epd`, `selftest`; GET_INFO name "InkVault demo". Development
+  the companion CDC, MSC and, with `CCID=ON`, the smart-card reader; `USB_BCD_DEVICE` 0x0052, or 0x0054 with
+  CCID), the ST-LINK UART console keeps only `help`, `info`, `btn`, `time` (read-only), `epd`, `selftest`
+  (plus `ccid` with `CCID=ON` and `tetris` with `GAMES=ON`); GET_INFO name "InkVault demo". Development
   builds keep both consoles: they can emulate buttons and must never be used as the demo.
 - Backups (v3) are encrypted on the device with a key from six words that only the device and the
   owner's paper know; the host stores and returns ciphertext. See below and

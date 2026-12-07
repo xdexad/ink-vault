@@ -1,17 +1,17 @@
-# InkVault vault — design (draft v1)
+# InkVault vault — design
 
 Status: **implemented** (the device state lives in flash bank 2).
 
 ## 1. Goals and threat model (short)
 
-- Secrets (passwords, TOTP seeds, private keys, files, notes) are stored only encrypted in the
+- Secrets (passwords, TOTP seeds, notes, identity profiles, payment cards, the smart-card key) are stored only encrypted in the
   internal flash and are decryptable **only on this chip** and **only with the PIN**.
 - Attacker with the device but without the PIN: at most 3 PIN guesses, then the vault is wiped.
   Guessing must not be possible off-chip (no offline brute force of a flash dump).
 - Attacker controlling the host (malware): sees only what the user lets the device type/export after
   a physical confirmation on the device; cannot read the vault over USB.
 - Out of scope for the development board: lab attacks on the silicon, a debugger on an unprotected
-  chip. On the released device the user sets RDP (manually, never an agent) and DFU entry needs a
+  chip. On a released device the owner sets RDP by hand (no InkVault tool ever does) and DFU entry needs a
   physical confirmation; RDP regression mass-erases the flash (the portable backup restores).
 
 ## 2. Key hierarchy
@@ -28,8 +28,8 @@ Status: **implemented** (the device state lives in flash bank 2).
   check, no PIN hash is stored.
 - Because `K_pin` needs the DHUK, every guess needs this chip; the attempt counter limits guesses.
 - `salt` is 16 random bytes stored with the wrapped key; changing the PIN re-wraps `VK` (records stay).
-- Secrets in RAM are wiped on lock, timeout, before Standby and on PVD (low voltage); MPU isolation of
-  the vault code comes in M2.
+- Secrets in RAM are wiped on lock, timeout and before Standby. There is no brown-out handling and no MPU
+  isolation of the vault code yet ([docs/SECURITY.md](../docs/SECURITY.md)).
 
 ## 3. Unlock, attempt counter, wipe
 
@@ -41,15 +41,14 @@ Status: **implemented** (the device state lives in flash bank 2).
 5. Wipe = erase all vault and state pages, clear RAM, show "vault erased". A new vault can be created
    or restored from a backup.
 
-The UI warns before the last attempt (TODO "PIN entry UX").
+The UI warns before the last attempt.
 
 ## 4. Flash layout (bank 2, 64 × 8 KB pages, base 0x0808 0000)
 
 | Pages | Size | Content |
 |---|---|---|
 | 0–1 | 16 KB | device state A/B: append-only 96-byte state records (salt, wrapped VK, failed counter, settings word, seq) |
-| 2–55 | 432 KB | record log (encrypted records) |
-| 56–63 | 64 KB | spare pages for garbage collection |
+| 2–63 | 496 KB | record log (encrypted records); one erased page is always kept for garbage collection |
 
 Bank 1 holds only the firmware, so flash writes never stall code execution (read-while-write
 across banks). Firmware updates (ST-LINK or USB DFU) write bank 1 only, so the vault survives them.
@@ -70,10 +69,13 @@ an ECC error in that unit, so readers must tolerate (and skip) it.
 
 - A record counts only with a valid commit unit (power-loss safe).
 - Update = append a newer record with the same `id`; delete = append a tombstone. Newest `seq` wins.
-- Garbage collection copies live records of the most-garbage page to a spare page, then erases it.
-- Types: password (title, user, password, URL, notes, auto-type sequence), TOTP (seed, digits,
-  period, algorithm, issuer/account), key (SSH/other), file (for the USB drive), secure note,
-  settings. Plaintext is a small TLV list inside the ciphertext.
+- Garbage collection copies the live records of the page with the most garbage to the erased reserve page,
+  then erases the old page, which becomes the new reserve.
+- Types: 1 password (title, user, password, URL, notes, auto-type sequence, expiry), 2 TOTP (seed,
+  digits, period, algorithm), 3 secure note, 4 smart-card key (made on the device, never exported),
+  5 identity profile (name, address, phone, e-mail, …), 6 payment card (holder, number, expiry; never a
+  CVV). Plaintext is a small TLV list inside the ciphertext.
+- Ids: entries 1–446, fill history ring 447–510, system record 511 (the backup key).
 
 ## 6. Crypto primitives (hardware)
 
@@ -99,7 +101,7 @@ never change once vaults exist.
    change needed): erase page 3 ms, program 8 KB 14 ms, write-once / alignment / bank bounds enforced,
    ECC double error → NMI handler flags it, ICACHE invalidated after changes; console `nvm test 56-63`.
    Verified: bank-2 data survives firmware flashing over USB DFU and ST-LINK.
-2. Crypto wrappers + known-answer self-tests (RNG, SHA-256, HMAC, AES-GCM, SAES-DHUK).
+2. **Done:** crypto wrappers + known-answer self-tests (RNG, SHA-256, HMAC, AES-GCM, SAES-DHUK).
 3. **Done:** `app/vault/vault.c` — state records (96 B: magic "IVS1", seq, failed, version,
    CRC-32, salt, GCM nonce, wrapped VK, tag, settings word — the former 4 reserved bytes, 0 in old
    records = defaults; added, see `app/settings.c`) appended to bank-2 pages 0/1 (85 per page, switch = erase the
@@ -116,17 +118,18 @@ never change once vaults exist.
    Stress: 2700 random updates (16–2047 B) with hundreds of GC rounds, read back and compared: 0 errors
    after the RNG seed-error fix (st-errata IV-ERR-011) and the GCM padding fix (IV-ERR-010).
 5. **Done:** id 511 is the system record (type 0xB0, the backup key; never listed,
-   read or changed by the entry functions, the console or the link); entries use ids 1–510.
+   read or changed by the entry functions, the console or the link); entries use ids 1–446, the fill
+   history ring 447–510.
    Encrypted backup and restore: [BACKUP_FORMAT.md](BACKUP_FORMAT.md).
-5. **TOTP done:** `app/otp/` — HOTP/TOTP with HMAC-SHA1/256/512 on the HASH peripheral, 6–8
+6. **Done:** TOTP `app/otp/` — HOTP/TOTP with HMAC-SHA1/256/512 on the HASH peripheral, 6–8
    digits, any period, 64-bit counter; Base32 decoding (RFC 4648); TOTP entries (fields secret, digits,
    period, algo); boot self-test with all RFC 4226 App. D and RFC 6238 App. B vectors (28); live codes
-   verified against a Python reference on the host. Next: UI screens and the Grid PIN.
-6. Link protocol commands for the companion tool (after unlock + on-device confirmation).
+   verified against a Python reference on the host.
+7. **Done:** UI with the Grid PIN, and the link to the computer (vault commands only after unlock and a
+   confirmation on the device): [LINK_PROTOCOL.md](LINK_PROTOCOL.md) v4.
 
-## 8. Open questions for the user
+## 8. Design decisions
 
-1. ~~The 16 Grid-PIN symbols~~ — **decided: hex `0–9 A–F`** (6 symbols, 16⁶ ≈ 16.7 M).
-2. OK to move the device state to bank 2 (above)?
-3. ~~FLASH HAL features in CubeMX2~~ — the option was not found in CubeMX2; the driver uses the LL
-   (register) layer instead (decided).
+1. Grid PIN symbols: hex `0–9 A–F`, 6 symbols (16⁶ ≈ 16.7 M).
+2. The device state lives in flash bank 2 with the records; bank 1 holds only the firmware.
+3. The flash driver uses the LL (register) layer: the FLASH HAL options were not available in CubeMX2.

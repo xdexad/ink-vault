@@ -37,3 +37,10 @@ Order used: `wipe.txt`, (demo vault), `vix.txt`, `unlock.txt`, `totp.txt`, `gene
 | `generator.txt` | password generator: characters, options, diceware passphrase |
 | `wipe.txt` | geek mode: three wrong PINs, angry Vix before the last try, ghost after the erase. **Erases the vault** |
 | `vix.txt` | geek mode: Vix dozing on the lock screen, wagging on the About screen |
+
+## Stills of the fill screens (2026-12-07)
+
+`2026-12-07_*.png` were taken with `firmware/tools/fb_png.py` on the demo vault, unlocked from the console. For
+the request screens, a fill plan from `host/inkvault_agent/link/examples/` was sent with
+`python3 -m inkvault_agent.link fill <plan>.json` (from `host/`); the screen was captured while the request
+waited and then refused with `press 1`, so nothing was typed. History and QR: menu → history, entry → QR.

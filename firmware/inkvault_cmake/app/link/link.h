@@ -13,7 +13,7 @@
 #define LINK_CMD_GET_INFO   0x02u
 #define LINK_CMD_GET_TIME   0x03u
 #define LINK_CMD_SET_TIME   0x04u
-#define LINK_CMD_ENTER_DFU  0x05u   /* development builds: reboot into ROM USB DFU */
+#define LINK_CMD_ENTER_DFU  0x05u   /* reboot into ROM USB DFU (confirmed on the device) */
 #define LINK_CMD_LOCK       0x06u   /* v2: lock the vault now */
 #define LINK_CMD_POLL       0x07u   /* v2: outcome of the pending request */
 #define LINK_CMD_CANCEL     0x08u   /* v2: withdraw the pending request */

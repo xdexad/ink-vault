@@ -58,29 +58,29 @@ interrupts **not** needed for now (polling).
 | Peripheral | Settings to enable | Used for |
 |---|---|---|
 | **RNG** | enabled, NIST-compliant (default) configuration, clock error detection on | passwords, keys, nonces, SAES needs it |
-| **HASH** | SHA-1, SHA-256 and **HMAC** | TOTP (HMAC-SHA1), KDF, integrity |
+| **HASH** | SHA-1, SHA-256, SHA-512 and **HMAC** | TOTP (HMAC-SHA1/256/512), PIN hashing, backup key (PBKDF2) |
 | **AES** | ECB/CBC, CTR, **GCM/GMAC** | vault record encryption (AES-GCM) |
 | **SAES** | enabled (same AES HAL; key select **DHUK**, wrapped key mode allowed) | wrapping the vault key with the device-unique key |
-| **PKA** | enabled | ECDSA/ECDH (SSH agent, FIDO2 later) |
+| **PKA** | enabled | ECDH P-256 (link pairing), ECDSA P-256 (smart-card key) |
 | ~~CCB~~ | **leave disabled** (see review below) | — |
 
 Expected in `stm32c5xx_hal_conf.h`: `USE_HAL_RNG_MODULE`, `USE_HAL_HASH_MODULE`,
-`USE_HAL_AES_MODULE`, `USE_HAL_PKA_MODULE`, `USE_HAL_CCB_MODULE` = 1, plus the algorithm switches
-(`USE_HAL_AES_GCM_GMAC_ALGO`, `USE_HAL_AES_CTR_ALGO`, `USE_HAL_AES_ECB_CBC_ALGO`, HASH HMAC).
+`USE_HAL_AES_MODULE`, `USE_HAL_PKA_MODULE` = 1 (`USE_HAL_CCB_MODULE` = 0), plus the algorithm switches
+(`USE_HAL_AES_GCM_GMAC_ALGO`, `USE_HAL_AES_ECB_CBC_ALGO`, HASH HMAC). CTR is not needed.
 
 ## 5. Review of the first generation
 
-Checked by the agent: CK48 = HSE ✓, USB device without middleware ✓ (handle
+Checked after generation: CK48 = HSE ✓, USB device without middleware ✓ (handle
 `mx_usb_drd_fs_device_gethandle()`, IRQ handler generated), RNG/HASH/AES/SAES/PKA initialised ✓,
 SPI1 TX linked to LPDMA1 CH0 ✓, app hooks in `main.c` / `CMakeLists.txt` untouched ✓.
 CubeMX2 **does** generate IRQ handlers for USB, LPDMA1 CH0 and SPI1 in this version.
 
-Still to fix in CubeMX2:
+Fixed in a later generation:
 
-| Item | Found | Needed |
+| Item | First generation | Now |
 |---|---|---|
-| LPDMA1 CH0 trigger | `HAL_LPDMA1_TRIGGER_COMP1_OUT`, single burst, rising edge | **Trigger: none / disabled.** With a trigger every burst waits for COMP1, which is not used, so the transfer would never run. Until fixed, the firmware detects it and sends frames with blocking SPI. |
-| AES algorithms | only ECB/CBC | also **CTR** and **GCM/GMAC** (`USE_HAL_AES_CTR_ALGO`, `USE_HAL_AES_GCM_GMAC_ALGO`) for vault records |
+| LPDMA1 CH0 trigger | `HAL_LPDMA1_TRIGGER_COMP1_OUT`: every burst waited for COMP1, which is not used, so the transfer never ran | **Trigger: none.** The firmware still detects a trigger and falls back to blocking SPI ([st-errata.md](../st-errata.md) IV-ERR-003). |
+| AES algorithms | only ECB/CBC | ECB/CBC and **GCM/GMAC** (`USE_HAL_AES_GCM_GMAC_ALGO`) for the vault records |
 
 Accepted as generated: NVIC priorities 0 for USB, LPDMA1 CH0 and SPI1 (instead of 6/7) — fine,
 no nesting problems; SAES gets a zero 128-bit software key at init — unused, the vault will use
@@ -94,9 +94,8 @@ stretch goal and will be revisited then.
 ## 6. Generate and hand over
 
 1. Generate the code (CMake project, same location `firmware/inkvault_cmake`).
-2. Tell the agent. It will diff `generated/`, check clocks/pins/IRQs, re-add the app hooks if the
-   generator touched `main.c` / `CMakeLists.txt`, build and flash.
+2. Diff `generated/`, check clocks, pins and IRQs, re-add the app hooks if the generator touched
+   `main.c` / `CMakeLists.txt`, then build and flash.
 
-What the agent then writes (not CubeMX2): `USB_DRD_FS_IRQHandler` and `LPDMA1_CHx_IRQHandler`
-(CubeMX2 does not generate IRQ handlers in this project), the USB device stack, SPI DMA transfers in
-the e-paper driver and the crypto wrappers.
+Written by hand in `app/` (not CubeMX2): the USB device stack, SPI DMA transfers in the e-paper driver
+and the crypto wrappers.

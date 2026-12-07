@@ -6,7 +6,7 @@ Command-line companion for the device and a test client for the protocol.
   inkvault_link.py info               device information
   inkvault_link.py ping [--count N]   round trips with random payloads, timing
   inkvault_link.py time [sync]        device clock vs host clock / set it from the host (UTC)
-  inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (dev builds)
+  inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (confirm on the device)
   inkvault_link.py lock               lock the vault
 
 Vault (the device must be unlocked; the first command asks for access on the device):
@@ -23,6 +23,8 @@ Vault (the device must be unlocked; the first command asks for access on the dev
                                               '-' = from stdin); --id adds it to an entry
   inkvault_link.py import FILE                otpauth:// URIs, one per line
   inkvault_link.py del ID                     delete an entry
+  inkvault_link.py identity add --profile personal|work [--title T] [--given G] [--family F] ...
+                                              new identity profile for address forms
 
 Backup (set up the six backup words first: device menu -> backup words):
 
@@ -69,7 +71,7 @@ STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "de
           15: "the backup does not match (wrong words or a damaged file)"}
 
 # entry types and field tags (firmware app/vault/entries.h)
-TYPES = {1: "password", 2: "totp", 3: "note", 4: "key", 5: "identity"}
+TYPES = {1: "password", 2: "totp", 3: "note", 4: "key", 5: "identity", 6: "card"}
 F_TITLE, F_USER, F_PASSWORD, F_URL, F_NOTES = 1, 2, 3, 4, 5
 F_TOTP_SECRET, F_TOTP_DIGITS, F_TOTP_PERIOD, F_TOTP_ALGO = 7, 8, 9, 10
 F_GEN_PASSWORD = 0x80

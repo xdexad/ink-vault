@@ -12,8 +12,9 @@ window and asks the device to type. Everything runs on your computer; nothing go
   - `python3-serial` — the device link;
   - `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core` — the assistant reads windows through AT-SPI (a full
     desktop session starts the accessibility bus);
-  - optional: `tesseract-ocr` (screen text), `zbar-tools` (2FA set-up from a QR image), `grim` (screenshots on
-    wlroots desktops such as labwc / sway), `libnotify-bin` (notifications);
+  - optional: `python3-cryptography` (the encrypted link to `SECURE=ON` firmware), `tesseract-ocr` (screen text),
+    `zbar-tools` (2FA set-up from a QR image), `grim` (screenshots on wlroots desktops such as labwc / sway),
+    `libnotify-bin` (notifications);
   - a browser for the app window: Chromium, or Firefox (`firefox` on Ubuntu, `firefox-esr` on Debian).
 - The device's serial port must be accessible to your user: Debian / Ubuntu / Fedora group `dialout`
   (`sudo usermod -aG dialout $USER`, then log out and in).
@@ -66,8 +67,17 @@ Quick check of an installation without hardware: `inkvault selftest` (or `./inst
 ## Optional: local model
 
 The assistant works with rules alone. A small local model (llama.cpp + Qwen3, CPU only, offline at run time)
-helps with unusual forms; it is set up with `~/.local/share/inkvault/app/host/tools/ai_setup.sh` and chosen in
-**Settings → Local model**.
+helps with unusual forms. Set it up with the script in `~/.local/share/inkvault/app/host/tools/`, then choose it in
+**Settings → Local model**:
+
+```bash
+ai_setup.sh models        # download the models (about 2.3 GB), check their sha256
+ai_setup.sh llama-src     # fetch the pinned llama.cpp source
+ai_setup.sh llama-build   # build llama-server (needs cmake and a C++ compiler)
+ai_setup.sh check         # show what is installed
+```
+
+Everything goes to `~/inkvault-ai` (`INKVAULT_AI_DIR`). Licences: [THIRD_PARTY.md](../THIRD_PARTY.md).
 
 ## Uninstall
 
