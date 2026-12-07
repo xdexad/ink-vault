@@ -48,7 +48,7 @@ MODE="${1:-}"
 # a single user without <repo>/.board_lock/ and without IV_LOCK_OWNER just flashes.
 "$HERE/board_lock.sh" check "${IV_LOCK_OWNER:-}" || exit 1
 PROG=$(command -v STM32_Programmer_CLI || true)
-[ -n "$PROG" ] || PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1)
+[ -n "$PROG" ] || PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1 || true)
 # Without STM32CubeProgrammer (e.g. on an ARM64 test host): ST's OpenOCD fork with the stm32c5x target and the
 # stldr flash loaders (OPENOCD=<path>, default /opt/openocd-st/bin/openocd), board file tools/openocd/nucleo-c5a3.cfg.
 OCD=""
@@ -63,7 +63,10 @@ case "$MODE" in
   flash)
     if [ -n "$OCD" ]; then
       # Flash memory only (the stldr driver refuses option bytes); erase only the sectors the image needs.
-      ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" -c "reset run"
+      # FLASH_ACR.EMPTY (bit 16) is latched at power-on: set, the chip keeps booting the ROM bootloader after
+      # flashing an erased chip. It is a runtime register (not an option byte); clear it before the reset.
+      ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" \
+        -c "mww 0x40022000 [expr {[mrw 0x40022000] & ~0x10000}]" -c "reset run"
     else
       "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
     fi

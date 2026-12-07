@@ -32,6 +32,7 @@ it back afterwards (`ctl connect`). Hardware-capture cases (hid_capture.py) need
 run in this mode; the real-browser flows (--flows) and the site cases are.
 """
 import base64
+import re
 import os
 import shlex
 import subprocess
@@ -149,6 +150,12 @@ def expected_stream(plan, entry, code=None):
     return out + tail if out else out
 
 
+def device_time(uart):
+    """Unix time of the device's RTC (it makes the TOTP codes), or None (then this computer's clock)."""
+    m = re.search(r"unix (\d+)", uart.cmd("time", 0.5))
+    return int(m.group(1)) if m else None
+
+
 def run_step(plan, step, entry, uart, approve=True, log=print):
     """One fill on the board. Returns (problems, info)."""
     problems, info = [], {}
@@ -188,7 +195,7 @@ def run_step(plan, step, entry, uart, approve=True, log=print):
         totp_types = [f for f in plan["fields"] if f["type"] == "totp"]
         if totp_types and entry and entry.get("totp"):
             ok = any(expected_stream_with(plan, entry, code) == captured
-                     for code in keyboard_mock.totp_window(entry["totp"]))
+                     for code in keyboard_mock.totp_window(entry["totp"], now=device_time(uart)))
         else:
             ok = captured == exp
         if not ok:
@@ -260,7 +267,7 @@ def run_manual(spec, entries, uart, log=None):
 
 def _capture_while(uart, steps, t=75, idle=45):
     """Grab the board keyboard on the uConsole, run steps(uart) on the laptop, return what was typed.
-    idle counts from the grab: it must exceed the whole button sequence (≈ 25 s for the menu path)."""
+    idle counts from the grab: it must exceed the whole button sequence."""
     p = subprocess.Popen(SSH + ["bash -c " + shlex.quote(CAPTURE_ONLY.format(dir=PI_DIR, t=t, idle=idle))],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []
@@ -318,7 +325,10 @@ def run_manual_menu(title, entries, uart, stop_with=None, log=None, gap=1.6):
         else:
             time.sleep(6.0)                      # countdown 3 s + typing
 
-    captured = _capture_while(uart, steps)
+    # idle counts from the grab: the whole button sequence (≈ 2 s a press) plus the countdown and typing
+    presses = 1 + len(order) + index + 3 + (2 if stop_with else 0)
+    busy = int(10 + presses * (gap + 0.5) + 15)
+    captured = _capture_while(uart, steps, t=busy + 30, idle=busy)
     exp = "" if stop_with else entry["user"] + "\t" + entry["password"] + "\n"
     if captured != exp:
         return ["typed keys differ: expected %d chars, captured %d chars%s" % (
@@ -367,6 +377,8 @@ def main(cases, a):
                     continue
                 if c.get("backends") and "board" in c["backends"]:
                     why = c.get("skip_reason") or "board step not automated yet"
+                elif c.get("backends") and "board" not in c["backends"]:
+                    why = c.get("skip_reason") or "not on this backend"
                 elif c.get("group") in WAITING:
                     why = WAITING[c["group"]]
                 elif c.get("group") not in BOARD_GROUPS:

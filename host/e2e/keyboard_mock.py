@@ -43,10 +43,11 @@ def totp(cfg, at=None):
     return str(code).zfill(int(cfg.get("digits", 6)))
 
 
-def totp_window(cfg, steps=1):
-    """Codes valid now +- steps (for comparing a code typed a moment ago)."""
+def totp_window(cfg, steps=1, now=None):
+    """Codes valid now +- steps (for comparing a code typed a moment ago); now = unix time (default: this
+    computer's clock, the board harness passes the device's own RTC time)."""
     period = int(cfg.get("period", 30))
-    now = time.time()
+    now = time.time() if now is None else now
     return {totp(cfg, now + k * period) for k in range(-steps, steps + 1)}
 
 
