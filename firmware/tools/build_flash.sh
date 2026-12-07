@@ -49,17 +49,31 @@ MODE="${1:-}"
 "$HERE/board_lock.sh" check "${IV_LOCK_OWNER:-}" || exit 1
 PROG=$(command -v STM32_Programmer_CLI || true)
 [ -n "$PROG" ] || PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1)
-[ -n "$PROG" ] || { echo "STM32_Programmer_CLI not found (PATH or the STM32Cube bundle: cube bundle install programmer)" >&2; exit 1; }
+# Without STM32CubeProgrammer (e.g. on an ARM64 test host): ST's OpenOCD fork with the stm32c5x target and the
+# stldr flash loaders (OPENOCD=<path>, default /opt/openocd-st/bin/openocd), board file tools/openocd/nucleo-c5a3.cfg.
+OCD=""
+if [ -z "$PROG" ]; then
+  OCD="${OPENOCD:-}"
+  [ -n "$OCD" ] || { [ -x /opt/openocd-st/bin/openocd ] && OCD=/opt/openocd-st/bin/openocd; }
+  [ -n "$OCD" ] || { echo "neither STM32_Programmer_CLI (PATH or the STM32Cube bundle) nor ST's OpenOCD (OPENOCD=…) found" >&2; exit 1; }
+fi
+ocd() { "$OCD" -f "$HERE/openocd/nucleo-c5a3.cfg" "$@" -c exit; }
 
 case "$MODE" in
   flash)
-    "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
+    if [ -n "$OCD" ]; then
+      # Flash memory only (the stldr driver refuses option bytes); erase only the sectors the image needs.
+      ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" -c "reset run"
+    else
+      "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
+    fi
     ;;
   reset)
     # Hardware reset over ST-LINK, no programming (also wakes the chip from Standby).
-    "$PROG" -c port=SWD mode=UR -rst
+    if [ -n "$OCD" ]; then ocd -c init -c "reset run"; else "$PROG" -c port=SWD mode=UR -rst; fi
     ;;
   flash-usb)
+    [ -n "$PROG" ] || { echo "flash-usb needs STM32_Programmer_CLI" >&2; exit 1; }
     if ! lsusb -d 0483:df11 >/dev/null 2>&1; then
       echo "confirm UPDATE FIRMWARE? on the device: hold B4" >&2
       python3 "$HERE/inkvault_link.py" dfu || { echo "device did not enter DFU" >&2; exit 1; }
