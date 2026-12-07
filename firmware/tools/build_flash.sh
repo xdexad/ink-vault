@@ -58,6 +58,9 @@ if [ -z "$PROG" ]; then
   [ -n "$OCD" ] || { echo "neither STM32_Programmer_CLI (PATH or the STM32Cube bundle) nor ST's OpenOCD (OPENOCD=…) found" >&2; exit 1; }
 fi
 ocd() { "$OCD" -f "$HERE/openocd/nucleo-c5a3.cfg" "$@" -c exit; }
+# Pulse NRST from the ST-LINK. In Standby the core is powered down: a software reset (AIRCR) cannot reach it and
+# "reset halt" times out, a pin reset wakes it.
+wake() { ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run" >/dev/null 2>&1; sleep 1; }
 
 case "$MODE" in
   flash)
@@ -65,6 +68,7 @@ case "$MODE" in
       # Flash memory only (the stldr driver refuses option bytes); erase only the sectors the image needs.
       # FLASH_ACR.EMPTY (bit 16) is latched at power-on: set, the chip keeps booting the ROM bootloader after
       # flashing an erased chip. It is a runtime register (not an option byte); clear it before the reset.
+      wake
       ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" \
         -c "mww 0x40022000 [expr {[mrw 0x40022000] & ~0x10000}]" -c "reset run"
     else
@@ -73,7 +77,7 @@ case "$MODE" in
     ;;
   reset)
     # Hardware reset over ST-LINK, no programming (also wakes the chip from Standby).
-    if [ -n "$OCD" ]; then ocd -c init -c "reset run"; else "$PROG" -c port=SWD mode=UR -rst; fi
+    if [ -n "$OCD" ]; then ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run"; else "$PROG" -c port=SWD mode=UR -rst; fi
     ;;
   flash-usb)
     [ -n "$PROG" ] || { echo "flash-usb needs STM32_Programmer_CLI" >&2; exit 1; }

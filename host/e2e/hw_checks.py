@@ -9,6 +9,8 @@
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py gate        # app gate locked / ok, pin_off
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py secure [--shot sas.png]   # SECURE=ON build: pairing,
+                                         # encrypted vault + fill, plain refused after pairing, B1 refuses
 
 Needs the board AND uconsole locks (firmware/tools/board_lock.sh). B4 is pressed over the ST-LINK UART
 console (debug build only; the DEMO=1 build has no press/long). The PIN comes from the environment
@@ -364,19 +366,138 @@ def check_gate(uart):
     return 1 if bad else 0
 
 
+SECURE_PAIR = r'''
+import subprocess, time
+r = {}
+i = dev.info()
+r["before"] = [i.get("paired"), i.get("secure_required")]
+def sas(code):
+    print("@@SAS " + code, flush=True)
+    print("@@PENDING", flush=True)
+r["pair"] = dev.pair(show_sas=sas)
+i = dev.info()
+r["after"] = [i.get("paired"), i.get("secure_required")]
+dev.session()                                      # vault access: B4 once (inside the encrypted link)
+r["entries"] = len(dev.entries())
+plan = json.load(open("inkvault_agent/link/examples/login_devhub.json"))
+v = json.load(open("demo_vault.json"))
+e = next(x for x in v.get("entries", v) if x["title"] == "DevHub")
+want = e["user"] + "\t" + e["password"] + "\n"
+cap = subprocess.Popen([sys.executable, "-u", "../firmware/tools/hid_capture.py", "--idle", "8",
+                        "--wait-device", "3"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+time.sleep(1.5)
+fs = dev.fill_begin(plan)
+with fs:
+    for n, t in enumerate(fs.types):
+        if t:
+            fs.type_field(n)
+got = cap.communicate(timeout=60)[0]
+r["fill"] = {"entry": fs.entry_title, "typed_ok": got == want, "typed_len": len(got), "want_len": len(want)}
+print("@@RESULT " + json.dumps(r))
+'''
+
+SECURE_PLAIN = r'''
+r = {}
+i = dev.info()
+r["flags"] = [i.get("paired"), i.get("secure_required")]
+for name, call in (("entries", lambda: dev.entries()),
+                   ("fill", lambda: dev.fill_begin(json.load(open("inkvault_agent/link/examples/login_devhub.json"))))):
+    try:
+        call()
+        r[name] = "allowed"
+    except Exception as e:
+        r[name] = [type(e).__name__, getattr(e, "status", None), str(e)]
+print("@@RESULT " + json.dumps(r))
+'''
+
+SECURE_REFUSE = r'''
+r = {}
+try:
+    r["pair"] = dev.pair(show_sas=lambda c: print("@@PENDING", flush=True))
+except Exception as e:
+    r["pair"] = [type(e).__name__, getattr(e, "status", None), str(e)]
+print("@@RESULT " + json.dumps(r))
+'''
+
+
+def check_secure(uart, shot=None):
+    """SECURE=ON build, vault unlocked on the entry list: pair (the code on the e-paper, B4), then
+    the vault and a fill inside the encrypted link (keys captured on this host, values never printed);
+    a new plain connection is refused (status 17) once the device was paired; B1 refuses a pairing."""
+    bad = []
+
+    def run(body, approve=True):
+        code = PRELUDE + body + "\ndev.close()\n"
+        cmd = "cd $HOME/%s/host && python3 -u -c %s" % (PI, shlex.quote(code))
+        p = subprocess.Popen(SSH + [cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lines = []
+        for ln in p.stdout:
+            ln = ln.rstrip("\n")
+            if ln.startswith("@@SAS "):
+                print("host code      %s" % ln[6:])
+                if shot:                                   # the same code must be on the e-paper
+                    time.sleep(2.5)
+                    uart.s.close()
+                    subprocess.run([sys.executable, os.path.join(ROOT, "firmware", "tools", "fb_png.py"), shot],
+                                   capture_output=True, timeout=120, cwd=os.path.join(ROOT, "firmware", "tools"))
+                    uart.s.open()
+                    print("e-paper        %s" % shot)
+            elif ln.startswith("@@PENDING"):
+                time.sleep(1.5)
+                uart.cmd("long 4" if approve else "press 1", 1.6)
+            else:
+                lines.append(ln)
+        p.wait()
+        res = next((json.loads(x[9:]) for x in reversed(lines) if x.startswith("@@RESULT ")), None)
+        if res is None:
+            print("\n".join(lines[-8:]))
+        return res or {}
+
+    r = run(SECURE_PAIR)
+    print("pairing        %s" % json.dumps(r))
+    if r.get("before") != [False, False]:
+        bad.append("before pairing: paired/secure_required %s, expected [false, false] (fresh boot)" % r.get("before"))
+    if r.get("pair") is not True or r.get("after") != [True, True]:
+        bad.append("pairing failed: %s, after %s" % (r.get("pair"), r.get("after")))
+    if not r.get("entries"):
+        bad.append("no entries over the encrypted link")
+    if not (r.get("fill") or {}).get("typed_ok"):
+        bad.append("encrypted fill typed something else: %s" % r.get("fill"))
+    time.sleep(2.0)
+    r = run(SECURE_PLAIN)
+    print("plain after    %s" % json.dumps(r))
+    if r.get("flags") != [False, True]:
+        bad.append("new plain connection: paired/secure_required %s, expected [false, true]" % r.get("flags"))
+    for k in ("entries", "fill"):
+        if not (isinstance(r.get(k), list) and r[k][1] == 17):
+            bad.append("plain %s after pairing: %s, expected status 17 (not paired)" % (k, r.get(k)))
+    time.sleep(2.0)
+    r = run(SECURE_REFUSE, approve=False)
+    print("B1 refuses     %s" % json.dumps(r))
+    if not isinstance(r.get("pair"), list):
+        bad.append("pairing with B1 was not refused: %s" % r.get("pair"))
+    for b in bad:
+        print("FAIL", b)
+    print("encrypted link:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
-          "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle}
+          "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("check", choices=sorted(CHECKS))
+    ap.add_argument("--shot", help="secure: PNG of the e-paper while it shows the pairing code")
     a = ap.parse_args()
     board.require_lock(os.environ.get("IV_LOCK_OWNER", "qa"))
     uart = board.Uart()
     try:
         info = uart.cmd("info", 0.8)
         print("device:", next((x.strip() for x in info.splitlines() if "InkVault v" in x), "?"))
+        if a.check == "secure":
+            return check_secure(uart, shot=a.shot)
         return CHECKS[a.check](uart)
     finally:
         uart.close()
