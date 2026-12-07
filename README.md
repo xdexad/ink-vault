@@ -120,6 +120,8 @@ Install, demo sites and the threat model: [docs/INSTALL.md](docs/INSTALL.md),
 | WeAct 2.9" e-paper | 296 × 128, black / white / red<br>SSD1680, SPI |
 | 4 push buttons | B1–B4 next to the screen |
 
+Wiring, pin mapping and display notes: [docs/HARDWARE.md](docs/HARDWARE.md).
+
 Connect the display **before** powering the board.
 
 </td>
@@ -134,6 +136,7 @@ Connect the display **before** powering the board.
 | Link | What's inside |
 |---|---|
 | [Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5) | Project page for the STM32Cube Innovation Challenge |
+| [docs/HARDWARE.md](docs/HARDWARE.md) | Board, pin mapping, buttons, e-paper display |
 | [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
 | [firmware/LINK_PROTOCOL.md](firmware/LINK_PROTOCOL.md) | USB link to the computer (protocol v4) |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model, guarantees and limits |

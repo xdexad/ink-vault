@@ -13,8 +13,8 @@
 # Environment: IV_HOST (default xdexad@clockworkpi.local), IV_DIR (default inkvault, relative to the home
 # directory there). Tools there: arm-none-eabi-gcc, ninja, CMake >= 3.30 (a venv in ~/.venvs/inkvault is put
 # first in PATH), ST's OpenOCD (see openocd/nucleo-c5a3.cfg) or STM32_Programmer_CLI.
-# Files are copied without their times (the host's clock may differ); private notes and the vendor
-# documents stay here.
+# Files are copied without their times (the host's clock may differ); local-only files (.git/info/exclude)
+# and the vendor documents stay here.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,12 +29,15 @@ remote() {
 
 sync_tree() {
   "${SSH[@]}" "$IV_HOST" "mkdir -p \"$IV_DIR\""
+  # local-only files listed in .git/info/exclude (private notes) stay on this computer
+  local own=()
+  [ -f "$ROOT/.git/info/exclude" ] && own=(--exclude-from "$ROOT/.git/info/exclude")
   rsync -rlpD --checksum --delete \
     --include '/datasheets/' --include '/datasheets/INDEX.md' --include '/datasheets/FILES.md' --exclude '/datasheets/*' \
     --exclude 'build/' --exclude '__pycache__' --exclude '*.su' --exclude '.board_lock/' \
     --exclude 'host/.venv/' --exclude 'host/models/' --exclude 'host/third_party/' --exclude '*.gguf' \
     --exclude 'host/eval/captures/' --exclude 'host/e2e/build/' --exclude 'release/dist/' \
-    -e "${SSH[*]}" "$ROOT/" "$IV_HOST:$IV_DIR/"
+    "${own[@]}" -e "${SSH[*]}" "$ROOT/" "$IV_HOST:$IV_DIR/"
 }
 
 args() { [ $# -eq 0 ] || printf '%q ' "$@"; }

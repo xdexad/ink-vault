@@ -1,6 +1,6 @@
 # InkVault vault — design (draft v1)
 
-Status: **implemented**. The device state lives in flash bank 2.
+Status: **implemented** (the device state lives in flash bank 2).
 
 ## 1. Goals and threat model (short)
 

@@ -1,8 +1,8 @@
 # CubeMX2 setup: USB device, crypto peripherals, SPI1 DMA
 
-Instructions for the user (hardware configuration is done in STM32CubeMX2, `firmware/inkvault.ioc2`).
+Hardware configuration steps (the configuration is done in STM32CubeMX2, `firmware/inkvault.ioc2`).
 Written for CubeMX2 1.2.0 / HAL2 2.1.0. Menu names in CubeMX2 may differ slightly; the
-required *result* is what matters, and the agent checks the generated code afterwards.
+required *result* is what matters; check the generated code afterwards.
 
 > **Do not touch** anything in the security / option-byte area: RDP, option bytes, BOOT_LOCK,
 > product state, TrustZone, OEM keys, HDP, watchdog option bits. Nothing below needs them.

@@ -51,7 +51,7 @@ import rehearsal  # noqa: E402
 
 # local, git-ignored video work folder and screencast tool (override with IV_VIDEO_OUT / IV_SCREENCAST)
 OUT = os.environ.get("IV_VIDEO_OUT") or os.path.join(ROOT, "host", "e2e", "build", "video")
-SCREENCAST = os.environ.get("IV_SCREENCAST") or "screencast.py"
+SCREENCAST = os.environ.get("IV_SCREENCAST")       # a screencast script: <out.webm> [--area x,y,w,h]
 STILL_S, REQUEST_S, AFTER_S, HERO_S, TAB_S = 1.5, 1.6, 2.0, 3.0, 1.0
 STEPS = [
     {"step": "login", "url": "http://devhub.localhost:8800/", "expect": "done", "final_path": "/dashboard"},
@@ -207,7 +207,7 @@ def main():
     ap.add_argument("--area", help="screencast area X,Y,W,H (default: the whole screen)")
     ap.add_argument("--dry", action="store_true", help="print the plan only")
     ap.add_argument("--keep-window", action="store_true", help="leave the test Firefox open at the end")
-    ap.add_argument("--out", help="output folder (default host/e2e/build/video), e.g. for a re-shot step")
+    ap.add_argument("--out", help="output folder (default host/e2e/build/video, or $IV_VIDEO_OUT), e.g. for a re-shot step")
     a = ap.parse_args()
     global OUT
     if a.out:
@@ -239,6 +239,8 @@ def main():
     time.sleep(2.0)
     cast = None
     if not a.no_screencast:
+        if not SCREENCAST:
+            sys.exit("set IV_SCREENCAST to a screencast script, or run with --no-screencast")
         cmd = [sys.executable, SCREENCAST, os.path.join(OUT, "screen.webm")] + (["--area", a.area] if a.area else [])
         cast = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.5)

@@ -167,6 +167,6 @@ Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 dr
 ## Not ST (kept here for reference)
 
 - WeAct 2.9" B/W/R e-paper: the vendor's black/white partial-refresh LUT erases red pixels on the B/W/R
-  panel — fixed with our own LUT (`EPD_LUT_KEEP`).
+  panel — fixed with our own LUT (`EPD_LUT_KEEP`), see `docs/HARDWARE.md` (display).
 - STM32CubeProgrammer `-coreReg` halts the core and leaves it halted (behaves as documented for a debugger,
   but surprising in HOTPLUG mode): read core registers only while the core is meant to stay halted.

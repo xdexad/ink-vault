@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""InkVault companion: host side of the link protocol (v3).
+"""InkVault companion: host side of the link protocol (v4).
 
 Command-line companion for the device and a test client for the protocol.
 
