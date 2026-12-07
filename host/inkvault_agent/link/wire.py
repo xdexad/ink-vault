@@ -438,7 +438,7 @@ PIN_OFF = 1 << 13          # development build: the console can unlock the vault
 
 def decode_caps(flags):
     """GET_INFO flags -> {"secure_link", "flow_grant", "new_password", "audit", "expiry": bool}. Firmware before
-    0.6.0 build info reports none of them (all False): probe or fall back per page."""
+    0.13 build info reports none of them (all False): probe or fall back per page."""
     return {k: bool(flags & bit) for k, bit in CAPS.items()}
 
 

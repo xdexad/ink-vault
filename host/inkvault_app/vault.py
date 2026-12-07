@@ -26,7 +26,7 @@ T_EXPIRES = getattr(wire, "TAG_EXPIRES", 13)    # expiry date: u32 LE unix UTC, 
 EXPIRES_MIN, EXPIRES_MAX = 1577836800, 4102444800      # 2020-01-01 .. 2100-01-01 (device: 2000..2100)
 ALGOS = {"SHA1": 0, "SHA256": 1, "SHA512": 2}
 ALGO_NAMES = {v: k for k, v in ALGOS.items()}
-# Payment card (link wire format, fw >= 0.6.2): the number goes to the device only and is never returned by
+# Payment card (link wire format, fw >= 0.13.0): the number goes to the device only and is never returned by
 # GET; the app shows only the device-made last 4 digits. Expiry is ASCII "MM/YY". No CVV anywhere.
 ENTRY_CARD = getattr(wire, "ENTRY_CARD", 6)
 CARD_TAGS = dict({"holder": 44, "number": 45, "expiry": 46, "last4": 47}, **getattr(wire, "CARD_TAGS", {}))

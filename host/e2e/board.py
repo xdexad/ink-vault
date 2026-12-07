@@ -296,7 +296,7 @@ def run_manual_menu(title, entries, uart, stop_with=None, log=None, gap=1.6):
     def steps(u):
         u.cmd("ui open %d" % ids[title], 0.5)
         time.sleep(4.0)                          # `ui open` does a FULL e-paper refresh (~3 s): presses
-        press(1, "BACK to the entry list")      # during it were lost on the board (fw 0.6.0)
+        press(1, "BACK to the entry list")      # during it were lost on the board
         time.sleep(1.0)
         for _ in range(len(order)):
             press(1, "up (to the top)")

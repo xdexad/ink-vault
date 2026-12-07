@@ -9,7 +9,7 @@ from inkvault_app import flowjob
 from inkvault_app.devicemgr import DeviceManager
 from inkvault_app.events import Bus
 
-GOOD = {"protocol": 4, "firmware": "0.6.2", "name": "test", "uid": "MOCK", "unlocked": True}
+GOOD = {"protocol": 4, "firmware": "0.13.0", "name": "test", "uid": "MOCK", "unlocked": True}
 
 
 class FakeDev:

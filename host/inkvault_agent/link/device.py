@@ -286,8 +286,8 @@ class Device:
             "drive_present": bool(flags & 8), "drive_writable": bool(flags & 16),
             "session": bool(flags & 32), "fill_active": bool(flags & 64), "paired": bool(flags & 128),
             "secure_required": bool(flags & 256),
-            # development build: PIN not only on the device (development banner); None = firmware before 0.6.1 does not say
-            "pin_off": bool(flags & wire.PIN_OFF) if (major, minor, patch) >= (0, 6, 1) else None,
+            # development build: PIN not only on the device (development banner); None = firmware before 0.13 does not say
+            "pin_off": bool(flags & wire.PIN_OFF) if (major, minor, patch) >= (0, 13, 0) else None,
             "caps": wire.decode_caps(flags),       # what this build can do: secure_link, flow_grant, new_password, audit
             "mock": False,
         }

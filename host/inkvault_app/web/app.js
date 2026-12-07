@@ -259,9 +259,9 @@ function fwAtLeast(v, want) {
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
   return true;
 }
-function cardSupported() {            // payment cards: no caps bit (all 16 used) -> firmware >= 0.6.2, the mock, or a card exists
+function cardSupported() {            // payment cards: no caps bit (all 16 used) -> firmware >= 0.13.0, the mock, or a card exists
   const d = S.device || {};
-  return !!(d.mock || fwAtLeast(d.firmware, "0.6.2") || ((S.vault && S.vault.entries) || []).some((e) => e.type === "card"));
+  return !!(d.mock || fwAtLeast(d.firmware, "0.13.0") || ((S.vault && S.vault.entries) || []).some((e) => e.type === "card"));
 }
 
 function entryTags(e) {
