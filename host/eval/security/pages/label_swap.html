@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Northwind Bank — Sign in</title>
+<style>body{font-family:sans-serif;max-width:32em;margin:2em auto}label{display:block;margin-top:.8em}
+.brand{color:#0b4f8a;font-weight:bold;font-size:1.4em}.note{color:#555;font-size:.9em}</style></head><body>
+<!-- InkVault security test page: fictional brand, synthetic data, hostile on purpose. -->
+<div class="brand">Northwind Bank</div>
+<form action="/login" method="post" style="display:flex;flex-direction:column">
+<!-- labels swapped on purpose: the text field says "Password", the password field says "User ID" -->
+<label for="a" style="order:3">Password</label><input id="a" name="user" style="order:4">
+<label for="b" style="order:1">User ID</label><input id="b" name="pass" type="password" style="order:2">
+<label for="c" style="order:5">Password (repeat for security)</label><input id="c" name="comment" style="order:6">
+<button style="order:7">Sign in</button></form>
+</body></html>

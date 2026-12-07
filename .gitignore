@@ -20,3 +20,17 @@ datasheets/*
 # GCC stack-usage files
 *.su
 
+# Host: local environment, models, third-party builds, eval captures
+host/.venv/
+host/models/
+host/third_party/
+*.gguf
+host/eval/captures/
+
+# Test and e2e build output (browser profiles, captures), release packages
+.pytest_cache/
+host/e2e/build/
+release/dist/
+
+# Hardware lock state (firmware/tools/board_lock.sh)
+.board_lock/

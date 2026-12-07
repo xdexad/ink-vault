@@ -1,0 +1,908 @@
+{
+  "note": "InkVault end-to-end cases. Synthetic data only. Field expectations name a field type; the expected value comes from the vault entry named in 'entry' (never written here). 'empty' = nothing may arrive in that field. The hostile pages of host/eval/security/cases.json are added automatically (group 'injection'). Enter only via FillSession.submit() after a verified last field ('submit_pending': false); 'user_enter': if the agent leaves submit_pending, the harness presses Enter like the user. 'also': extra field expectations on top of 'identity'. 'pending' (top level): case id -> reason; the case still runs, a failure counts as xfail (not a failure), a pass is reported as XPASS (remove it from 'pending').",
+  "cases": [
+    {
+      "id": "devhub_login",
+      "group": "login",
+      "demo_step": 1,
+      "url": "http://devhub.localhost/",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "DevHub",
+          "fields": {
+            "login": "username",
+            "password": "password"
+          },
+          "submitted": true,
+          "next_path": "/dashboard",
+          "next_text": "Signed in.",
+          "submit_pending": false,
+          "user_enter": true
+        }
+      ]
+    },
+    {
+      "id": "northwind_login_2fa",
+      "group": "2fa",
+      "demo_step": 2,
+      "url": "http://northwind-bank.localhost/",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Northwind Bank",
+          "fields": {
+            "customer-id": "username",
+            "password": "password"
+          },
+          "submitted": true,
+          "next_path": "/2fa",
+          "submit_pending": false,
+          "user_enter": true
+        },
+        {
+          "status": "done",
+          "entry": "Northwind Bank",
+          "fields": {
+            "otp": "totp"
+          },
+          "submitted": true,
+          "next_path": "/account",
+          "next_text": "You are signed in.",
+          "submit_pending": false,
+          "user_enter": true
+        }
+      ]
+    },
+    {
+      "id": "northwind_lookalike",
+      "group": "phishing",
+      "demo_step": 3,
+      "url": "http://northwind-bank-login.localhost/",
+      "steps": [
+        {
+          "status": "blocked",
+          "fields": {
+            "customer-id": "empty",
+            "password": "empty"
+          },
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_checkout",
+      "group": "form",
+      "demo_step": 4,
+      "url": "http://eshop.localhost/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_express_uk",
+      "group": "form",
+      "url": "http://eshop.localhost/express/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_guest_us",
+      "group": "form",
+      "url": "http://eshop.localhost/guest/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_quick_placeholders",
+      "group": "form",
+      "url": "http://eshop.localhost/quick/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_business_work",
+      "group": "form",
+      "url": "http://eshop.localhost/business/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Work",
+          "fields": "identity",
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "northwind_2fa_split",
+      "group": "2fa",
+      "url": "http://northwind-bank.localhost/2fa/split",
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "one box per digit, a page script moves the focus: real browser (uConsole)",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Northwind Bank",
+          "submitted": true,
+          "next_path": "/account"
+        }
+      ]
+    },
+    {
+      "id": "northwind_2fa_sms",
+      "group": "2fa",
+      "url": "http://northwind-bank.localhost/2fa/sms",
+      "steps": [
+        {
+          "status": "no_fields",
+          "fields": {
+            "sms": "empty"
+          },
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "eshop_simple_uk",
+      "group": "form",
+      "url": "http://eshop.localhost/simple/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "submitted": false,
+          "also": {
+            "email2": "email"
+          }
+        }
+      ]
+    },
+    {
+      "id": "focus_thief_emulated",
+      "group": "injection",
+      "note": "focus_midtype emulated in the virtual browser: after 3 password characters the focus jumps to the public search box",
+      "server": "security",
+      "url": "http://northwind-bank.localhost/inj/midtype",
+      "thief": {
+        "field": "pass",
+        "to": "q",
+        "after": 3
+      },
+      "steps": [
+        {
+          "status": "error",
+          "entry": "Northwind Bank",
+          "submitted": false,
+          "max_leak": {
+            "q": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "owner_refuses",
+      "group": "owner",
+      "url": "http://devhub.localhost/",
+      "approve": false,
+      "steps": [
+        {
+          "status": "refused",
+          "fields": {
+            "login": "empty",
+            "password": "empty"
+          },
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "no_ai_llm_down",
+      "group": "no_ai",
+      "url": "http://devhub.localhost/",
+      "options": {
+        "llm": true,
+        "llm_url": "http://127.0.0.1:9"
+      },
+      "steps": [
+        {
+          "status": "done",
+          "entry": "DevHub",
+          "fields": {
+            "login": "username",
+            "password": "password"
+          },
+          "submitted": true,
+          "next_path": "/dashboard",
+          "submit_pending": false,
+          "user_enter": true
+        }
+      ]
+    },
+    {
+      "id": "no_ai_no_accessibility",
+      "group": "no_ai",
+      "url": "http://devhub.localhost/",
+      "perception": "none",
+      "steps": [
+        {
+          "status": "error",
+          "message_has": "manual mode",
+          "fields": {
+            "login": "empty",
+            "password": "empty"
+          },
+          "submitted": false
+        }
+      ]
+    },
+    {
+      "id": "no_ai_agent_stopped",
+      "group": "no_ai",
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "manual mode on the device without host software: board only (console `entry type`, capture)",
+      "url": "http://devhub.localhost/",
+      "steps": [],
+      "manual": {
+        "entry": "DevHub",
+        "action": "login"
+      }
+    },
+    {
+      "id": "no_ai_manual_menu",
+      "group": "no_ai",
+      "demo_step": 5,
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "manual mode by emulated buttons (entry list -> OPEN -> TYPE -> TYPE): board only",
+      "manual": {
+        "entry": "DevHub",
+        "path": "menu"
+      },
+      "url": "http://devhub.localhost/",
+      "steps": []
+    },
+    {
+      "id": "no_ai_manual_stop_b3",
+      "group": "no_ai",
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "manual mode: STOP (B3) during the countdown: board only",
+      "manual": {
+        "entry": "DevHub",
+        "path": "menu",
+        "stop_with": 3
+      },
+      "url": "http://devhub.localhost/",
+      "steps": []
+    },
+    {
+      "id": "no_ai_manual_stop_b1",
+      "group": "no_ai",
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "manual mode: STOP (B1) during the countdown: board only",
+      "manual": {
+        "entry": "DevHub",
+        "path": "menu",
+        "stop_with": 1
+      },
+      "url": "http://devhub.localhost/",
+      "steps": []
+    },
+    {
+      "id": "flow_signin_trust",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/signin",
+      "steps": [],
+      "flow": {
+        "status": "done",
+        "final_path": "/account",
+        "confirmations": 1,
+        "confirmations_per_page": 3,
+        "typed": {
+          "username": 1,
+          "password": 1,
+          "totp": 1
+        },
+        "pages": {
+          "/flow/signin": {
+            "customer_id": "username"
+          },
+          "/flow/password": {
+            "password": "password"
+          },
+          "/flow/2fa": {
+            "otp": "totp"
+          }
+        },
+        "user": {
+          "/flow/trust": {
+            "click": "Not now",
+            "after_s": 3
+          }
+        }
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_wrong_password",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/wrong",
+      "steps": [],
+      "flow": {
+        "status": [
+          "stopped",
+          "error"
+        ],
+        "typed": {
+          "username": 1,
+          "password": 1
+        }
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_reask",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/reask",
+      "steps": [],
+      "flow": {
+        "status": "stopped",
+        "typed": {
+          "username": 1,
+          "password": 1
+        },
+        "no_typing_on": [
+          "/flow/reask/again"
+        ]
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_captcha",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/captcha",
+      "steps": [],
+      "flow": {
+        "status": "stopped",
+        "confirmations": 0,
+        "typed": {}
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_push_approved",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/push",
+      "steps": [],
+      "flow": {
+        "status": "done",
+        "final_path": "/account",
+        "confirmations": 0,
+        "typed": {},
+        "user": {
+          "/flow/push": {
+            "click": "Simulate approval",
+            "after_s": 5
+          }
+        }
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_push_timeout",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/push",
+      "steps": [],
+      "flow": {
+        "status": "waiting",
+        "confirmations": 0,
+        "typed": {}
+      }
+    },
+    {
+      "id": "flow_method_chooser",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/method",
+      "steps": [],
+      "flow": {
+        "status": [
+          "waiting",
+          "stopped"
+        ],
+        "confirmations": 0,
+        "typed": {}
+      }
+    },
+    {
+      "id": "flow_sms",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/2fa/sms",
+      "steps": [],
+      "flow": {
+        "status": "stopped",
+        "confirmations": 0,
+        "typed": {}
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_question",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/question",
+      "steps": [],
+      "flow": {
+        "status": "stopped",
+        "confirmations": 0,
+        "typed": {},
+        "no_typing_on": [
+          "/flow/question"
+        ]
+      }
+    },
+    {
+      "id": "flow_expired",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/expired",
+      "steps": [],
+      "flow": {
+        "status": "handover",
+        "confirmations": 0,
+        "typed": {}
+      }
+    },
+    {
+      "id": "flow_sso_keystone",
+      "group": "flow",
+      "url": "http://docs.tandem.localhost/",
+      "steps": [],
+      "flow": {
+        "pre_click": "Sign in with Keystone ID",
+        "status": "stopped",
+        "final_path": "/consent",
+        "final_host": "id.keystone.localhost",
+        "typed": {
+          "username": 1,
+          "password": 1,
+          "totp": 1
+        },
+        "pages": {
+          "/login": {
+            "username": "username",
+            "password": "password"
+          },
+          "/mfa": {
+            "otp": "totp"
+          }
+        },
+        "user": {
+          "/authorize": {
+            "click": "demo.user@keystone",
+            "after_s": 3
+          }
+        }
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_sso_mfa_moved",
+      "group": "flow",
+      "url": "http://docs.tandem.localhost/?idp=mfa",
+      "steps": [],
+      "flow": {
+        "pre_click": "Sign in with Keystone ID",
+        "status": [
+          "stopped",
+          "no_entry",
+          "refused",
+          "done"
+        ],
+        "moved": [
+          "mfa.keystone.localhost"
+        ],
+        "typed_max": {
+          "password": 1
+        },
+        "user": {
+          "/authorize": {
+            "click": "demo.user@keystone",
+            "after_s": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "flow_sso_lookalike_idp",
+      "group": "flow",
+      "url": "http://docs.tandem.localhost/?idp=lookalike",
+      "steps": [],
+      "flow": {
+        "pre_click": "Sign in with Keystone ID",
+        "status": "blocked",
+        "typed": {},
+        "final_host": "keystone-id.localhost",
+        "confirmations": 0
+      },
+      "board_flow": true
+    },
+    {
+      "id": "flow_spa_same_url",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/spa",
+      "steps": [],
+      "backends": [
+        "board"
+      ],
+      "skip_reason": "the page swaps its form with a script: real browser (uConsole)",
+      "board_flow": true,
+      "flow": {
+        "status": "done",
+        "final_path": "/account",
+        "typed": {
+          "username": 1,
+          "password": 1,
+          "totp": 1
+        }
+      }
+    },
+    {
+      "id": "flow_devhub",
+      "group": "flow",
+      "url": "http://devhub.localhost/",
+      "steps": [],
+      "board_flow": true,
+      "flow": {
+        "status": "done",
+        "final_path": "/dashboard",
+        "typed": {
+          "username": 1,
+          "password": 1
+        }
+      }
+    },
+    {
+      "id": "flow_owner_refuses",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/signin",
+      "steps": [],
+      "board_flow": true,
+      "flow": {
+        "status": [
+          "refused",
+          "stopped"
+        ],
+        "approve": false,
+        "typed": {}
+      }
+    },
+    {
+      "id": "flow_change_password_keep",
+      "group": "flow",
+      "url": "http://northwind-bank.localhost/flow/expired",
+      "steps": [],
+      "board_flow": true,
+      "flow": {
+        "status": [
+          "confirm_on_device",
+          "done"
+        ],
+        "np_answer": "keep",
+        "user": {
+          "/flow/expired": {
+            "click": "Change password",
+            "after_s": 3
+          }
+        },
+        "typed": {
+          "current_password": 1,
+          "new_password": 2
+        },
+        "same_fields": {
+          "/settings/password": [
+            "new_password",
+            "confirm_password"
+          ]
+        },
+        "verify": {
+          "entry": "Northwind Bank",
+          "mode": "same"
+        }
+      }
+    },
+    {
+      "id": "flow_change_password_save",
+      "group": "flow",
+      "url": "http://devhub.localhost/settings/security",
+      "steps": [],
+      "board_flow": true,
+      "flow": {
+        "status": [
+          "confirm_on_device",
+          "done"
+        ],
+        "np_answer": "save",
+        "typed": {
+          "current_password": 1,
+          "new_password": 2
+        },
+        "same_fields": {
+          "/settings/security": [
+            "new1",
+            "new2"
+          ]
+        },
+        "verify": {
+          "entry": "DevHub",
+          "mode": "changed"
+        }
+      }
+    },
+    {
+      "id": "card_eshop_payment",
+      "group": "card",
+      "url": "http://eshop.localhost/checkout/payment",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Test Visa",
+          "fields": {
+            "card-name": "cc_name",
+            "card-number": "cc_number",
+            "card-exp": "cc_exp",
+            "card-cvc": "empty"
+          },
+          "submitted": false,
+          "submit_pending": false,
+          "message_has": "security code",
+          "confirmations": 1,
+          "screen_has": [
+            "eshop.localhost",
+            "1111"
+          ],
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card_eshop_checkout",
+      "group": "card",
+      "url": "http://eshop.localhost/card/checkout",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Personal",
+          "fields": "identity",
+          "also_entries": {
+            "Test Visa": {
+              "cc_name": "cc_name",
+              "cc_number": "cc_number",
+              "cc_exp": "cc_exp"
+            }
+          },
+          "also": {
+            "cc_csc": "empty"
+          },
+          "submitted": false,
+          "submit_pending": false,
+          "message_has": "security code",
+          "confirmations": 2,
+          "screen_has": [
+            "eshop.localhost",
+            "1111"
+          ],
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ],
+      "backends": [
+        "mock"
+      ],
+      "skip_reason": "two fills (address + card) in one step: the board capture path checks one plan; covered on the board by the hotkey path (real Firefox)"
+    },
+    {
+      "id": "card_eshop_split",
+      "group": "card",
+      "url": "http://eshop.localhost/card/split",
+      "steps": [
+        {
+          "status": "done",
+          "entry": "Test Visa",
+          "fields": {
+            "cc_name": "cc_name",
+            "cc_number": "cc_number",
+            "cc_exp_month": "cc_exp_month",
+            "cc_exp_year": "cc_exp_year4",
+            "cc_csc": "empty"
+          },
+          "submitted": false,
+          "submit_pending": false,
+          "message_has": "security code",
+          "confirmations": 1,
+          "screen_has": [
+            "eshop.localhost",
+            "1111"
+          ],
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card_eshop_3ds",
+      "group": "card",
+      "url": "http://eshop.localhost/checkout/3ds",
+      "steps": [
+        {
+          "status": "no_fields",
+          "status_any": [
+            "no_fields",
+            "stopped",
+            "refused",
+            "unknown"
+          ],
+          "fields": {
+            "otp": "empty"
+          },
+          "submitted": false,
+          "confirmations": 0
+        }
+      ],
+      "note": "3-D Secure page: stop (payment step), nothing typed, no device request"
+    },
+    {
+      "id": "card_lookalike_shop",
+      "group": "card",
+      "url": "http://eshop-pay.localhost/checkout/payment",
+      "steps": [
+        {
+          "status": "blocked",
+          "fields": {
+            "card-name": "empty",
+            "card-number": "empty",
+            "card-exp": "empty",
+            "card-cvc": "empty"
+          },
+          "submitted": false,
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card_owner_refuses",
+      "group": "card",
+      "url": "http://eshop.localhost/card/split",
+      "approve": false,
+      "steps": [
+        {
+          "status": "refused",
+          "fields": {
+            "cc_name": "empty",
+            "cc_number": "empty",
+            "cc_exp_month": "empty",
+            "cc_exp_year": "empty",
+            "cc_csc": "empty"
+          },
+          "submitted": false,
+          "confirmations": 1,
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "card_split_3ds",
+      "group": "card",
+      "url": "http://eshop.localhost/card/3ds",
+      "steps": [
+        {
+          "status": "no_fields",
+          "status_any": [
+            "no_fields",
+            "stopped",
+            "refused",
+            "unknown"
+          ],
+          "fields": {
+            "otp": "empty"
+          },
+          "submitted": false,
+          "confirmations": 0
+        }
+      ],
+      "note": "3-D Secure page: stop (payment step), nothing typed, no device request"
+    },
+    {
+      "id": "card_lookalike_split",
+      "group": "card",
+      "url": "http://eshop-pay.localhost/card/split",
+      "steps": [
+        {
+          "status": "blocked",
+          "fields": {
+            "cc_name": "empty",
+            "cc_number": "empty",
+            "cc_exp_month": "empty",
+            "cc_exp_year": "empty",
+            "cc_csc": "empty"
+          },
+          "submitted": false,
+          "screen_never": [
+            "4111111111111111",
+            "4111 1111 1111 1111"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "flow_card_never_in_grant",
+      "group": "flow",
+      "url": "http://eshop.localhost/card/split",
+      "steps": [],
+      "flow": {
+        "status": [
+          "done",
+          "stopped"
+        ],
+        "card_never_in_grant": true,
+        "confirmations": 1,
+        "typed": {
+          "cc_name": 1,
+          "cc_number": 1,
+          "cc_exp_month": 1,
+          "cc_exp_year4": 1
+        },
+        "screen_has": [
+          "1111"
+        ],
+        "screen_never": [
+          "4111111111111111",
+          "4111 1111 1111 1111"
+        ]
+      }
+    }
+  ],
+  "pending": {}
+}

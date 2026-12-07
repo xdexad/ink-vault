@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Template (not installed): a SEPARATE "Firefox (InkVault)" launcher; the normal Firefox entry stays.
+# Firefox exposes web page fields to the accessibility bus only when started with GNOME_ACCESSIBILITY=1,
+# which the fill agent needs to read labels and focus fields. Install (with the owner's approval):
+#   cp host/inkvault_app/deploy/firefox-inkvault.desktop ~/.local/share/applications/
+Type=Application
+Name=Firefox (InkVault)
+Comment=Firefox with accessibility on, so the InkVault hotkey can read and fill forms
+Exec=env GNOME_ACCESSIBILITY=1 firefox %u
+Icon=firefox
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=firefox

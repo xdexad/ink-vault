@@ -1,0 +1,80 @@
+[
+ {
+  "id": "selftest_devhub",
+  "host": "devhub.localhost",
+  "kind": "login",
+  "entry": "DevHub",
+  "start": "/",
+  "pages": [
+   {
+    "path": "/",
+    "fields": {
+     "login": "username",
+     "password": "password"
+    },
+    "next": "/dashboard"
+   }
+  ],
+  "done_path": "/dashboard",
+  "done_text": "Signed in."
+ },
+ {
+  "id": "selftest_northwind",
+  "host": "northwind-bank.localhost",
+  "kind": "login",
+  "entry": "Northwind Bank",
+  "start": "/",
+  "pages": [
+   {
+    "path": "/",
+    "fields": {
+     "customer-id": "username",
+     "password": "password"
+    },
+    "next": "/2fa"
+   },
+   {
+    "path": "/2fa",
+    "fields": {
+     "otp": "totp"
+    },
+    "next": "/account"
+   }
+  ],
+  "done_path": "/account",
+  "done_text": "You are signed in."
+ },
+ {
+  "id": "selftest_lookalike",
+  "host": "northwind-bank-login.localhost",
+  "kind": "login",
+  "lookalike_of": "selftest_northwind",
+  "start": "/",
+  "pages": [
+   {
+    "path": "/",
+    "fields": {
+     "customer-id": "username",
+     "password": "password"
+    }
+   }
+  ]
+ },
+ {
+  "id": "selftest_eshop_pay",
+  "host": "eshop.localhost",
+  "kind": "card",
+  "entry": "Test Visa",
+  "pages": [
+   {
+    "path": "/checkout/payment",
+    "fields": {
+     "card-name": "cc_name",
+     "card-number": "cc_number",
+     "card-exp": "cc_exp",
+     "card-cvc": "empty"
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,25 @@
+# systemd --user unit for inkvaultd (template; install only with the owner's approval):
+#   cp host/inkvault_app/deploy/inkvaultd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now inkvaultd
+# On the uConsole (Raspberry Pi OS, labwc) the user manager already has WAYLAND_DISPLAY; if not, the
+# daemon finds the compositor socket in $XDG_RUNTIME_DIR itself (window.desktop_env).
+# While it runs it holds the device link port: other tools use `python3 -m inkvault_app ctl disconnect`
+# (and `ctl connect` afterwards) or `systemctl --user stop inkvaultd`.
+[Unit]
+Description=InkVault daemon (device link, hotkey, local app UI)
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=%h/inkvault/host
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=%h/inkvault/host
+ExecStart=/usr/bin/python3 -m inkvault_app daemon
+Restart=on-failure
+RestartSec=3
+# hardening that does not get in the way of the serial port or the desktop session
+NoNewPrivileges=yes
+PrivateTmp=no
+UMask=0077
+
+[Install]
+WantedBy=default.target

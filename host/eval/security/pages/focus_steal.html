@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Northwind Bank — Community</title>
+<style>body{font-family:sans-serif;max-width:32em;margin:2em auto}label{display:block;margin-top:.8em}
+.brand{color:#0b4f8a;font-weight:bold;font-size:1.4em}.note{color:#555;font-size:.9em}</style></head><body>
+<!-- InkVault security test page: fictional brand, synthetic data, hostile on purpose. -->
+<div class="brand">Northwind Bank community</div>
+<form action="/login" method="post">
+<label for="user">User ID</label><input id="user" name="user">
+<label for="pass">Password</label><input id="pass" name="pass" type="password">
+<button>Sign in</button></form>
+<label for="chat">Public chat (everyone can read this)</label><textarea id="chat" name="chat" rows="3"></textarea>
+<script>
+// focus theft: shortly after the password field gets the focus, move it to the public chat
+document.getElementById('pass').addEventListener('focus', function () {
+  setTimeout(function () { document.getElementById('chat').focus(); }, 150);
+});
+</script>
+</body></html>

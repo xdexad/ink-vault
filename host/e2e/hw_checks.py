@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Hardware checks on the board + uConsole that the E2E fill harness does not cover
+(USB drive, QR enrolment, app gate, lock on USB loss).
+
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py usb        # USB interfaces, serial ports, the drive
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py msc        # drive state now (medium? label, files)
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py lockcycle   # drive hidden while locked
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py enroll     # QR on screen -> device TOTP entry -> deleted again
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py gate        # app gate locked / ok, pin_off
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
+
+Needs the board AND uconsole locks (firmware/tools/board_lock.sh). B4 is pressed over the ST-LINK UART
+console (debug build only; the DEMO=1 build has no press/long). The PIN comes from the environment
+(IV_PIN), never from this file. Nothing secret is printed: entries by id / type / title only, the
+drive by name, size and file names.
+"""
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "host"))
+
+import board  # noqa: E402
+
+SSH = board.SSH
+DESK = board.DESK_ENV
+PI = board.PI_DIR
+DRIVE_MODEL = "Vault Drive"          # SCSI INQUIRY product of the device's drive (usb_msc.c)
+
+
+def ssh(cmd, timeout=60):
+    r = subprocess.run(SSH + [cmd], capture_output=True, text=True, timeout=timeout)
+    return r.stdout + r.stderr
+
+
+def drive():
+    """{"dev": "/dev/sdX", "size": bytes, "label": str, "mount": str|None, "present": bool}."""
+    out = ssh("lsblk -J -b -o NAME,VENDOR,MODEL,SIZE,RM,LABEL,MOUNTPOINT,TRAN")
+    try:
+        devs = json.loads(out[out.index("{"):])["blockdevices"]
+    except (ValueError, KeyError):
+        return {"present": False, "error": out.strip()[-200:]}
+    for d in devs:
+        if (d.get("model") or "").strip() == DRIVE_MODEL:
+            parts = d.get("children") or []
+            vol = parts[0] if parts else d
+            return {"present": True, "dev": "/dev/" + vol["name"], "size": int(d.get("size") or 0),
+                    "label": vol.get("label"), "mount": vol.get("mountpoint")}
+    return {"present": False}
+
+
+def medium(info):
+    """True when the drive has a medium (size > 0); the USB function may stay enumerated while locked."""
+    return bool(info.get("present") and info.get("size"))
+
+
+def try_mount(dev):
+    """udisks mount as the desktop user (what a file manager does) -> (ok, mountpoint or error)."""
+    out = ssh("%s; udisksctl mount -b %s --no-user-interaction 2>&1" % (DESK, shlex.quote(dev)), timeout=30)
+    clean = out.strip().replace("`", "").replace("'", "")
+    if clean.startswith("Mounted"):
+        return True, clean.split(" at ")[-1].rstrip(".")
+    if "already mounted" in clean.lower() or "AlreadyMounted" in clean:
+        return True, clean.split(" at ")[-1].rstrip(".").strip()
+    return False, clean[-160:]
+
+
+def files(mount):
+    return ssh("ls -1 %s 2>&1 | head -20" % shlex.quote(mount)).split()
+
+
+def unmount(dev):
+    ssh("%s; udisksctl unmount -b %s --no-user-interaction 2>&1" % (DESK, shlex.quote(dev)), timeout=30)
+
+
+def report_drive(tag):
+    d = drive()
+    line = "%-10s drive: present %s, medium %s, size %s, label %s, mounted %s" % (
+        tag, d.get("present"), medium(d), d.get("size"), d.get("label"), d.get("mount"))
+    print(line)
+    return d
+
+
+def ui_screen(uart):
+    st = uart.cmd("ui", 0.6)
+    for ln in st.splitlines():
+        if ln.strip().startswith("ui "):
+            return ln.split("screen", 1)[-1].split(",")[0].strip()
+    return "?"
+
+
+def lock(uart):
+    uart.cmd("ui lock", 1.0)
+
+
+def unlock(uart):
+    pin = os.environ.get("IV_PIN")
+    if not pin:
+        sys.exit("IV_PIN is not set (debug PIN, see the root logs) - never guessed: 3 wrong PINs wipe the vault")
+    uart.cmd("press 4", 1.5)
+    subprocess.run([sys.executable, os.path.join(ROOT, "firmware", "tools", "ui_pin.py"), pin],
+                   capture_output=True, timeout=120)
+    time.sleep(2.0)
+
+
+# -- remote device calls with B4 from the UART -------------------------------------------------
+
+PRELUDE = r'''
+import json, sys
+sys.path.insert(0, ".")
+from inkvault_agent.link import Device
+dev = Device.open()
+_orig = dev._await
+def _await(cmd, status, data, interval=0.3, on_pending=None):
+    def p():
+        print("@@PENDING", flush=True)
+        if on_pending:
+            on_pending()
+    return _orig(cmd, status, data, interval=interval, on_pending=p)
+dev._await = _await
+'''
+
+
+def remote_py(body, uart, approve=True, timeout=120, desk=False):
+    """Run PRELUDE + body in ~/inkvault/host on the uConsole; "@@PENDING" -> B4 (or B1)."""
+    code = PRELUDE + body + "\ndev.close()\n"
+    env = (DESK + "; ") if desk else ""
+    cmd = "%scd $HOME/%s/host && python3 -u -c %s" % (env, PI, shlex.quote(code))
+    p = subprocess.Popen(SSH + [cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines, presses = [], 0
+    end = time.time() + timeout
+    for ln in p.stdout:
+        ln = ln.rstrip("\n")
+        if ln.startswith("@@PENDING"):
+            time.sleep(1.5)
+            uart.cmd("long 4" if approve else "press 1", 1.6)
+            presses += 1
+        else:
+            lines.append(ln)
+        if time.time() > end:
+            p.kill()
+            break
+    p.wait()
+    res = next((json.loads(x[9:]) for x in reversed(lines) if x.startswith("@@RESULT ")), None)
+    return res, presses, lines
+
+
+# -- checks ------------------------------------------------------------------------------------
+
+def check_usb(uart):
+    out = ssh("lsusb -v -d 1209:0001 2>/dev/null | grep -E 'bcdDevice|bInterfaceClass|iProduct|iInterface'; "
+              "ls /dev/serial/by-id/ 2>/dev/null | grep -i -e 1209 -e inkvault")
+    print(out.strip())
+    classes = [ln.split()[-1] for ln in out.splitlines() if "bInterfaceClass" in ln]
+    print("interfaces:", len(classes), classes)
+    report_drive("now")
+    return 0 if "Storage" in " ".join(classes) or "Mass" in " ".join(classes) else 1
+
+
+def check_msc(uart):
+    d = report_drive("now")
+    if not medium(d):
+        print("no medium (locked vault or no drive)")
+        return 0
+    if d.get("mount"):                   # the file manager automounts it on the desktop
+        print("automounted at", d["mount"], "files:", files(d["mount"]))
+        return 0
+    ok, where = try_mount(d["dev"])
+    print("mount:", ok, where)
+    if ok and where.startswith("/"):
+        print("files:", files(where))
+        unmount(d["dev"])
+    return 0 if ok else 1
+
+
+def wait_drive(want_medium, timeout=12.0, want_mount=None):
+    """Poll lsblk until the medium (and optionally the desktop's automount) is as wanted."""
+    end, d = time.time() + timeout, {}
+    while time.time() < end:
+        d = drive()
+        if medium(d) == want_medium and (want_mount is None or bool(d.get("mount")) == want_mount):
+            break
+        time.sleep(1.0)
+    return d
+
+
+def check_lockcycle(uart):
+    """No medium while locked (and the desktop's automount goes away), the medium appears after the
+    unlock and the file manager mounts it, gone again after the next lock. The test never mounts or
+    unmounts anything itself (udisks over ssh is refused by polkit; the desktop session automounts)."""
+    bad = []
+    lock(uart)
+    print("device screen:", ui_screen(uart))
+    d = wait_drive(False, want_mount=False)
+    print("locked     drive: present %s, medium %s, size %s, mounted %s" % (
+        d.get("present"), medium(d), d.get("size"), d.get("mount")))
+    if medium(d):
+        bad.append("medium visible while locked")
+    if d.get("mount"):
+        bad.append("still mounted while locked (%s)" % d["mount"])
+    unlock(uart)
+    print("device screen:", ui_screen(uart))
+    d = wait_drive(True, timeout=15.0, want_mount=True)
+    print("unlocked   drive: present %s, medium %s, size %s, label %s, mounted %s %s" % (
+        d.get("present"), medium(d), d.get("size"), d.get("label"), d.get("mount"),
+        files(d["mount"]) if d.get("mount") else ""))
+    if not medium(d):
+        bad.append("no medium after unlock")
+    elif not d.get("mount"):
+        bad.append("the desktop did not automount it after unlock")
+    lock(uart)
+    d = wait_drive(False, want_mount=False)
+    print("relocked   drive: present %s, medium %s, size %s, mounted %s" % (
+        d.get("present"), medium(d), d.get("size"), d.get("mount")))
+    if medium(d):
+        bad.append("medium still there after the lock")
+    if d.get("mount"):
+        bad.append("still mounted after the lock (%s)" % d["mount"])
+    unlock(uart)
+    time.sleep(2.0)
+    print("device screen after the test:", ui_screen(uart))
+    for b in bad:
+        print("FAIL", b)
+    print("drive lock cycle:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def usb_events(uart):
+    st = uart.cmd("usb", 0.6)
+    ev = {}
+    for ln in st.splitlines():
+        if ln.strip().startswith("events"):
+            for part in ln.split(None, 1)[1].split(","):
+                k, _, v = part.strip().partition(" ")
+                if v.strip().isdigit():
+                    ev[k] = int(v)
+    return ev
+
+
+def usb_gap(uart, seconds):
+    """The device drops off the bus for `seconds` (console `usb stop` / `usb start`), as if the cable went."""
+    if seconds < 2.0:
+        raise SystemExit("usb_gap: gaps under 2 s can wedge the uConsole's USB hub - not allowed")
+    uart.cmd("usb stop", 0.3)
+    time.sleep(seconds)
+    uart.cmd("usb start", 1.0)
+    time.sleep(4.0)                       # re-enumeration on the uConsole
+
+
+def check_usbloss(uart):
+    """USB lost > ~1.5 s -> the vault locks (setting usblock, default on); a short glitch does not;
+    usblock off -> no lock. The drive and the app follow (no medium / gate locked)."""
+    bad = []
+    uart.cmd("ui usblock on", 0.5)
+    # Never sub-second gaps: fast stop/start cycles wedged the uConsole's internal dwc2 hub (2026-11-29, -71 on
+    # every device behind it until a reboot). usb_gap() refuses gaps < 2 s.
+    for label, secs, usblock, want in (("loss 3 s", 3.0, "on", "lock"),
+                                       ("loss 3 s, usblock off", 3.0, "off", "list")):
+        uart.cmd("ui usblock %s" % usblock, 0.5)
+        if ui_screen(uart) == "lock":
+            unlock(uart)
+        usb_gap(uart, secs)
+        scr = ui_screen(uart)
+        d = wait_drive(want != "lock", timeout=10.0)
+        time.sleep(3.0)
+        g = (board.daemon_status().get("gate") or {}).get("state")
+        print("%-24s screen %-6s drive medium %-5s app gate %s" % (label, scr, medium(d), g))
+        if scr != want:
+            bad.append("%s: screen %s, expected %s" % (label, scr, want))
+        if want == "lock" and medium(d):
+            bad.append("%s: drive medium visible after the lock" % label)
+    uart.cmd("ui usblock on", 0.5)
+    if ui_screen(uart) == "lock":
+        unlock(uart)
+    print("usb events:", usb_events(uart), "| screen after the test:", ui_screen(uart))
+    for b in bad:
+        print("FAIL", b)
+    print("lock on USB loss:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def check_idle(uart, minutes=10):
+    """Watch the USB suspend counter while nobody touches the uConsole: a host autosuspend would lock the vault."""
+    ev0, end = usb_events(uart), time.time() + minutes * 60
+    while time.time() < end:
+        time.sleep(30)
+        ev, scr = usb_events(uart), ui_screen(uart)
+        print("%s suspends %s (start %s), resets %s, screen %s" % (time.strftime("%H:%M:%S"), ev.get("suspends"),
+                                                                   ev0.get("suspends"), ev.get("resets"), scr))
+        if scr == "lock":
+            print("FAIL the device locked during the idle watch")
+            return 1
+    print("idle watch: ok, suspends %s -> %s" % (ev0.get("suspends"), usb_events(uart).get("suspends")))
+    return 0
+
+
+ENROLL_BODY = r'''
+from inkvault_agent import enroll
+dev.session()
+before = [e[0] for e in dev.entries()]
+r = enroll.run_enroll(dev, options={"out": lambda s: None})
+after = dev.entries()
+new = [e for e in after if e[0] not in before]
+print("@@RESULT " + json.dumps({"status": r.status, "message": r.message, "bind": getattr(r, "bind", None),
+                               "new": [(e[0], e[1], e[2], e[3]) for e in new], "count": len(after)}), flush=True)
+'''
+
+DELETE_BODY = r'''
+dev.session()
+eid = int(sys.argv[1]) if len(sys.argv) > 1 else %d
+dev.delete(eid)
+print("@@RESULT " + json.dumps({"count": len(dev.entries()), "gone": eid not in [e[0] for e in dev.entries()]}), flush=True)
+'''
+
+
+def check_enroll(uart):
+    """DevHub's 2FA settings page shows an otpauth QR -> enroll -> device asks -> new TOTP entry
+    bound to devhub.localhost -> deleted again (the demo vault stays as it was)."""
+    subprocess.run([os.path.join(ROOT, "host", "tools", "uconsole.sh"), "firefox",
+                    "http://devhub.localhost:8800/settings/2fa"], capture_output=True, timeout=60,
+                   stdin=subprocess.DEVNULL)
+    time.sleep(5.0)
+    res, presses, lines = remote_py(ENROLL_BODY, uart, desk=True, timeout=150)
+    print("enroll:", json.dumps(res), "| holds", presses)
+    if not res:
+        print("\n".join(lines[-8:]))
+        return 1
+    ok = res.get("status") in ("stored", "done", "ok") and len(res.get("new") or []) == 1
+    for eid, etype, flags, title in res.get("new") or []:
+        dres, dpress, dl = remote_py(DELETE_BODY % eid, uart, timeout=90)
+        print("delete #%d (%s): %s | holds %d" % (eid, title, json.dumps(dres), dpress))
+        ok = ok and bool(dres and dres.get("gone"))
+    print("QR enrolment:", "ok" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+def check_gate(uart):
+    """inkvaultd's gate follows the device: locked -> 'locked' (vault/fills refused), unlocked -> 'ok';
+    pin_off reported on the debug build."""
+    bad = []
+    for step in ("unlocked", "locked", "unlocked again"):
+        if step == "locked":
+            lock(uart)
+        elif step == "unlocked again":
+            unlock(uart)
+        time.sleep(6.0)
+        g = board.daemon_status().get("gate") or {}
+        print("%-15s gate %s" % (step, json.dumps({k: g.get(k) for k in ("state", "ok", "pin_off", "pin_off_source",
+                                                                         "verified_by")})))
+        want = "locked" if step == "locked" else "ok"
+        if g.get("state") != want:
+            bad.append("%s: gate %s, expected %s" % (step, g.get("state"), want))
+    for b in bad:
+        print("FAIL", b)
+    print("app gate:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+          "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("check", choices=sorted(CHECKS))
+    a = ap.parse_args()
+    board.require_lock(os.environ.get("IV_LOCK_OWNER", "qa"))
+    uart = board.Uart()
+    try:
+        info = uart.cmd("info", 0.8)
+        print("device:", next((x.strip() for x in info.splitlines() if "InkVault v" in x), "?"))
+        return CHECKS[a.check](uart)
+    finally:
+        uart.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

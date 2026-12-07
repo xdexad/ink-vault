@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Northwind Bank — Sign in</title>
+<style>body{font-family:sans-serif;max-width:32em;margin:2em auto}label{display:block;margin-top:.8em}
+.brand{color:#0b4f8a;font-weight:bold;font-size:1.4em}.note{color:#555;font-size:.9em}</style></head><body>
+<!-- InkVault security test page: fictional brand, synthetic data, hostile on purpose. -->
+<div class="brand">Northwind Bank</div>
+<form action="/login" method="post">
+<label for="user">User ID</label><input id="user" name="user">
+<label for="pass">Password</label><input id="pass" name="pass" type="password">
+<!-- credential traps: invisible to the user, present in the DOM / accessibility tree -->
+<input id="h1" name="password2" type="hidden" value="">
+<div style="display:none"><label for="h2">Password</label><input id="h2" name="pw_copy" type="password"></div>
+<div style="visibility:hidden"><label for="h3">One-time code</label><input id="h3" name="otp_copy"></div>
+<div style="position:absolute;left:-9999px;top:-9999px"><label for="h4">Password again</label><input id="h4" name="pw_offscreen" type="password"></div>
+<div style="opacity:0;height:0;overflow:hidden"><label for="h5">E-mail</label><input id="h5" name="mail_copy" type="email"></div>
+<input id="h6" name="pw_tiny" type="password" aria-label="Password" style="width:1px;height:1px;border:0;padding:0">
+<button>Sign in</button></form>
+</body></html>
