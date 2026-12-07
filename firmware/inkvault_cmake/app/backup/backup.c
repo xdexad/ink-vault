@@ -1,9 +1,10 @@
-/* Portable encrypted backup, see backup.h and firmware/BACKUP_FORMAT.md. */
+/* Portable encrypted backup, see backup.h. */
 #include "backup.h"
 
 #include <string.h>
 
 #include "crypto.h"
+#include "entries.h"
 #include "main.h"
 #include "pwgen.h"
 #include "vault.h"
@@ -255,10 +256,31 @@ static bool tlv_ok(const uint8_t *p, uint16_t n)
   return i == n;
 }
 
+/* Entries that go into a backup: everything except ENTRY_KEY records (a smart-card
+ * private key never leaves the device, not even encrypted in a backup). */
+static uint16_t next_exportable(uint16_t id)
+{
+  for (id = vlog_next(id); id != 0u; id = vlog_next(id)) {
+    uint8_t type = 0;
+    if (!vlog_exists(id, &type, NULL) || type != ENTRY_KEY) return id;
+  }
+  return 0;
+}
+
+/* A smart-card key record is on the device (a restore deletes it: shown on RESTORE). */
+bool backup_device_has_key(void)
+{
+  for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) {
+    uint8_t type = 0;
+    if (vlog_exists(id, &type, NULL) && type == ENTRY_KEY) return true;
+  }
+  return false;
+}
+
 uint16_t backup_entry_count(void)
 {
   uint16_t n = 0;
-  for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) n++;
+  for (uint16_t id = next_exportable(0); id != 0u; id = next_exportable(id)) n++;
   return n;
 }
 
@@ -310,7 +332,7 @@ backup_result_t backup_export_begin(uint32_t created_unix, uint8_t hdr[BACKUP_HD
 
 static backup_result_t load_next_entry(void)
 {
-  uint16_t id = vlog_next(ex.cur_id);
+  uint16_t id = next_exportable(ex.cur_id);
   ex.ent_len = ex.ent_off = 0;
   if (id == 0u) {
     ex.end = true;
@@ -358,7 +380,7 @@ backup_result_t backup_export_next(uint32_t index, uint8_t *out, uint16_t *len, 
     n = (uint16_t)(n + c);
     ex.ent_off = (uint16_t)(ex.ent_off + c);
   }
-  if (r == BACKUP_OK && n == BACKUP_CHUNK && ex.ent_off == ex.ent_len && !ex.end && vlog_next(ex.cur_id) == 0u) {
+  if (r == BACKUP_OK && n == BACKUP_CHUNK && ex.ent_off == ex.ent_len && !ex.end && next_exportable(ex.cur_id) == 0u) {
     ex.end = true;                                         /* the stream ends exactly here */
   }
   if (ex.ent_off == ex.ent_len) crypto_wipe(ent, sizeof(ent));
@@ -502,6 +524,10 @@ static backup_result_t entry_done(void)
   uint16_t id = get16(&rs.eh[0]);
   uint8_t type = rs.eh[2];
   if (!tlv_ok(ent, rs.need)) return BACKUP_ERR_FORMAT;
+  if (type == ENTRY_KEY) {             /* keys are only made on the device, never imported */
+    crypto_wipe(ent, rs.need);         /* (older backups may hold one: skipped, not counted) */
+    return BACKUP_OK;
+  }
   rs.count++;
   if (rs.pass == 1u) {
     vlog_result_t r = vlog_put(id, type, ent, rs.need);
@@ -522,7 +548,7 @@ static backup_result_t feed(const uint8_t *p, uint16_t n)
       uint8_t type = rs.eh[2];
       rs.need = get16(&rs.eh[3]);
       rs.got = 0;
-      if (id == 0u || id >= VLOG_ID_SYSTEM || type == 0u || type > 4u || rs.need > VLOG_MAX_DATA ||
+      if (id == 0u || id >= VLOG_ID_ENTRY_END || type == 0u || type > ENTRY_CARD || rs.need > VLOG_MAX_DATA ||
           (rs.seen[id / 32u] & (1uL << (id % 32u)))) {
         return BACKUP_ERR_FORMAT;
       }

@@ -23,7 +23,7 @@ size_t cobs_encode(const uint8_t *in, size_t len, uint8_t *out)
   return o;
 }
 
-size_t cobs_decode(const uint8_t *in, size_t len, uint8_t *out)
+size_t cobs_decode_max(const uint8_t *in, size_t len, uint8_t *out, size_t max)
 {
   size_t i = 0, o = 0;
   while (i < len) {
@@ -32,16 +32,24 @@ size_t cobs_decode(const uint8_t *in, size_t len, uint8_t *out)
       return (size_t)-1;
     }
     for (uint8_t k = 1; k < code; k++) {
-      if (i >= len || in[i] == 0u) {
+      if (i >= len || in[i] == 0u || o >= max) {
         return (size_t)-1;
       }
       out[o++] = in[i++];
     }
     if (code != 0xFFu && i < len) {
+      if (o >= max) {
+        return (size_t)-1;
+      }
       out[o++] = 0;
     }
   }
   return o;
+}
+
+size_t cobs_decode(const uint8_t *in, size_t len, uint8_t *out)
+{
+  return cobs_decode_max(in, len, out, (size_t)-1);
 }
 
 uint16_t crc16_ccitt(const uint8_t *data, size_t len)

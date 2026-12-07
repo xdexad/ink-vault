@@ -1,6 +1,6 @@
 /* Hardware crypto wrappers (RNG, HASH, AES, SAES with DHUK) with byte-array
  * interfaces. All functions are blocking (microseconds to a few ms) and use
- * the CubeMX2-generated handles. See firmware/VAULT_DESIGN.md §6. */
+ * the CubeMX2-generated handles. */
 #ifndef CRYPTO_H
 #define CRYPTO_H
 

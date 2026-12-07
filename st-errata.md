@@ -151,6 +151,19 @@ Versions in use: STM32C5A3ZGT6 rev Z (DEV_ID 0x45A), STM32CubeMX2 1.2.0, HAL2 dr
   (`boot_clear_empty()` in `app/boot_dfu.c`). Verified: `flash-usb` → clean boot, display and RNG OK.
 - Reported to ST: no
 
+
+## IV-ERR-013 — Unique device ID (UID_BASE 0x08FFF800): byte reads cause a precise bus fault
+- Component / version: STM32C5A3ZGT6 rev Z silicon (device electronic signature area)
+- Status: confirmed (not stated in RM0522 §50 "Device electronic signature", which only lists the registers)
+- Found: 2026-11-29, smart-card board test: OpenSC reads the PIV CHUID, the firmware built the GUID with
+  `memcpy(buf, (void *)UID_BASE, 12)` → HardFault, CFSR = 0x00008200 (PRECISERR + BFARVALID), BFAR = 0x08FFF800;
+  the USB device dropped off the bus (host: "device not accepting address, error -32").
+- Description: 32-bit word reads of the UID registers work (USB serial number code); the byte loads that the
+  newlib `memcpy` emits for a 12-byte copy fault. Treat the whole signature area as word-access only.
+- Workaround in InkVault: read `UID_BASE` through a `const volatile uint32_t *` (`app/ccid/piv_port_fw.c`,
+  `app/usb/usb_desc.c`), never memcpy / byte pointers.
+- Reported to ST: no
+
 ## Not ST (kept here for reference)
 
 - WeAct 2.9" B/W/R e-paper: the vendor's black/white partial-refresh LUT erases red pixels on the B/W/R

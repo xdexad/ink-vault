@@ -7,8 +7,11 @@
 
 #include "crypto.h"
 #include "entries.h"
+#include "main.h"
 #include "otp_entry.h"
 #include "rtc_clock.h"
+#include "audit.h"
+#include "autotype.h"
 #include "ui.h"
 #include "ui_internal.h"
 #include "usb.h"
@@ -21,7 +24,7 @@
 #define LIST_ROWS   15
 #define FIELD_SHOW  20u     /* characters of a value that fit on a line */
 
-typedef enum { TYPE_LOGIN = 0, TYPE_PASS, TYPE_USER, TYPE_CODE } type_what_t;
+#define TYPE_DELAY_MS 3000u /* manual typing starts this long after TYPE (focus the field) */
 
 static struct {
   bool valid;
@@ -30,17 +33,63 @@ static struct {
   uint16_t ids[MAX_LIST];
   uint8_t type[MAX_LIST];
   bool totp[MAX_LIST];
+  uint32_t exp[MAX_LIST];    /* expiry (unix UTC), 0 = none */
+  char last4[MAX_LIST][5];   /* a card's last 4 digits (the only part of the number ever shown) */
+  uint8_t badge[MAX_LIST];   /* B2/B4: BADGE_* from the binding (app:openvpn -> vpn, app:ssh* -> ssh) */
   char title[MAX_LIST][TITLE_LEN + 1];
   uint16_t sel, top;
   uint16_t cur;              /* list index of the open entry */
   bool reveal;
   uint32_t otp_slot;         /* last drawn 2-second slot */
-  type_what_t what;
-  ui_screen_t back;          /* screen to return to from confirm */
+  ui_screen_t back;          /* screen to return to from the manual_type screen */
+  autotype_action_t act[AUTOTYPE_MAX_ACTIONS];   /* manual_type: what can be typed */
+  uint8_t nact, asel;
+  uint32_t count_t0;         /* != 0: typing starts TYPE_DELAY_MS after this tick */
+  uint8_t count_shown;       /* seconds left last drawn */
 } v;
 
 /* ------------------------------------------------------------------ */
 /* Entry cache (titles only; secrets are read on demand)               */
+
+enum { BADGE_NONE = 0, BADGE_VPN, BADGE_SSH };
+
+/* Card: last 4 digits and, without an explicit expiry (tag 13), the card's own expiry = the end of
+ * month MM/YY (UTC). */
+static void card_info(uint16_t id, uint16_t i)
+{
+  char num[20], e[8];
+  uint16_t l = 0;
+  if (entry_field(id, FIELD_CARD_NUMBER, num, sizeof(num), &l) == VLOG_OK && l >= 4u) {
+    memcpy(v.last4[i], &num[l - 4u], 4);
+    v.last4[i][4] = '\0';
+  }
+  crypto_wipe(num, sizeof(num));
+  if (v.exp[i] == 0u && entry_field(id, FIELD_CARD_EXPIRY, e, sizeof(e), &l) == VLOG_OK && l == 5u) {
+    rtc_datetime_t dt = { 0 };
+    unsigned m = (unsigned)((e[0] - '0') * 10 + (e[1] - '0')), yy = (unsigned)((e[3] - '0') * 10 + (e[4] - '0'));
+    if (m >= 1u && m <= 12u) {
+      dt.year = (uint16_t)(2000u + yy + (m == 12u ? 1u : 0u));
+      dt.month = (uint8_t)(m == 12u ? 1u : m + 1u);
+      dt.day = 1;
+      v.exp[i] = rtc_datetime_to_unix(&dt) - 1u;               /* last second of the month */
+    }
+  }
+}
+
+/* The badge follows the entry's binding: VPN clients and SSH get their own tag. */
+static uint8_t badge_of(uint16_t id)
+{
+  char url[48];
+  uint16_t len = 0;
+  if (entry_field(id, FIELD_URL, url, sizeof(url) - 1u, &len) != VLOG_OK) return BADGE_NONE;
+  url[len] = '\0';
+  for (uint16_t i = 0; i < len; i++) if (url[i] >= 'A' && url[i] <= 'Z') url[i] = (char)(url[i] + 32);
+  if (strncmp(url, "app:ssh", 7) == 0) return BADGE_SSH;
+  if (strcmp(url, "app:openvpn") == 0 || strncmp(url, "app:openvpn:", 12) == 0 ||
+      strcmp(url, "app:networkmanager") == 0 || strncmp(url, "app:networkmanager:", 19) == 0 ||
+      strcmp(url, "app:wireguard") == 0 || strncmp(url, "app:wireguard:", 14) == 0) return BADGE_VPN;
+  return BADGE_NONE;
+}
 
 static void build(void)
 {
@@ -60,6 +109,10 @@ static void build(void)
     v.ids[v.count] = id;
     v.type[v.count] = type;
     v.totp[v.count] = otp_entry_has_totp(id, NULL);
+    v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(id) : (uint8_t)BADGE_NONE;
+    if (!entry_expires(id, &v.exp[v.count])) v.exp[v.count] = 0;
+    v.last4[v.count][0] = '\0';
+    if (type == ENTRY_CARD) card_info(id, v.count);
     v.count++;
   }
   if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
@@ -91,6 +144,19 @@ void ui_vault_hide_secrets(void)
   v.reveal = false;
 }
 
+bool ui_vault_qr(uint16_t id)
+{
+  char url[200];
+  uint16_t len = 0;
+  if (entry_field(id, FIELD_URL, url, sizeof(url) - 1u, &len) != VLOG_OK || len == 0u) return false;
+  url[len] = '\0';
+  ensure_cache();
+  for (uint16_t i = 0; i < v.count; i++) if (v.ids[i] == id) v.sel = v.cur = i;
+  bool ok = ui_qr_site(url, UI_ENTRY);
+  crypto_wipe(url, sizeof(url));
+  return ok;
+}
+
 void ui_vault_mark_dirty(void)
 {
   v.valid = false;
@@ -103,11 +169,11 @@ void ui_vault_open_entry(uint16_t id)
     if (v.ids[i] == id) {
       v.sel = v.cur = i;
       v.reveal = false;
-      ui_go(v.type[i] == ENTRY_TOTP ? UI_TOTP : UI_ENTRY, true);
+      ui_go_clean(v.type[i] == ENTRY_TOTP ? UI_TOTP : UI_ENTRY);
       return;
     }
   }
-  ui_go(UI_LIST, true);
+  ui_go_clean(UI_LIST);
 }
 
 static int find_totp(int from, int dir)
@@ -124,7 +190,7 @@ void ui_vault_open_totp(void)
   ensure_cache();
   int i = find_totp(v.count ? (int)v.count - 1 : 0, 1);
   if (i < 0) {
-    ui_message("totp", "no TOTP entries", "add one with", "'totp add'", UI_LIST, 0);
+    ui_message("totp", "no TOTP entries", "add one in the", "desktop app.", UI_LIST, 0);
     return;
   }
   v.cur = (uint16_t)i;
@@ -139,8 +205,55 @@ static const char *tag(uint8_t type)
     case ENTRY_TOTP:     return "otp";
     case ENTRY_NOTE:     return "nt";
     case ENTRY_KEY:      return "key";
+    case ENTRY_IDENTITY: return "id";
+    case ENTRY_CARD:     return "card";
     default:             return "?";
   }
+}
+
+/* The tag in the list box and the entry status bar: the binding's badge first (vpn / ssh). */
+static const char *entry_tag(uint16_t i)
+{
+  if (v.badge[i] == BADGE_VPN) return "vpn";
+  if (v.badge[i] == BADGE_SSH) return "ssh";
+  return v.totp[i] && v.type[i] != ENTRY_TOTP ? "pw" : tag(v.type[i]);
+}
+
+/* Expiry marker: 0 none, 1 plain "12d", 2 inverted box "!5d" / "!5h" / "!". Nothing while the
+ * clock is not valid. always: the entry view shows far dates too ("45d"). */
+enum { MARK_NONE = 0, MARK_PLAIN, MARK_BOX };
+
+static int expiry_marker(uint32_t exp, bool always, char out[8])
+{
+  bool valid;
+  uint32_t now = ui_now_unix(&valid);
+  out[0] = '\0';
+  if (exp == 0u || !valid) return MARK_NONE;
+  if (exp <= now) { snprintf(out, 8, "!"); return MARK_BOX; }
+  uint32_t secs = exp - now;
+  if (secs < 86400u) { snprintf(out, 8, "!%luh", (unsigned long)((secs + 3599u) / 3600u)); return MARK_BOX; }
+  uint32_t d = (secs + 86399u) / 86400u;
+  if (d < (uint32_t)ENTRY_EXPIRY_SOON_DAYS) { snprintf(out, 8, "!%lud", (unsigned long)d); return MARK_BOX; }
+  if (d > 30u && !always) return MARK_NONE;
+  snprintf(out, 8, "%lud", (unsigned long)(d > 9999u ? 9999u : d));
+  return MARK_PLAIN;
+}
+
+/* Draws the marker with its right edge at x_right; returns its left x (x_right + 1 if none). */
+static int draw_marker(int kind, const char *m, int x_right, int y, bool sel)
+{
+  int w = ui_text_w(m, UF_12);
+  if (kind == MARK_PLAIN) {
+    ui_text(x_right + 1 - w, y, m, UF_12, sel ? GFX_WHITE : GFX_BLACK);
+    return x_right + 1 - w;
+  }
+  if (kind == MARK_BOX) {
+    int bw = w + 4 > 21 ? w + 4 : 21, x = x_right + 1 - bw;
+    gfx_fill_rect(x, y, bw, 12, sel ? GFX_WHITE : GFX_BLACK);
+    ui_text(x + (bw - w) / 2, y, m, UF_12, sel ? GFX_BLACK : GFX_WHITE);
+    return x;
+  }
+  return x_right + 1;
 }
 
 static void field_str(uint16_t id, entry_field_t f, char *out, size_t max)
@@ -175,14 +288,23 @@ static void render_list(void)
 {
   char s[24];
   ensure_cache();
-  snprintf(s, sizeof(s), "%u", v.count);
+  uint8_t cpu, ram;
+  if (ui_host_numbers(&cpu, &ram)) {
+    /* "c24 r67" — 7 characters fit next to the agent mark (8 at most); 100 shows as 99, unknown as "--";
+     * the entry count gives way while the numbers are shown */
+    char c[4], r[4];
+    if (cpu <= 100u) snprintf(c, sizeof(c), "%u", cpu > 99u ? 99u : cpu); else snprintf(c, sizeof(c), "--");
+    if (ram <= 100u) snprintf(r, sizeof(r), "%u", ram > 99u ? 99u : ram); else snprintf(r, sizeof(r), "--");
+    snprintf(s, sizeof(s), "c%s r%s", c, r);
+  } else {
+    snprintf(s, sizeof(s), "%u", v.count);
+  }
   ui_status_bar("~/vault", s, ui_is_geek());
 
   if (v.count == 0u) {
     ui_text_center(60, "no entries yet", UF_14B, GFX_BLACK);
-    ui_text_center(84, "add them with the", UF_12, GFX_BLACK);
-    ui_text_center(97, "companion tool:", UF_12, GFX_BLACK);
-    ui_text_center(110, "inkvault_link.py add", UF_12, GFX_BLACK);
+    ui_text_center(84, "add them in the", UF_12, GFX_BLACK);
+    ui_text_center(97, "desktop app.", UF_12, GFX_BLACK);
   }
   if (v.sel < v.top) v.top = v.sel;
   if (v.sel >= v.top + LIST_ROWS) v.top = (uint16_t)(v.sel - LIST_ROWS + 1u);
@@ -192,12 +314,23 @@ static void render_list(void)
     bool sel = (i == v.sel);
     if (sel) gfx_fill_rect(2, y - 1, 120, ROW_PITCH - 1, GFX_BLACK);
     gfx_color_t box = sel ? GFX_WHITE : GFX_BLACK, txt = sel ? GFX_BLACK : GFX_WHITE;
-    gfx_fill_rect(3, y, 21, 12, box);
-    const char *tg = v.totp[i] && v.type[i] != ENTRY_TOTP ? "pw" : tag(v.type[i]);
-    ui_text(3 + (21 - ui_text_w(tg, UF_12)) / 2, y, tg, UF_12, txt);
-    char t[TITLE_LEN + 1];
-    snprintf(t, sizeof(t), "%.16s", v.title[i]);
-    ui_text(28, y, t, UF_12, sel ? GFX_WHITE : GFX_BLACK);
+    gfx_fill_rect(3, y, 27, 12, box);                  /* one 27 px column (also "card") */
+    const char *tg = entry_tag((uint16_t)i);
+    ui_text(3 + (27 - ui_text_w(tg, UF_12)) / 2, y, tg, UF_12, txt);
+    char t[TITLE_LEN + 1], m[8];
+    int mk = expiry_marker(v.exp[i], false, m);
+    if (v.type[i] == ENTRY_CARD && mk != MARK_BOX && v.last4[i][0]) {   /* "•1111" unless boxed */
+      snprintf(m, sizeof(m), "\x01%s", v.last4[i]);
+      mk = MARK_PLAIN;
+    }
+    int mx = draw_marker(mk, m, 121, y, sel);
+    unsigned maxc = mk == MARK_NONE ? 15u : (unsigned)((mx - 3 - 34) / 6);
+    snprintf(t, sizeof(t), "%.15s", v.title[i]);
+    if (strlen(t) > maxc && maxc > 0u) {
+      t[maxc - 1u] = '\x05';                     /* ellipsis */
+      t[maxc] = '\0';
+    }
+    ui_text(34, y, t, UF_12, sel ? GFX_WHITE : GFX_BLACK);
   }
   /* scrollbar */
   for (int y = UI_TOP; y < UI_BOTTOM; y += 2) gfx_pixel(125, y, GFX_BLACK);
@@ -212,11 +345,95 @@ static void render_list(void)
   ui_softkeys(k);
 }
 
+/* Identity profile: who and where (birth date / ID number are not shown). */
+static void render_identity(void)
+{
+  char s[64], a[32], b[32];
+  uint16_t id = v.ids[v.cur];
+  uint8_t kind = 0;
+  uint16_t l = 0;
+  (void)entry_field(id, FIELD_ID_PROFILE, &kind, 1, &l);
+  ui_status_bar("~/vault/", kind == 2u ? "work" : "personal", false);
+  snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
+  ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
+  static const struct { entry_field_t f; const char *label; } rows[] = {
+    { FIELD_ID_STREET, "street" }, { FIELD_ID_CITY, "city" }, { FIELD_ID_POSTAL, "postal code" },
+    { FIELD_ID_COUNTRY, "country" }, { FIELD_ID_PHONE, "phone" }, { FIELD_ID_EMAIL, "e-mail" },
+  };
+  int y = 42;
+  field_str(id, FIELD_ID_GIVEN, a, sizeof(a));
+  field_str(id, FIELD_ID_FAMILY, b, sizeof(b));
+  if (a[0] || b[0]) {
+    y = ui_field(y, "name");
+    snprintf(s, sizeof(s), "%s%s%s", a, a[0] && b[0] ? " " : "", b);
+    fit(s);
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    y += 16;
+  }
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]) && y < 200; i++) {
+    field_str(id, rows[i].f, s, sizeof(s));
+    if (!s[0]) continue;
+    y = ui_field(y, rows[i].label);
+    fit(s);
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    y += 16;
+  }
+  ui_key_t k[5] = { K_NONE, { "BACK", UK_NORMAL, -1 }, K_NONE, K_NONE, { "TYPE", UK_NORMAL, -1 } };
+  ui_softkeys(k);
+}
+
+/* Payment card: never more than the last 4 digits; no SHOW, no manual TYPE. */
+static void render_card(void)
+{
+  char s[40], m[8];
+  uint16_t id = v.ids[v.cur];
+  ui_status_bar("~/vault/", "card", false);
+  snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
+  ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
+  int y = 42;
+  field_str(id, FIELD_CARD_HOLDER, s, sizeof(s));
+  if (s[0]) {
+    y = ui_field(y, "holder");
+    fit(s);
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    y += 16;
+  }
+  y = ui_field(y, "number");
+  snprintf(s, sizeof(s), "\x01\x01\x01\x01 \x01\x01\x01\x01 \x01\x01\x01\x01 %s", v.last4[v.cur]);
+  ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+  y += 16;
+  field_str(id, FIELD_CARD_EXPIRY, s, sizeof(s));
+  if (s[0]) {
+    y = ui_field(y, "expires");
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    int mk = expiry_marker(v.exp[v.cur], true, m);
+    (void)draw_marker(mk, m, 123, y, false);
+    y += 16;
+  }
+  y = ui_field(y, "security code (CVV)");
+  ui_text(UI_MARGIN, y, "not stored", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 13, "you type it", UF_12, GFX_BLACK);
+  y += 29;
+  y = ui_field(y, "use");
+  ui_text(UI_MARGIN, y, "any shop, asks", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 13, "every time", UF_12, GFX_BLACK);
+  ui_key_t k[5] = { K_NONE, { "BACK", UK_NORMAL, -1 }, K_NONE, K_NONE, K_NONE };
+  ui_softkeys(k);
+}
+
 static void render_entry(void)
 {
   char s[64];
   uint16_t id = v.ids[v.cur];
-  ui_status_bar("~/vault/", tag(v.type[v.cur]), false);
+  if (v.type[v.cur] == ENTRY_IDENTITY) {
+    render_identity();
+    return;
+  }
+  if (v.type[v.cur] == ENTRY_CARD) {
+    render_card();
+    return;
+  }
+  ui_status_bar("~/vault/", entry_tag(v.cur), false);
   snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
   ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
   if (ui_is_geek()) ui_asset(IVG_FOX_MINI, 0, 108, 22, false, false);
@@ -232,7 +449,7 @@ static void render_entry(void)
   uint16_t plen = 0;
   static char pass[ENTRY_FIELD_MAX + 1u];   /* any stored length (a 10-word passphrase is ~100) */
   if (entry_field(id, FIELD_PASSWORD, pass, sizeof(pass) - 1u, &plen) == VLOG_OK && plen) {
-    y = ui_field(y, "pass");
+    y = ui_field(y, "password");
     if (v.reveal) {
       /* the whole password, wrapped (up to 6 lines of 20) */
       char line[FIELD_SHOW + 1u];
@@ -256,11 +473,42 @@ static void render_entry(void)
     y += 18;
   }
   crypto_wipe(pass, sizeof(pass));
+  uint32_t tags = 0;                         /* change-password state, never the values */
+  if (entry_summary(id, &tags, NULL, 0, NULL) == VLOG_OK && (tags & ((1uL << FIELD_PW_NEW) | (1uL << FIELD_PW_OLD)))) {
+    ui_text(UI_MARGIN, y - 2, (tags & (1uL << FIELD_PW_NEW)) ? "new password pending" : "old password kept", UF_12,
+            GFX_BLACK);
+    y += 14;
+  }
   field_str(id, FIELD_URL, s, sizeof(s));
   if (s[0]) {
     y = ui_field(y, "url");
     fit(s);
     ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    y += 16;
+  }
+  if (v.exp[v.cur] != 0u) {                         /* expiry */
+    static const char *const mo[12] = { "jan", "feb", "mar", "apr", "may", "jun",
+                                        "jul", "aug", "sep", "oct", "nov", "dec" };
+    rtc_datetime_t dt;
+    char m[8];
+    rtc_unix_to_datetime(v.exp[v.cur], &dt);        /* UTC date: the app stores midnight UTC */
+    y = ui_field(y, "expires");
+    snprintf(s, sizeof(s), "%u %s %u", dt.day, mo[(dt.month - 1u) % 12u], dt.year);
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    int mk = expiry_marker(v.exp[v.cur], true, m);
+    (void)draw_marker(mk, m, 123, y, false);
+    bool valid;
+    uint32_t now = ui_now_unix(&valid);
+    if (!valid) {
+      y += 13;
+      ui_text(UI_MARGIN, y, "clock not set", UF_12, GFX_BLACK);
+    } else if (v.exp[v.cur] <= now) {
+      uint32_t ago = (now - v.exp[v.cur]) / 86400u;
+      y += 13;
+      if (ago == 0u) snprintf(s, sizeof(s), "expired today");
+      else snprintf(s, sizeof(s), "expired %lu day%s ago", (unsigned long)ago, ago == 1u ? "" : "s");
+      ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    }
     y += 16;
   }
   if (v.totp[v.cur]) {
@@ -281,12 +529,16 @@ static void render_entry(void)
     y += 16;
   }
   y = ui_field(y, "type");
-  ui_text(UI_MARGIN, y, "user TAB pass ENT", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, y + 16, "host layout: en-US", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y, "user Tab pass Enter", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 16, "keyboard: US layout", UF_12, GFX_BLACK);
 
   ui_key_t k[5] = { K_NONE, { "BACK", UK_NORMAL, -1 }, { "SHOW", v.reveal ? UK_PRIMARY : UK_NORMAL, -1 },
                     { "OTP", UK_NORMAL, -1 }, { "TYPE", UK_NORMAL, -1 } };
-  if (!v.totp[v.cur]) k[3] = K_NONE;
+  if (!v.totp[v.cur]) {
+    field_str(id, FIELD_URL, s, sizeof(s));        /* B3 shows the site as a QR code */
+    k[3] = (strncmp(s, "https://", 8) == 0 || strncmp(s, "http://", 7) == 0) ? (ui_key_t){ "QR", UK_NORMAL, -1 }
+                                                                             : K_NONE;
+  }
   if (plen == 0u) k[2] = K_NONE;
   ui_softkeys(k);
 }
@@ -347,30 +599,48 @@ static void render_totp(bool full)
   ui_softkeys(k);
 }
 
+/* manual_type: pick what to type, focus the field on the computer,
+ * press TYPE; typing starts TYPE_DELAY_MS later (B3 cancels). */
 static void render_confirm(void)
 {
-  static const char *const what_text[] = { "user TAB pass ENT", "password only", "user name only", "TOTP code" };
-  static const char *const next_mode[] = { "PASS", "USER", "LOGIN", NULL };
-  ui_status_bar("confirm", "USB HID", false);
-  gfx_rect(6, 18, UI_W - 12, 62, GFX_BLACK);
-  ui_text_center(22, "TYPE ON HOST?", UF_14B, GFX_BLACK);
-  char s[24];
-  snprintf(s, sizeof(s), "%.18s", v.title[v.cur]);
-  ui_text_center(40, s, UF_12, GFX_BLACK);
-  ui_text_center(53, what_text[v.what], UF_12, GFX_BLACK);
-  ui_text_center(66, "layout en-US!", UF_12, GFX_BLACK);
-
-  ui_text(UI_MARGIN, 90, "focus the field", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, 103, "on the computer,", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, 116, "then hold TYPE.", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, 136, "hold B4 for 1 s", UF_12, GFX_BLACK);
-  ui_progress(UI_MARGIN, 150, UI_W - 2 * UI_MARGIN, 10, 1, 0);
-  ui_text(UI_MARGIN, 168, "LED red = waiting", UF_12, GFX_BLACK);
-  if (!usb_is_configured()) ui_text(UI_MARGIN, 190, "USB: no host!", UF_14B, GFX_BLACK);
-
-  ui_key_t k[5] = { K_NONE, { "CANCEL", UK_NORMAL, -1 }, K_NONE, { next_mode[v.what], UK_NORMAL, -1 },
-                    { "TYPE", UK_PRIMARY, -1 } };
-  if (next_mode[v.what] == NULL) k[3] = K_NONE;
+  char s[40];
+  uint16_t id = v.ids[v.cur];
+  ui_status_bar("typing", "manual", false);
+  snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
+  ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
+  char u[32];
+  field_str(id, v.type[v.cur] == ENTRY_IDENTITY ? FIELD_ID_EMAIL : FIELD_USER, u, sizeof(u));
+  fit(u);
+  ui_text(UI_MARGIN, 38, u, UF_12, GFX_BLACK);
+  ui_hline_dotted(UI_MARGIN, 53, UI_W - 2 * UI_MARGIN);
+  ui_text(UI_MARGIN, 57, "type:", UF_12, GFX_BLACK);
+  int y = 71;
+  uint8_t first = v.asel >= 7u ? (uint8_t)(v.asel - 6u) : 0u;      /* 7 rows visible */
+  for (uint8_t i = first; i < v.nact && y < 71 + 7 * 14; i++, y += 14) {
+    bool sel = i == v.asel;
+    if (sel) gfx_fill_rect(2, y - 1, UI_W - 4, 13, GFX_BLACK);
+    snprintf(s, sizeof(s), "%s %s", sel ? ">" : " ", autotype_label(&v.act[i]));
+    ui_text(UI_MARGIN, y, s, UF_12, sel ? GFX_WHITE : GFX_BLACK);
+  }
+  if (v.nact == 0u) ui_text(UI_MARGIN, 71, "  nothing to type", UF_12, GFX_BLACK);
+  ui_hline_dotted(UI_MARGIN, 172, UI_W - 2 * UI_MARGIN);
+  if (v.count_t0) {
+    uint32_t el = HAL_GetTick() - v.count_t0;
+    unsigned left = el >= TYPE_DELAY_MS ? 0u : (unsigned)((TYPE_DELAY_MS - el + 999u) / 1000u);
+    snprintf(s, sizeof(s), "typing in %u s", left);
+    ui_text_center(182, s, UF_14B, GFX_BLACK);
+    ui_text(UI_MARGIN, 204, "keep the focus on", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 217, "the field. B3: stop", UF_12, GFX_BLACK);
+  } else {
+    ui_text(UI_MARGIN, 177, "focus the field on", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 190, "the computer, then", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 203, "press TYPE: typing", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 216, "starts after 3 s.", UF_12, GFX_BLACK);
+    if (!usb_is_configured()) ui_text(UI_MARGIN, 229, "USB: no host!", UF_12, GFX_BLACK);
+  }
+  ui_key_t k[5] = { K_NONE, { UI_SYM_UP " up", UK_NORMAL, -1 }, { UI_SYM_DOWN " down", UK_NORMAL, -1 },
+                    { v.count_t0 ? "STOP" : "BACK", UK_NORMAL, -1 }, { "TYPE", UK_PRIMARY, -1 } };
+  if (v.count_t0 || v.nact == 0u) { k[1] = K_NONE; k[2] = K_NONE; k[4] = K_NONE; }
   ui_softkeys(k);
 }
 
@@ -394,41 +664,43 @@ void ui_vault_render(ui_screen_t s, bool full)
 
 static void do_type(void)
 {
-  static char out[2 * ENTRY_FIELD_MAX + 4];
-  char a[ENTRY_FIELD_MAX + 1], b[ENTRY_FIELD_MAX + 1];
-  uint16_t la = 0, lb = 0;
+  static char out[AUTOTYPE_TEXT_MAX + 1u];
   size_t n = 0;
-  uint16_t id = v.ids[v.cur];
-
+  bool valid;
+  uint32_t t = ui_now_unix(&valid);
+  v.count_t0 = 0;
   if (!usb_is_configured()) {
-    ui_message("confirm", "no USB host", "connect the USB", "cable (CN13)", v.back, 0);
+    ui_message("typing", "no computer", "connect the USB", "cable (CN13)", v.back, 0);
     return;
   }
-  if (v.what == TYPE_CODE) {
-    bool valid;
-    uint32_t t = ui_now_unix(&valid), code;
-    otp_entry_info_t inf;
-    if (valid && otp_entry_code(id, t, &code, &inf)) {
-      n = (size_t)snprintf(out, sizeof(out), "%0*lu", inf.digits, (unsigned long)code);
-    }
-  } else {
-    (void)entry_field(id, FIELD_USER, a, ENTRY_FIELD_MAX, &la);
-    (void)entry_field(id, FIELD_PASSWORD, b, ENTRY_FIELD_MAX, &lb);
-    if (v.what == TYPE_LOGIN || v.what == TYPE_USER) { memcpy(out, a, la); n = la; }
-    if (v.what == TYPE_LOGIN) out[n++] = '\t';
-    if (v.what == TYPE_LOGIN || v.what == TYPE_PASS) { memcpy(out + n, b, lb); n += lb; }
-    if (v.what == TYPE_LOGIN) out[n++] = '\n';
+  if (v.asel >= v.nact || !autotype_text(v.ids[v.cur], &v.act[v.asel], t, valid, out, sizeof(out), &n)) {
+    ui_message("typing", "nothing typed", v.asel < v.nact && v.act[v.asel].kind == AT_CODE && !valid ? "clock not set" : "",
+               "", v.back, 0);
+    return;
   }
-  size_t q = n ? usb_kbd_type(out, n) : 0;
+  size_t q = usb_kbd_type(out, n);
   crypto_wipe(out, sizeof(out));
-  crypto_wipe(a, sizeof(a));
-  crypto_wipe(b, sizeof(b));
-  if (q != n || n == 0u) {
+  if (q != n) {
     usb_kbd_abort();
-    ui_message("confirm", "typing failed", "nothing typed", "", v.back, 0);
+    ui_message("typing", "typing failed", "nothing typed", "", v.back, 0);
   } else {
+    /* audit: typed from the device menu, no computer request (no domain, no field values) */
+    audit_add(AUDIT_MANUAL, 0, 0, "", v.title[v.cur], NULL, 0, 0, 0, autotype_label(&v.act[v.asel]));
     ui_message_anim(IVG_ANIM_TYPING2, "typing", "typing...", "keep the focus", "on the field", v.back, 3500);
   }
+}
+
+/* Open manual_type for the current entry; prefer an action of this kind. */
+static void open_manual(ui_screen_t back, uint8_t prefer)
+{
+  v.nact = autotype_actions(v.ids[v.cur], v.act, AUTOTYPE_MAX_ACTIONS);
+  v.asel = 0;
+  for (uint8_t i = 0; i < v.nact; i++) {
+    if (v.act[i].kind == prefer) { v.asel = i; break; }
+  }
+  v.count_t0 = 0;
+  v.back = back;
+  ui_go(UI_CONFIRM, false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -470,18 +742,19 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
       break;
 
     case UI_ENTRY:
+      if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */
+        if (shortp && e->button == 1) ui_go(UI_LIST, false);
+        break;
+      }
       if (e->button == 2 && e->type == BTN_EVT_DOWN) { v.reveal = true; ui_redraw(); }
       if (e->button == 2 && e->type == BTN_EVT_UP && v.reveal) {
         v.reveal = false;
-        ui_go(UI_ENTRY, true);          /* FULL refresh: no ghost of the password */
+        ui_go_clean(UI_ENTRY);          /* fast B/W cleanup: no ghost of the password */
       }
       if (shortp && e->button == 1) ui_go(UI_LIST, false);
       if (shortp && e->button == 3 && v.totp[v.cur]) { v.otp_slot = 0; ui_go(UI_TOTP, false); }
-      if (shortp && e->button == 4) {
-        v.what = TYPE_LOGIN;
-        v.back = UI_ENTRY;
-        ui_go(UI_CONFIRM, false);
-      }
+      else if (shortp && e->button == 3) (void)ui_vault_qr(v.ids[v.cur]);
+      if (shortp && e->button == 4) open_manual(UI_ENTRY, AT_LOGIN);
       break;
 
     case UI_TOTP:
@@ -491,20 +764,27 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         ui_redraw();
       }
       if (shortp && e->button == 3) ui_go(UI_LIST, false);
-      if (shortp && e->button == 4) {
-        v.what = TYPE_CODE;
-        v.back = UI_TOTP;
-        ui_go(UI_CONFIRM, false);
-      }
+      if (shortp && e->button == 4) open_manual(UI_TOTP, AT_CODE);
       break;
 
-    case UI_CONFIRM:
-      if (shortp && e->button == 1) ui_go(v.back, false);
-      if (shortp && e->button == 3 && v.what != TYPE_CODE) {
-        v.what = (type_what_t)((v.what + 1) % 3);
-        ui_redraw();
+    case UI_CONFIRM:                              /* manual_type */
+      if (v.count_t0) {                           /* counting down: only STOP */
+        if (shortp && (e->button == 3 || e->button == 1)) { v.count_t0 = 0; ui_redraw(); }
+        break;
       }
-      if (e->type == BTN_EVT_LONG && e->button == 4) do_type();
+      if (step && e->button == 1 && v.asel > 0u) { v.asel--; ui_redraw(); }
+      if (step && e->button == 2 && v.asel + 1u < v.nact) { v.asel++; ui_redraw(); }
+      if (shortp && e->button == 3) ui_go(v.back, false);
+      if ((shortp || e->type == BTN_EVT_LONG) && e->button == 4 && v.nact) {
+        if (!usb_is_configured()) {
+          ui_message("typing", "no computer", "connect the USB", "cable (CN13)", v.back, 0);
+        } else {
+          v.count_t0 = HAL_GetTick();
+          if (v.count_t0 == 0u) v.count_t0 = 1u;
+          v.count_shown = 0xFFu;
+          ui_redraw();
+        }
+      }
       break;
 
     default:
@@ -514,6 +794,20 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
 
 void ui_vault_tick(ui_screen_t s)
 {
+  if (v.count_t0 && (s != UI_CONFIRM || vault_key() == NULL)) v.count_t0 = 0;   /* left or locked: no typing */
+  if (s == UI_CONFIRM && v.count_t0) {
+    uint32_t el = HAL_GetTick() - v.count_t0;
+    if (el >= TYPE_DELAY_MS) {
+      do_type();
+    } else {
+      uint8_t left = (uint8_t)((TYPE_DELAY_MS - el + 999u) / 1000u);
+      if (left != v.count_shown) {
+        v.count_shown = left;
+        ui_redraw();
+      }
+    }
+    return;
+  }
   if ((s != UI_TOTP && !(s == UI_ENTRY && v.totp[v.cur])) || vault_key() == NULL) return;
   bool valid;
   uint32_t t = ui_now_unix(&valid);

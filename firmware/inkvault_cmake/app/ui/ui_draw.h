@@ -35,6 +35,8 @@ int ui_text_big(int x, int y, const char *s, ui_font_t f, gfx_color_t c);
 
 /* Inverted bar at the top: left context, right state; optional mini fox. */
 void ui_status_bar(const char *left, const char *right, bool fox);
+/* Status-bar mark: 1 an agent has the companion port open, 2 the link is encrypted. */
+void ui_draw_set_agent(uint8_t level);
 
 /* Soft keys: index = button number 1..4 (B1 upper left, B2 lower left,
  * B4 upper right, B3 lower right). label NULL = unused (dashed outline).
@@ -63,6 +65,8 @@ void ui_row(int y, const char *key, const char *value, bool sel);
 /* Draw an IVI image or IVA frame; full = FULL refresh (red kept), else the
  * red pixels are dithered; invert swaps black and white. */
 void ui_asset(ivg_asset_id_t id, unsigned frame, int x, int y, bool full, bool invert);
+/* InkVault ink drop (IVG_LOGO_DROP*): red kept on a FULL refresh, drawn black on PARTIAL (never dithered). */
+void ui_logo(ivg_asset_id_t id, int x, int y, bool full);
 void ui_asset_size(ivg_asset_id_t id, int *w, int *h);
 
 #endif /* UI_DRAW_H */

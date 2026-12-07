@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""InkVault companion: host side of firmware/LINK_PROTOCOL.md (protocol v3).
+"""InkVault companion: host side of the link protocol (v3).
 
 Command-line companion for the device and a test client for the protocol.
 
@@ -24,7 +24,7 @@ Vault (the device must be unlocked; the first command asks for access on the dev
   inkvault_link.py import FILE                otpauth:// URIs, one per line
   inkvault_link.py del ID                     delete an entry
 
-Backup (firmware/BACKUP_FORMAT.md; set up the six backup words first: device menu -> backup words):
+Backup (set up the six backup words first: device menu -> backup words):
 
   inkvault_link.py backup FILE [--force]      encrypted backup of all entries into FILE
   inkvault_link.py restore FILE               replace all entries with the backup; the device asks
@@ -69,55 +69,28 @@ STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "de
           15: "the backup does not match (wrong words or a damaged file)"}
 
 # entry types and field tags (firmware app/vault/entries.h)
-TYPES = {1: "password", 2: "totp", 3: "note", 4: "key"}
+TYPES = {1: "password", 2: "totp", 3: "note", 4: "key", 5: "identity"}
 F_TITLE, F_USER, F_PASSWORD, F_URL, F_NOTES = 1, 2, 3, 4, 5
 F_TOTP_SECRET, F_TOTP_DIGITS, F_TOTP_PERIOD, F_TOTP_ALGO = 7, 8, 9, 10
 F_GEN_PASSWORD = 0x80
 FIELD_NAMES = {F_TITLE: "title", F_USER: "user", F_URL: "url", F_TOTP_DIGITS: "digits",
                F_TOTP_PERIOD: "period", F_TOTP_ALGO: "algorithm"}
 ALGOS = {"SHA1": 0, "SHA256": 1, "SHA512": 2}
+# identity profile fields (entry type 5, link v4); birth_date / id_number are never returned by GET
+ID_FIELDS = [("given", 32), ("family", 33), ("full", 34), ("street", 35), ("city", 36), ("postal", 37),
+             ("country", 38), ("phone", 39), ("email", 40), ("birth", 41), ("id_number", 42)]
+F_ID_PROFILE = 43
+FIELD_NAMES.update({tag: name for name, tag in ID_FIELDS})
+FIELD_NAMES[F_ID_PROFILE] = "profile"
 EF = [(0x01, "pass"), (0x02, "otp"), (0x04, "user"), (0x08, "url"), (0x10, "note")]
 CLEAR = {"user": [F_USER], "url": [F_URL], "password": [F_PASSWORD], "notes": [F_NOTES],
          "totp": [F_TOTP_SECRET, F_TOTP_DIGITS, F_TOTP_PERIOD, F_TOTP_ALGO]}
 MAX_PAYLOAD = 256
 
 
-def crc16_ccitt(data):
-    crc = 0xFFFF
-    for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
-
-
-def cobs_encode(data):
-    out, block = bytearray(), bytearray()
-    for b in data:
-        if b == 0:
-            out += bytes([len(block) + 1]) + block
-            block = bytearray()
-        else:
-            block.append(b)
-            if len(block) == 254:
-                out += bytes([255]) + block
-                block = bytearray()
-    out += bytes([len(block) + 1]) + block
-    return bytes(out)
-
-
-def cobs_decode(data):
-    out, i = bytearray(), 0
-    while i < len(data):
-        code = data[i]
-        i += 1
-        if code == 0 or i + code - 1 > len(data):
-            raise ValueError("bad COBS")
-        out += data[i:i + code - 1]
-        i += code - 1
-        if code != 255 and i < len(data):
-            out.append(0)
-    return bytes(out)
+# Framing (COBS + CRC) lives in one place, shared with the host agent's link library.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "host"))
+from inkvault_agent.link.framing import cobs_decode, cobs_encode, crc16_ccitt  # noqa: E402
 
 
 class LinkError(Exception):
@@ -312,7 +285,7 @@ class Link:
         return count
 
 
-# -- backup files (firmware/BACKUP_FORMAT.md) ---------------------------------
+# -- backup files ---------------------------------
 
 BK_MAGIC, BK_HDR, BK_AAD, REC_LAST = b"IVB1", 60, 44, 0x01
 WORDLIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "eff_large_wordlist.txt")
@@ -495,6 +468,8 @@ def do_show(link, eid):
             text = "%d s" % struct.unpack("<H", val)[0]
         elif tag == F_TOTP_ALGO:
             text = {v: k for k, v in ALGOS.items()}.get(val[0], "?")
+        elif tag == F_ID_PROFILE:
+            text = {1: "personal", 2: "work"}.get(val[0], "?")
         else:
             text = val.decode("utf-8", "replace")
         print("%-9s %s" % (FIELD_NAMES.get(tag, "field %d" % tag), text))
@@ -502,6 +477,18 @@ def do_show(link, eid):
     print("secrets   %s (stay on the device)" % (" ".join(secret) or "-"))
     if flags & 0x40:
         print("(some fields too long to show)")
+
+
+def do_identity_add(link, a):
+    """New identity profile (link v4); confirmed on the device."""
+    fields = [(F_TITLE, (a.title or a.profile.capitalize()).encode("utf-8")),
+              (F_ID_PROFILE, bytes([{"personal": 1, "work": 2}[a.profile]]))]
+    for name, tag in ID_FIELDS:
+        v = getattr(a, name)
+        if v:
+            fields.append((tag, v.encode("utf-8")))
+    eid = link.put(0, 5, fields, "the new identity profile")
+    print("identity profile %d added" % eid)
 
 
 def text_field(tag, value):
@@ -618,6 +605,12 @@ def main():
     p.add_argument("file")
     p = sub.add_parser("del")
     p.add_argument("id", type=int)
+    p = sub.add_parser("identity", help="identity profiles (link v4): identity add --profile personal --given ...")
+    p.add_argument("action", choices=["add"])
+    p.add_argument("--profile", choices=["personal", "work"], required=True)
+    p.add_argument("--title")
+    for name, _ in ID_FIELDS:
+        p.add_argument("--" + name.replace("_", "-"), dest=name)
     p = sub.add_parser("backup")
     p.add_argument("file")
     p.add_argument("--force", action="store_true", help="overwrite FILE")
@@ -667,7 +660,8 @@ def main():
             dt = time.time() - t0
             print("%d pings OK, %.2f ms per round trip" % (a.count, 1000.0 * dt / a.count))
         elif a.cmd == "dfu":
-            link.request(CMD_ENTER_DFU)
+            # link v4: confirmed on the device ("UPDATE FIRMWARE?", hold B4), then it reboots
+            link.confirmed(CMD_ENTER_DFU, what="the firmware update mode")
             print("device reboots into the ROM DFU bootloader (USB 0483:df11)")
         elif a.cmd == "time":
             if a.action == "sync":
@@ -705,6 +699,8 @@ def main():
             elif a.cmd == "del":
                 link.delete(a.id)
                 print("entry %d deleted" % a.id)
+            elif a.cmd == "identity":
+                do_identity_add(link, a)
             elif a.cmd in ("backup", "restore"):
                 if link.info()["protocol"] < 3:
                     raise LinkError("the firmware is too old for backups (protocol 3 needed)")

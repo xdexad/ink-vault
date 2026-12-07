@@ -20,10 +20,12 @@ enum {
   ROW_TZ,
   ROW_LEDS,
   ROW_SLEEP,
+  ROW_IDLE,
+  ROW_FULL,
+  ROW_USBLOCK,
+  ROW_HOSTINFO,
   ROW_CLOCK,
-  ROW_LAYOUT,
   ROW_PIN,
-  ROW_WIPE,
   ROW_VERSION,
   ROW_COUNT,
 };
@@ -50,10 +52,12 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
   val[0] = '\0';
   switch (row) {
     case ROW_MODE:     *key = "mode";       snprintf(val, max, "%s", s->geek ? "geek" : "strict"); break;
-    case ROW_AUTOLOCK: *key = "autolock";   settings_seconds_str(settings_autolock_s[s->autolock], val, (unsigned)max); break;
+    case ROW_AUTOLOCK: *key = "auto-lock";  settings_seconds_str(settings_autolock_s[s->autolock], val, (unsigned)max); break;
     case ROW_TZ:       *key = "time zone";  settings_tz_str(s->tz_min, val, (unsigned)max); break;
     case ROW_LEDS:     *key = "leds";       snprintf(val, max, "%s", s->leds ? "on" : "off"); break;
     case ROW_SLEEP:    *key = "sleep";      settings_seconds_str(settings_sleep_s[s->sleep], val, (unsigned)max); break;
+    case ROW_IDLE:     *key = "idle screen"; settings_seconds_str(settings_idle_s[s->idle], val, (unsigned)max); break;
+    case ROW_FULL:     *key = "full refresh"; snprintf(val, max, "%s", settings_full_str(s->full_refresh)); break;
     case ROW_CLOCK: {
       bool valid;
       uint32_t t = ui_now_unix(&valid);
@@ -67,9 +71,9 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
       }
       break;
     }
-    case ROW_LAYOUT:   *key = "hid layout"; snprintf(val, max, "en-US"); break;
-    case ROW_PIN:      *key = "pin";        snprintf(val, max, "grid %u", (unsigned)VAULT_PIN_LEN); break;
-    case ROW_WIPE:     *key = "wipe after"; snprintf(val, max, "%u", (unsigned)VAULT_MAX_ATTEMPTS); break;
+    case ROW_USBLOCK:  *key = "usb lock";   snprintf(val, max, "%s", s->usb_lock ? "on" : "off"); break;
+    case ROW_HOSTINFO: *key = "host info";  snprintf(val, max, "%s", s->host_info ? "on" : "off"); break;
+    case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
     default: break;
   }
@@ -84,10 +88,12 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_TZ]       = { "local time = UTC +", "this offset; the", "clock syncs in UTC" },
     [ROW_LEDS]     = { "status LEDs; the red", "typing warning", "always blinks" },
     [ROW_SLEEP]    = { "standby when locked", "and idle; the screen", "stays, B4 wakes" },
-    [ROW_CLOCK]    = { "set over USB:", "inkvault_link.py", "time sync" },
-    [ROW_LAYOUT]   = { "keyboard typing", "assumes the US", "layout on the host" },
-    [ROW_PIN]      = { "6 hex symbols, Grid", "entry; CHANGE asks", "the current PIN" },
-    [ROW_WIPE]     = { "wrong PINs in a row", "erase the vault", "" },
+    [ROW_IDLE]     = { "hide the open screen", "after no button for", "this long (no lock)" },
+    [ROW_FULL]     = { "flashing cleanup of", "ghosting: rare 200 /", "normal 50 refreshes" },
+    [ROW_CLOCK]    = { "set over USB by", "the desktop app", "(UTC, from NTP)" },
+    [ROW_USBLOCK]  = { "lock when the", "computer unplugged", "or sleeps (1.5 s)" },
+    [ROW_HOSTINFO] = { "idle screen shows", "CPU/RAM and app", "notices (codes only)" },
+    [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
   };
   for (int i = 0; i < 3; i++) l[i] = help[row][i];
@@ -95,7 +101,7 @@ static void row_help(uint8_t row, const char *l[3])
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_SLEEP || row == ROW_PIN || row == ROW_VERSION;
+  return row <= ROW_HOSTINFO || row == ROW_PIN || row == ROW_VERSION;
 }
 
 void ui_settings_render(bool full)
@@ -118,8 +124,8 @@ void ui_settings_render(bool full)
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   const char *h[3];
   row_help(st.sel, h);
+  if (vault_state() == VAULT_NONE) h[2] = "(no vault: unsaved)";   /* 12 rows: no room for a 4th line */
   for (int i = 0; i < 3; i++) ui_text(UI_MARGIN, y + 6 + i * 13, h[i], UF_12, GFX_BLACK);
-  if (vault_state() == VAULT_NONE) ui_text(UI_MARGIN, y + 48, "(no vault: not saved)", UF_12, GFX_BLACK);
 
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
                     { UI_SYM_DOWN " down", UK_NORMAL, -1 }, { "BACK", UK_NORMAL, -1 },
@@ -146,6 +152,10 @@ static void change(uint8_t row)
     case ROW_AUTOLOCK: s->autolock = (uint8_t)((s->autolock + 1u) % SETTINGS_AUTOLOCK_COUNT); break;
     case ROW_LEDS:     s->leds = !s->leds; break;
     case ROW_SLEEP:    s->sleep = (uint8_t)((s->sleep + 1u) % SETTINGS_SLEEP_COUNT); break;
+    case ROW_IDLE:     s->idle = (uint8_t)((s->idle + 1u) % SETTINGS_IDLE_COUNT); break;
+    case ROW_FULL:     s->full_refresh = (uint8_t)((s->full_refresh + 1u) % SETTINGS_FULL_COUNT); break;
+    case ROW_USBLOCK:  s->usb_lock = !s->usb_lock; break;
+    case ROW_HOSTINFO: s->host_info = !s->host_info; break;
     default: return;
   }
   ui_settings_mark();

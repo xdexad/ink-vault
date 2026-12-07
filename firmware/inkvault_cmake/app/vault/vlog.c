@@ -280,13 +280,13 @@ static vlog_result_t delete_any(uint16_t id)
 
 vlog_result_t vlog_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
 {
-  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  if (id >= VLOG_ID_ENTRY_END) return VLOG_ERR_NOT_FOUND;
   return write_record(id, type, 0, data, len);
 }
 
 vlog_result_t vlog_delete(uint16_t id)
 {
-  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  if (id >= VLOG_ID_ENTRY_END) return VLOG_ERR_NOT_FOUND;
   return delete_any(id);
 }
 
@@ -295,7 +295,7 @@ vlog_result_t vlog_delete(uint16_t id)
 
 bool vlog_exists(uint16_t id, uint8_t *type, uint16_t *len)
 {
-  if (id >= VLOG_ID_SYSTEM || !present(id)) return false;
+  if (id >= VLOG_ID_ENTRY_END || !present(id)) return false;
   if (type) *type = idx[id].type;
   if (len) *len = idx[id].len;
   return true;
@@ -325,7 +325,19 @@ static vlog_result_t get_any(uint16_t id, uint8_t *type, void *out, uint16_t max
 
 vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
 {
-  if (id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  if (id >= VLOG_ID_ENTRY_END) return VLOG_ERR_NOT_FOUND;
+  return get_any(id, type, out, max, len);
+}
+
+vlog_result_t vlog_audit_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
+{
+  if (id < VLOG_ID_ENTRY_END || id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
+  return write_record(id, type, 0, data, len);
+}
+
+vlog_result_t vlog_audit_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
+{
+  if (id < VLOG_ID_ENTRY_END || id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
   return get_any(id, type, out, max, len);
 }
 
@@ -345,7 +357,7 @@ vlog_result_t vlog_sys_delete(void) { return delete_any(VLOG_ID_SYSTEM); }
 
 uint16_t vlog_new_id(void)
 {
-  for (uint16_t id = 1; id < VLOG_ID_SYSTEM; id++) {
+  for (uint16_t id = 1; id < VLOG_ID_ENTRY_END; id++) {
     if (idx[id].off == 0u || (idx[id].flags & VLOG_FLAG_DELETED)) return id;
   }
   return 0;
@@ -353,7 +365,7 @@ uint16_t vlog_new_id(void)
 
 uint16_t vlog_next(uint16_t after)
 {
-  for (uint16_t id = (uint16_t)(after + 1u); id < VLOG_ID_SYSTEM; id++) {
+  for (uint16_t id = (uint16_t)(after + 1u); id < VLOG_ID_ENTRY_END; id++) {
     if (vlog_exists(id, NULL, NULL)) return id;
   }
   return 0;

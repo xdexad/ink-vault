@@ -24,7 +24,7 @@ void ui_about_render(bool full)
     ui_anim_sprite(IVG_ANIM_SIT_IDLE, 14, 16, 2);
     y = 116;
   } else {
-    ui_asset(IVG_LOGO_DROP, 0, 49, 24, full, false);
+    ui_logo(IVG_LOGO_DROP, 49, 24, full);                /* About, ink drop */
     y = 72;
   }
   ui_text_center(y, "InkVault", UF_20B, GFX_BLACK);

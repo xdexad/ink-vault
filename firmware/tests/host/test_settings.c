@@ -75,6 +75,48 @@ int main(void)
   settings_seconds_str(120, str, sizeof(str));
   CHECK(strcmp(str, "2 min") == 0);
 
+  {
+    settings_t a, b;
+    settings_defaults(&a);
+    CHECK(a.full_refresh == SETTINGS_FULL_RARE && settings_pack_ext(&a) == 0u);
+    for (uint8_t m = 0; m < SETTINGS_FULL_COUNT; m++) {
+      a.full_refresh = m;
+      settings_defaults(&b);
+      settings_unpack_ext(settings_pack_ext(&a), &b);
+      CHECK(b.full_refresh == m);
+    }
+    settings_unpack_ext(3u, &b);
+    CHECK(b.full_refresh == SETTINGS_FULL_RARE);
+  }
+  {                                             /* idle screen in bits 2-4 of the ext byte */
+    settings_t a, b;
+    settings_defaults(&a);
+    uint8_t def = a.idle;
+    CHECK(def < SETTINGS_IDLE_COUNT && settings_idle_s[def] != 0u);   /* on by default */
+    settings_unpack_ext(0u, &b);                /* old records: default */
+    CHECK(b.idle == def);
+    for (uint8_t i = 0; i < SETTINGS_IDLE_COUNT; i++) {
+      a.idle = i;
+      a.full_refresh = SETTINGS_FULL_OFF;
+      settings_defaults(&b);
+      settings_unpack_ext(settings_pack_ext(&a), &b);
+      CHECK(b.idle == i && b.full_refresh == SETTINGS_FULL_OFF);
+    }
+    settings_unpack_ext((uint8_t)(7u << 2), &b);  /* out of range: default */
+    CHECK(b.idle == def);
+  }
+  {                                             /* usb lock (bit 5) / host info (bit 6): on by default */
+    settings_t a, b;
+    settings_defaults(&a);
+    CHECK(a.usb_lock && a.host_info && settings_pack_ext(&a) == 0u);
+    a.usb_lock = false;
+    settings_unpack_ext(settings_pack_ext(&a), &b);
+    CHECK(!b.usb_lock && b.host_info);
+    a.usb_lock = true;
+    a.host_info = false;
+    settings_unpack_ext(settings_pack_ext(&a), &b);
+    CHECK(b.usb_lock && !b.host_info);
+  }
   printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
   return failures ? 1 : 0;
 }

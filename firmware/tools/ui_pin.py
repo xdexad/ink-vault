@@ -6,12 +6,14 @@ the screen shows) and presses the row button, then the column button, for
 every symbol. Buttons by quadrant: 0 = B1 (upper left), 1 = B4 (upper
 right), 2 = B2 (lower left), 3 = B3 (lower right).
 
-  ui_pin.py 1A2B3C [--port /dev/ttyACM0]
+  ui_pin.py 1A2B3C [--port <ST-LINK VCP, found by id>]
 """
 import argparse
 import time
 
 import serial
+
+import board_lock  # noqa: E402  (firmware/tools/board_lock.py)
 
 QUAD_BUTTON = {0: 1, 1: 4, 2: 2, 3: 3}
 
@@ -25,9 +27,10 @@ def cmd(s, c, wait=0.25):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pin")
-    ap.add_argument("--port", default="/dev/ttyACM0")
+    ap.add_argument("--port", default=None)  # None: the ST-LINK console port (board_lock.console_port)
     a = ap.parse_args()
-    with serial.Serial(a.port, 115200, timeout=0.1) as s:
+    board_lock.require()
+    with serial.Serial(a.port or board_lock.console_port(), 115200, timeout=0.1) as s:
         s.reset_input_buffer()
         for sym in a.pin.upper():
             out = cmd(s, "ui grid")

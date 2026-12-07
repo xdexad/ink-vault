@@ -35,6 +35,8 @@ import sys
 import time
 
 import serial
+
+import board_lock  # noqa: E402  (firmware/tools/board_lock.py)
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -273,12 +275,13 @@ def main():
     ap.add_argument("mode", choices=["shot", "run"])
     ap.add_argument("path", help="shot: output PNG; run: script file")
     ap.add_argument("outdir", nargs="?", default=".", help="run: output directory")
-    ap.add_argument("--port", default="/dev/ttyACM0")
+    ap.add_argument("--port", default=None)  # None: the ST-LINK console port (board_lock.console_port)
     ap.add_argument("--scale", type=int, default=2)
     ap.add_argument("--device", action="store_true", help="draw the device around the screen")
     ap.add_argument("--frames", action="store_true", help="run: also save every GIF frame as PNG")
     a = ap.parse_args()
-    board = Board(a.port)
+    board_lock.require()
+    board = Board(a.port or board_lock.console_port())
     if a.mode == "shot":
         img = screen(board, a.scale)
         (device(img, a.scale) if a.device else img).save(a.path)

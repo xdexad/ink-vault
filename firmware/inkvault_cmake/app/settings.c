@@ -18,9 +18,15 @@
 
 const uint16_t settings_autolock_s[SETTINGS_AUTOLOCK_COUNT] = { 0, 30, 60, 120, 300, 600 };
 const uint16_t settings_sleep_s[SETTINGS_SLEEP_COUNT] = { 0, 60, 120, 300, 600 };
+const uint16_t settings_idle_s[SETTINGS_IDLE_COUNT] = { 0, 60, 120, 300, 600 };
 
 #define DEFAULT_AUTOLOCK 3u     /* 2 min */
 #define DEFAULT_SLEEP    3u     /* 5 min */
+#if defined(INKVAULT_DEMO_BUILD) && INKVAULT_DEMO_BUILD
+#define DEFAULT_IDLE     2u     /* 2 min in the demo build */
+#else
+#define DEFAULT_IDLE     3u     /* 5 min while developing */
+#endif
 
 void settings_defaults(settings_t *s)
 {
@@ -30,6 +36,9 @@ void settings_defaults(settings_t *s)
   s->autolock = DEFAULT_AUTOLOCK;
   s->tz_min = 0;
   s->sleep = DEFAULT_SLEEP;
+  s->idle = DEFAULT_IDLE;
+  s->usb_lock = true;
+  s->host_info = true;
   pwgen_defaults(&s->gen);
 }
 
@@ -89,4 +98,26 @@ void settings_tz_str(int16_t tz_min, char *out, unsigned max)
 {
   int m = tz_min < 0 ? -tz_min : tz_min;
   snprintf(out, max, "%c%02d:%02d", tz_min < 0 ? '-' : '+', m / 60, m % 60);
+}
+
+uint8_t settings_pack_ext(const settings_t *s)
+{
+  uint8_t idle = (s->idle == DEFAULT_IDLE || s->idle >= SETTINGS_IDLE_COUNT) ? 0u : (uint8_t)(s->idle + 1u);
+  return (uint8_t)((s->full_refresh & 3u) | (idle << 2) | (s->usb_lock ? 0u : 0x20u) | (s->host_info ? 0u : 0x40u));
+}
+
+void settings_unpack_ext(uint8_t b, settings_t *s)
+{
+  uint8_t m = (uint8_t)(b & 3u);
+  s->full_refresh = (m < SETTINGS_FULL_COUNT) ? m : SETTINGS_FULL_RARE;
+  uint8_t i = (uint8_t)((b >> 2) & 7u);
+  s->idle = (i == 0u || i > SETTINGS_IDLE_COUNT) ? DEFAULT_IDLE : (uint8_t)(i - 1u);
+  s->usb_lock = (b & 0x20u) == 0u;
+  s->host_info = (b & 0x40u) == 0u;
+}
+
+const char *settings_full_str(uint8_t mode)
+{
+  static const char *const n[SETTINGS_FULL_COUNT] = { "rare", "normal", "off" };
+  return mode < SETTINGS_FULL_COUNT ? n[mode] : "?";
 }

@@ -15,6 +15,8 @@ typedef enum {
   ENTRY_TOTP = 2,
   ENTRY_NOTE = 3,
   ENTRY_KEY = 4,
+  ENTRY_IDENTITY = 5,   /* identity profile (personal / work) for form filling */
+  ENTRY_CARD = 6,       /* payment card (holder, number, expiry; never a CVV) */
 } entry_type_t;
 
 typedef enum {
@@ -28,9 +30,40 @@ typedef enum {
   FIELD_TOTP_DIGITS = 8,
   FIELD_TOTP_PERIOD = 9,
   FIELD_TOTP_ALGO = 10,
+  FIELD_PW_NEW = 11,       /* generated new password, typed but not confirmed yet (secret) */
+  FIELD_PW_OLD = 12,       /* the password before the last confirmed change (secret) */
+  FIELD_EXPIRES = 13,      /* u32 LE unix UTC seconds, 2000..2100 (public) */
+  /* identity profile (ENTRY_IDENTITY); 41 / 42 are treated as secrets */
+  FIELD_ID_GIVEN = 32,
+  FIELD_ID_FAMILY = 33,
+  FIELD_ID_FULL = 34,
+  FIELD_ID_STREET = 35,
+  FIELD_ID_CITY = 36,
+  FIELD_ID_POSTAL = 37,
+  FIELD_ID_COUNTRY = 38,
+  FIELD_ID_PHONE = 39,
+  FIELD_ID_EMAIL = 40,
+  FIELD_ID_BIRTH = 41,
+  FIELD_ID_NUMBER = 42,
+  FIELD_ID_PROFILE = 43,   /* u8: 1 personal, 2 work */
+  /* payment card (ENTRY_CARD); the number is a secret, only its last 4 digits are ever shown */
+  FIELD_CARD_HOLDER = 44,
+  FIELD_CARD_NUMBER = 45,  /* 12..19 digits, Luhn-checked on PUT */
+  FIELD_CARD_EXPIRY = 46,  /* "MM/YY" */
+  FIELD_CARD_LAST4 = 47,   /* virtual: GET answers it (computed), never stored or accepted in PUT */
 } entry_field_t;
 
 #define ENTRY_FIELD_MAX 255u   /* bytes per field in the console helpers */
+
+#define ENTRY_EXPIRES_MIN 946684800uL     /* 2000-01-01 */
+#define ENTRY_EXPIRES_MAX 4102444800uL    /* 2100-01-01 */
+#define ENTRY_EXPIRY_SOON_DAYS 7          /* "!" marker below this */
+#define ENTRY_EXPIRY_NONE 0x7FFF          /* expiry_days(): no date, or the clock is not valid */
+
+/* The entry's expiry date (false: none or malformed). */
+bool entry_expires(uint16_t id, uint32_t *unix_s);
+/* Days left, rounded up (1 = less than a day left); expired: -1 - whole days since (-1 = today). */
+int32_t entry_expiry_days(uint32_t expires, uint32_t now);
 
 typedef struct {
   uint8_t tag;

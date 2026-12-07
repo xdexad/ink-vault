@@ -6,7 +6,10 @@
 
 #include <string.h>
 
+#include "crypto.h"
 #include "main.h"
+#include "vault.h"
+#include "version.h"
 
 #define SECTORS_PER_FAT 1u
 #define ROOT_SECTOR     3u
@@ -17,15 +20,21 @@
 static uint8_t disk[RAMDISK_BLOCKS * MSC_BLOCK_SIZE] __attribute__((aligned(4)));
 
 static const char readme[] =
-  "InkVault test drive\r\n"
-  "===================\r\n"
+  "InkVault drive\r\n"
+  "================\r\n"
   "\r\n"
-  "This 64 KB drive is a RAM disk inside the InkVault firmware (v0.5).\r\n"
-  "It is read-only by default; 'msc rw' on the console allows writing.\r\n"
-  "Everything written here is lost at reset.\r\n"
+  "This drive is visible only while the InkVault vault is unlocked;\r\n"
+  "it disappears again when the device locks. It is a 64 KB RAM disk\r\n"
+  "inside the firmware (v" FW_VERSION "), read-only, cleared on lock and reset.\r\n"
   "\r\n"
-  "Later this drive shows exported vault files (VPN profiles, certificates)\r\n"
-  "and appears only while the device is unlocked.\r\n";
+  "InkVault works as a plain USB keyboard without any software.\r\n"
+  "Desktop app and local AI agent (Linux), source and install guide:\r\n"
+  "  https://github.com/xdexad/ink-vault\r\n"
+  "\r\n"
+  "Later this drive shows exported vault files (VPN profiles, certificates).\r\n";
+
+static bool shown;          /* medium inserted by the gate */
+static bool hidden;         /* console: kept ejected until the next unlock */
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
@@ -84,14 +93,14 @@ static void format(void)
 
 static bool rd(uint32_t lba, uint8_t *buf)
 {
-  if (lba >= RAMDISK_BLOCKS) return false;
+  if (lba >= RAMDISK_BLOCKS || vault_state() != VAULT_UNLOCKED) return false;
   memcpy(buf, disk + lba * MSC_BLOCK_SIZE, MSC_BLOCK_SIZE);
   return true;
 }
 
 static bool wr(uint32_t lba, const uint8_t *buf)
 {
-  if (lba >= RAMDISK_BLOCKS) return false;
+  if (lba >= RAMDISK_BLOCKS || vault_state() != VAULT_UNLOCKED) return false;
   memcpy(disk + lba * MSC_BLOCK_SIZE, buf, MSC_BLOCK_SIZE);
   return true;
 }
@@ -100,6 +109,53 @@ static const msc_disk_t ramdisk = { RAMDISK_BLOCKS, rd, wr };
 
 const msc_disk_t *ramdisk_init(void)
 {
-  format();
+  crypto_wipe(disk, sizeof(disk));
+  shown = false;
   return &ramdisk;
+}
+
+static void eject(void)
+{
+  usb_msc_set_present(false);
+  if (shown) crypto_wipe(disk, sizeof(disk));      /* whatever the host wrote is gone */
+  shown = false;
+}
+
+void ramdisk_gate_poll(void)
+{
+  bool unlocked = (vault_state() == VAULT_UNLOCKED);
+  if (!unlocked) {
+    hidden = false;                                  /* the console override ends with the session */
+    if (shown || usb_msc_present()) eject();
+  } else if (!shown && !hidden) {
+    format();                                        /* a fresh drive for every unlock */
+    shown = true;
+    usb_msc_set_present(true);                       /* raises UNIT ATTENTION: the host mounts it */
+  }
+}
+
+/* Called first thing in vault_lock(): the host loses the medium before the keys are wiped. */
+void vault_lock_hook(void)
+{
+  eject();
+}
+
+void ramdisk_hide(void)
+{
+  hidden = true;
+  eject();
+}
+
+bool ramdisk_show(void)
+{
+  if (vault_state() != VAULT_UNLOCKED) return false;
+  hidden = false;
+  ramdisk_gate_poll();
+  return true;
+}
+
+const char *ramdisk_gate_state(void)
+{
+  if (vault_state() != VAULT_UNLOCKED) return "hidden: vault locked";
+  return hidden ? "hidden: console eject" : "shown: vault unlocked";
 }

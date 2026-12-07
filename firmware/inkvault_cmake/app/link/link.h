@@ -1,11 +1,11 @@
 /* Companion link: request/response protocol with the host tool over the
- * "InkVault Companion" USB CDC port. Specification: firmware/LINK_PROTOCOL.md. */
+ * "InkVault Companion" USB CDC port. */
 #ifndef LINK_H
 #define LINK_H
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  3u
+#define LINK_PROTO_VERSION  4u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */
@@ -26,6 +26,18 @@
 #define LINK_CMD_BACKUP_READ 0x16u  /* v3: record n of the running backup */
 #define LINK_CMD_RESTORE    0x17u   /* v3: start a restore from a header (confirmed, words) */
 #define LINK_CMD_RESTORE_WRITE 0x18u /* v3: pass u8, index u32, record: check / apply */
+#define LINK_CMD_FILL_BEGIN 0x20u   /* v4: fill request (policy + owner) */
+#define LINK_CMD_FILL_FIELD 0x21u   /* v4: type one allowed field */
+#define LINK_CMD_FILL_END   0x22u   /* v4: end the fill */
+#define LINK_CMD_AUDIT_READ 0x23u   /* v4: audit records after a number (session) */
+#define LINK_CMD_FILL_CONTINUE 0x25u /* v4: next guarded chunk of a secret field */
+#define LINK_CMD_SETTINGS_GET 0x26u  /* v4: device settings (nothing secret, no session) */
+#define LINK_CMD_SETTINGS_SET 0x27u  /* v4: change one setting, confirmed on the device */
+#define LINK_CMD_FILL_STEP  0x28u   /* v4: next page of a flow grant */
+#define LINK_CMD_HOST_STATUS 0x29u  /* v4: CPU/RAM + notice codes for the idle screen (not activity) */
+#define LINK_CMD_PAIR_COMMIT 0x30u  /* v4: host commitment H -> dev_pub */
+#define LINK_CMD_SECURE     0x31u   /* v4: encrypted inner command */
+#define LINK_CMD_PAIR_REVEAL 0x32u  /* v4: host_pub -> SAS on the device, confirmed */
 #define LINK_RSP_BAD_FRAME  0xFFu   /* answer to a frame that failed COBS/CRC */
 
 /* Field tag of PUT outside the entry fields: let the device generate the
@@ -58,6 +70,8 @@
 #define LINK_ERR_DEVICE     13u   /* v2: flash / crypto error */
 #define LINK_ERR_NO_KEY     14u   /* v3: no backup words set up on the device */
 #define LINK_ERR_AUTH       15u   /* v3: backup does not authenticate (wrong key / damaged) */
+#define LINK_ERR_NO_FILL    16u   /* v4: no active fill (unknown id, ended, expired) */
+#define LINK_ERR_NOT_PAIRED 17u   /* v4: must be sent inside SECURE */
 
 typedef struct {
   uint32_t frames_ok;

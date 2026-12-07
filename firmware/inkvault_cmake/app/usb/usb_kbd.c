@@ -190,7 +190,7 @@ uint32_t usb_kbd_skipped(void) { return skipped; }
  * Shift is changed in a report of its own and held across a run of shifted
  * characters; it is released when the case changes or the queue is empty.
  * Sending Shift and the key in the same report made the host apply Shift to
- * the wrong key now and then (2026-11-23, GNOME + Electron terminal); with a
+ * the wrong key now and then; with a
  * 10 ms gap 2 of 1420 characters still had the wrong case, so every
  * modifier-only change is followed by a longer settle time (30 ms). */
 void usb_kbd_poll(void)

@@ -233,7 +233,7 @@ void ui_pin_event(const button_evt_t *e)
 void ui_pin_render(bool full)
 {
   char s[24];
-  static const char *const titles[] = { "unlock", "new pin", "repeat pin", "current pin", "new pin", "repeat pin" };
+  static const char *const titles[] = { "unlock", "new PIN", "repeat PIN", "current PIN", "new PIN", "repeat PIN" };
   const char *title = titles[p.mode];
   if (p.mode == PIN_UNLOCK || p.mode == PIN_CHANGE_OLD) {
     s[0] = 't'; s[1] = 'r'; s[2] = 'i'; s[3] = 'e'; s[4] = 's'; s[5] = ' ';
@@ -256,7 +256,7 @@ void ui_pin_render(bool full)
     if (i == p.n) gfx_hline(x, y + 13, 11, GFX_BLACK);
   }
   if (p.mismatch && (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1)) {
-    ui_text(UI_MARGIN, 40, "PINs differ, again", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, 40, "PINs differ, retry", UF_12, GFX_BLACK);
   } else {
     ui_text(UI_MARGIN, 40, p.row < 0 ? "pick ROW of symbol" : "pick COLUMN", UF_12, GFX_BLACK);
   }

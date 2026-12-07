@@ -29,6 +29,10 @@ typedef enum {
   UI_ABOUT,
   UI_LINK,                 /* companion request (ui_link.c) */
   UI_BACKUP,               /* backup words setup (ui_backup.c) */
+  UI_HISTORY,              /* audit log of fills (ui_history.c) */
+  UI_IDLE,                 /* neutral screen after the idle timeout (vault still unlocked) */
+  UI_QR,                   /* QR code of public data (ui_qr.c) */
+  UI_GAME,                 /* falling-blocks game (app/games/tetris.c, INKVAULT_GAMES) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -46,6 +50,7 @@ int ui_button_quad(uint8_t button);
 
 /* Change screen; full = show it with a FULL refresh (red accents). */
 void ui_go(ui_screen_t s, bool full);
+void ui_go_clean(ui_screen_t s);   /* fast B/W ghost cleanup instead of a FULL */
 void ui_redraw(void);
 ui_screen_t ui_current(void);
 uint32_t ui_now_unix(bool *valid);   /* RTC, UTC */
@@ -88,6 +93,7 @@ void ui_vault_tick(ui_screen_t s);
 void ui_vault_mark_dirty(void);
 void ui_vault_open_entry(uint16_t id);   /* FULL refresh */
 void ui_vault_hide_secrets(void);        /* mask a revealed password */
+bool ui_vault_qr(uint16_t id);           /* QR of the entry's http(s) URL; false if it has none */
 
 /* ui_menu.c */
 void ui_menu_open(void);
@@ -101,6 +107,13 @@ void ui_anim_reset(void);                /* screen change */
 bool ui_anim_replay(uint8_t loops);
 bool ui_anim_hold(int step);             /* console: freeze on a step (captures) */
 void ui_anim_print(void);
+
+/* ui_qr.c: an entry's site URL as a QR code (public data only) */
+bool ui_qr_site(const char *url, ui_screen_t back);
+void ui_qr_render(bool full);
+void ui_qr_event(const button_evt_t *e);
+void ui_qr_tick(void);
+void ui_qr_wipe(void);
 
 /* ui_link.c (the rest is in ui.h) */
 void ui_link_render(bool full);
@@ -119,6 +132,11 @@ void ui_backup_render(bool full);
 void ui_backup_event(const button_evt_t *e);
 void ui_backup_tick(void);
 void ui_backup_wipe(void);                  /* lock: forget the words */
+
+/* ui_history.c */
+void ui_history_open(void);
+void ui_history_render(bool full);
+void ui_history_event(const button_evt_t *e);
 
 /* ui_about.c */
 void ui_about_open(ui_screen_t back);

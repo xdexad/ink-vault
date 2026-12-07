@@ -15,10 +15,17 @@
  */
 #include "app.h"
 
+#if !INKVAULT_DEV_COMMANDS
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "audit.h"
+#include "build_info.h"
+#include "autotype.h"
 #include "backup.h"
 #include "boot_dfu.h"
 #include "buttons.h"
@@ -28,6 +35,9 @@
 #include "epd_ssd1680.h"
 #include "leds.h"
 #include "link.h"
+#include "link_fill.h"
+#include "link_secure.h"
+#include "ecc_p256.h"
 #include "main.h"
 #include "mx_icache.h"
 #include "nvm.h"
@@ -40,10 +50,15 @@
 #include "power.h"
 #include "pwgen.h"
 #include "wordlist.h"
+#if INKVAULT_GAMES
+#include "tetris.h"
+#endif
 #include "usb.h"
+#include "settings.h"
 #include "ui.h"
 #include "vault.h"
 #include "version.h"
+#include "vlog.h"
 
 
 static struct {
@@ -67,7 +82,7 @@ static void cmd_info(int argc, char **argv)
 {
   (void)argc; (void)argv;
   const uint32_t *uid = (const uint32_t *)UID_BASE;
-  console_printf("%s v%s, built %s %s\n", FW_NAME, FW_VERSION, __DATE__, __TIME__);
+  console_printf("%s v%s, commit %s, built %s\n", FW_NAME, FW_VERSION, INKVAULT_GIT, INKVAULT_BUILD_TIME);
   console_printf("UID      %08lX-%08lX-%08lX\n", (unsigned long)uid[2], (unsigned long)uid[1],
                  (unsigned long)uid[0]);
   console_printf("SYSCLK   %lu Hz\n", (unsigned long)HAL_RCC_GetSYSCLKFreq());
@@ -229,6 +244,12 @@ static bool parse_fields(const char *p, char sep, uint32_t out[3])
 
 static void cmd_time(int argc, char **argv)
 {
+#if !INKVAULT_DEV_COMMANDS
+  if (argc > 1) {                     /* demo build: read-only; set the clock with the companion (time sync) */
+    console_puts("time: read-only in the demo build (use: inkvault_link.py time sync)\n");
+    argc = 1;
+  }
+#endif
   if (argc >= 3 && strcmp(argv[1], "set") == 0) {
     uint32_t unix_s;
     if (argc >= 4) {
@@ -479,7 +500,7 @@ static void print_vlog_stats(void)
 {
   vlog_stats_t v;
   vlog_get_stats(&v);
-  console_printf("log      %lu entries, %lu tombstones; live %lu B, stale %lu B, free %lu B, erased pages %lu, GC %lu, seq %lu, bad %lu\n",
+  console_printf("log      %lu records (entries + audit), %lu tombstones; live %lu B, stale %lu B, free %lu B, erased pages %lu, GC %lu, seq %lu, bad %lu\n",
                  (unsigned long)v.records, (unsigned long)v.tombstones, (unsigned long)v.live_bytes,
                  (unsigned long)v.stale_bytes, (unsigned long)v.free_bytes, (unsigned long)v.erased_pages,
                  (unsigned long)v.gc_runs, (unsigned long)v.seq, (unsigned long)v.bad_records);
@@ -532,6 +553,31 @@ static void entry_stress(uint32_t n)
 }
 
 /* Development console for entries. Fields cannot contain spaces here. */
+/* audit [n]: the newest n records of the fill log; domains, titles and results, never a secret. */
+static void cmd_audit(int argc, char **argv)
+{
+  uint32_t last = audit_last();
+  if (vault_key() == NULL) {
+    console_puts("audit: vault locked\n");
+    return;
+  }
+  uint32_t n = argc > 1 ? (uint32_t)atoi(argv[1]) : 10u;
+  console_printf("audit: newest %lu\n", (unsigned long)last);
+  for (uint32_t no = last; no > 0u && last - no < n && last - no < AUDIT_SLOTS; no--) {
+    audit_rec_t r;
+    if (!audit_get(no, &r)) continue;
+    char types[3 * AUDIT_TYPES_MAX + 1u];
+    size_t tl = 0;
+    types[0] = '\0';
+    for (uint8_t i = 0; i < r.n && tl + 4u < sizeof(types); i++) {
+      tl += (size_t)snprintf(&types[tl], sizeof(types) - tl, "%s%u", i ? "," : "", r.types[i]);
+    }
+    console_printf("#%lu t=%lu%s %s reason=%u kind=%u step=%u types=[%s] done=0x%x site=%s title=%s note=%s\n",
+                   (unsigned long)r.no, (unsigned long)r.time, r.time_valid ? "" : "?", audit_result_name(r.result),
+                   r.reason, r.kind, r.step, types, r.done, r.domain, r.title, r.note);
+  }
+}
+
 static void cmd_entry(int argc, char **argv)
 {
   const char *sub = (argc > 1) ? argv[1] : "list";
@@ -577,35 +623,78 @@ static void cmd_entry(int argc, char **argv)
     }
     r = entry_field(id, FIELD_PASSWORD, b, ENTRY_FIELD_MAX, &lb);
     if (r == VLOG_OK && lb) console_printf("  password  (%u characters, not shown)\n", lb);
+    uint16_t lp = 0, lo = 0;      /* lengths only, never the values */
+    if (entry_field(id, FIELD_PW_NEW, b, ENTRY_FIELD_MAX, &lp) == VLOG_OK && lp)
+      console_printf("  new pw    pending, %u characters, not confirmed\n", lp);
+    if (entry_field(id, FIELD_PW_OLD, b, ENTRY_FIELD_MAX, &lo) == VLOG_OK && lo)
+      console_printf("  old pw    kept, %u characters\n", lo);
     crypto_wipe(b, sizeof(b));
     if (r != VLOG_OK) console_printf("  %s\n", vlog_result_name(r));
   } else if (strcmp(sub, "type") == 0 && argc > 2) {
-    /* entry type <id> [pass|user|login]: login = user TAB password ENTER */
+    /* entry type <id> [login|user|pass|code|name|address|<n>]: the manual-typing actions;
+     * <n> = action number from `entry actions <id>` */
     uint16_t id = (uint16_t)atoi(argv[2]);
     const char *what = (argc > 3) ? argv[3] : "pass";
-    static char out[2 * ENTRY_FIELD_MAX + 3];
-    size_t n = 0;
-    r = entry_field(id, FIELD_PASSWORD, b, ENTRY_FIELD_MAX, &lb);
-    if (r == VLOG_OK && strcmp(what, "pass") != 0) r = entry_field(id, FIELD_USER, a, ENTRY_FIELD_MAX, &la);
-    if (r == VLOG_OK) {
-      if (strcmp(what, "user") == 0 || strcmp(what, "login") == 0) {
-        memcpy(out, a, la);
-        n = la;
-      }
-      if (strcmp(what, "login") == 0) out[n++] = '\t';
-      if (strcmp(what, "user") != 0) {
-        memcpy(out + n, b, lb);
-        n += lb;
-      }
-      if (strcmp(what, "login") == 0) out[n++] = '\n';
-      size_t q = usb_kbd_type(out, n);
-      console_printf("typing %s of entry #%u: %s\n", what, id, q == n ? "queued" : "USB not ready / queue full");
+    autotype_action_t acts[AUTOTYPE_MAX_ACTIONS], a = { 0, 0 };
+    uint8_t na = autotype_actions(id, acts, AUTOTYPE_MAX_ACTIONS);
+    static const struct { const char *w; uint8_t kind; } map[] = {
+      { "login", AT_LOGIN }, { "user", AT_USER }, { "pass", AT_PASS }, { "code", AT_CODE },
+      { "name", AT_FULL_NAME }, { "address", AT_ADDRESS },
+    };
+    bool found = false;
+    if (what[0] >= '0' && what[0] <= '9') {
+      unsigned k = (unsigned)atoi(what);
+      if (k >= 1u && k <= na) { a = acts[k - 1u]; found = true; }
     } else {
-      console_printf("entry type: %s\n", vlog_result_name(r));
+      for (size_t i = 0; i < sizeof(map) / sizeof(map[0]) && !found; i++) {
+        if (strcmp(what, map[i].w) == 0) { a.kind = map[i].kind; found = true; }
+      }
+    }
+    static char out[AUTOTYPE_TEXT_MAX + 1u];
+    size_t n = 0;
+    uint32_t t = 0;
+    uint16_t ms;
+    bool valid = rtc_clock_get_unix(&t, &ms);
+    if (!found || !autotype_text(id, &a, t, valid, out, sizeof(out), &n)) {
+      console_printf("entry type: nothing to type (%s)\n", what);
+    } else {
+      size_t q = usb_kbd_type(out, n);
+      console_printf("typing %s of entry #%u: %s\n", autotype_label(&a), id, q == n ? "queued" : "USB not ready / queue full");
     }
     crypto_wipe(out, sizeof(out));
-    crypto_wipe(a, sizeof(a));
-    crypto_wipe(b, sizeof(b));
+  } else if (strcmp(sub, "actions") == 0 && argc > 2) {
+    uint16_t id = (uint16_t)atoi(argv[2]);
+    autotype_action_t acts[AUTOTYPE_MAX_ACTIONS];
+    uint8_t na = autotype_actions(id, acts, AUTOTYPE_MAX_ACTIONS);
+    for (uint8_t i = 0; i < na; i++) console_printf("  %u  %s\n", i + 1u, autotype_label(&acts[i]));
+    console_printf("%u actions for entry #%u (manual typing; values never printed)\n", na, id);
+  } else if (strcmp(sub, "exp") == 0 && argc > 3) {
+    /* entry exp <id> <unix> | +<days> | +<h>h | -<days> | off  (relative to the device clock) */
+    uint16_t id = (uint16_t)atoi(argv[2]);
+    const char *a3 = argv[3];
+    uint32_t now = 0;
+    uint16_t ms;
+    entry_field_desc_t fd = { FIELD_EXPIRES, 0, NULL };
+    uint8_t b[4];
+    if (strcmp(a3, "off") != 0) {
+      int64_t t;
+      if (a3[0] == '+' || a3[0] == '-') {
+        if (!rtc_clock_get_unix(&now, &ms)) { console_puts("clock not set\n"); return; }
+        long n = atol(a3);
+        size_t L = strlen(a3);
+        t = (int64_t)now + (int64_t)n * ((L > 1u && a3[L - 1u] == 'h') ? 3600 : 86400);
+      } else {
+        t = (int64_t)strtoul(a3, NULL, 10);
+      }
+      if (t < (int64_t)ENTRY_EXPIRES_MIN || t > (int64_t)ENTRY_EXPIRES_MAX) { console_puts("out of range 2000..2100\n"); return; }
+      uint32_t u = (uint32_t)t;
+      b[0] = (uint8_t)u; b[1] = (uint8_t)(u >> 8); b[2] = (uint8_t)(u >> 16); b[3] = (uint8_t)(u >> 24);
+      fd.len = 4;
+      fd.data = b;
+    }
+    r = entry_update(&id, 0, &fd, 1);
+    console_printf("entry exp: %s\n", vlog_result_name(r));
+    ui_refresh_entries();
   } else if (strcmp(sub, "del") == 0 && argc > 2) {
     r = vlog_delete((uint16_t)atoi(argv[2]));
     console_printf("entry del: %s\n", vlog_result_name(r));
@@ -614,8 +703,8 @@ static void cmd_entry(int argc, char **argv)
   } else if (strcmp(sub, "stress") == 0 && argc > 2) {
     entry_stress((uint32_t)atoi(argv[2]));
   } else if (strcmp(sub, "stats") != 0) {
-    console_puts("usage: entry [list | add <title> <user> <password> [url] | show <id> | type <id> [pass|user|login]"
-                 " | del <id> | stats | gc | stress <n>]\n");
+    console_puts("usage: entry [list | add <title> <user> <password> [url] | show <id> | type <id> [login|user|pass|code|name|address|<n>]"
+                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | del <id> | stats | gc | stress <n>]\n");
     return;
   }
   crypto_wipe(a, sizeof(a));
@@ -830,6 +919,22 @@ static void cmd_ui(int argc, char **argv)
   else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
   else if (strcmp(sub, "leds") == 0 && argc > 2) ui_set_leds(strcmp(argv[2], "off") != 0);
   else if (strcmp(sub, "sleep") == 0 && argc > 2) ui_set_sleep((uint16_t)atoi(argv[2]));
+  else if (strcmp(sub, "usblock") == 0 && argc > 2) ui_set_usb_lock(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "hostinfo") == 0 && argc > 2) ui_set_host_info(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "qr") == 0 && argc > 2) {        /* ui qr <id> = the entry's site as a QR code */
+    if (!ui_show_qr((uint16_t)atoi(argv[2]))) console_puts("locked, or the entry has no http(s) URL / too long\n");
+  }
+  else if (strcmp(sub, "host") == 0 && argc > 3) {     /* host status emulation: ui host <cpu> <ram> [code] */
+    ui_host_status((uint8_t)atoi(argv[2]), (uint8_t)atoi(argv[3]), argc > 4 ? (uint8_t)atoi(argv[4]) : 0u);
+  }
+  else if (strcmp(sub, "idle") == 0 && argc > 2) {
+    if (strcmp(argv[2], "now") == 0) ui_idle_now(); else ui_set_idle((uint16_t)atoi(argv[2]));
+  }
+  else if (strcmp(sub, "full") == 0 && argc > 2) {
+    uint8_t m = strcmp(argv[2], "normal") == 0 ? SETTINGS_FULL_NORMAL : strcmp(argv[2], "off") == 0 ? SETTINGS_FULL_OFF
+              : strcmp(argv[2], "rare") == 0 ? SETTINGS_FULL_RARE : 0xFFu;
+    if (!ui_set_full_refresh(m)) console_puts("ui full rare|normal|off\n");
+  }
   else if (strcmp(sub, "lock") == 0) ui_lock();
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
@@ -852,11 +957,14 @@ static void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | lock | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
-  console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, leds %s\n", ui_screen_name(),
-                 ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_leds() ? "on" : "off");
+  console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "
+                 "usb lock %s, host info %s\n",
+                 ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
+                 ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
+                 ui_host_info() ? "on" : "off");
   console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
                  vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
 }
@@ -954,6 +1062,70 @@ static void cmd_usb(int argc, char **argv)
                  (unsigned long)usb_cdc_dropped(USB_CDC_CONSOLE));
 }
 
+/* identity: profiles (title, kind, which fields are set; never values). */
+static void cmd_identity(int argc, char **argv)
+{
+  static const char *const names[] = { "given", "family", "full", "street", "city", "postal", "country",
+                                       "phone", "email", "birth", "id" };
+  (void)argc; (void)argv;
+  if (vault_key() == NULL) {
+    console_puts("vault locked\n");
+    return;
+  }
+  unsigned count = 0;
+  for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) {
+    uint8_t type = 0, kind = 0;
+    uint16_t l = 0;
+    char title[32], set[96];
+    uint32_t tags;
+    if (!vlog_exists(id, &type, NULL) || type != ENTRY_IDENTITY) continue;
+    if (entry_summary(id, &tags, title, sizeof(title) - 1u, &l) != VLOG_OK) l = 0;
+    title[l] = '\0';
+    (void)entry_field(id, FIELD_ID_PROFILE, &kind, 1, &l);
+    size_t n = 0;
+    set[0] = '\0';
+    for (uint8_t t = FIELD_ID_GIVEN; t <= FIELD_ID_NUMBER; t++) {
+      char v[ENTRY_FIELD_MAX];
+      uint16_t vl = 0;
+      if (entry_field(id, (entry_field_t)t, v, sizeof(v), &vl) == VLOG_OK && vl && n + 10u < sizeof(set)) {
+        n += (size_t)snprintf(set + n, sizeof(set) - n, "%s%s", n ? " " : "", names[t - FIELD_ID_GIVEN]);
+      }
+      crypto_wipe(v, sizeof(v));
+    }
+    console_printf("  #%-3u %-16s %-8s %s\n", id, title, kind == 1u ? "personal" : kind == 2u ? "work" : "?", set);
+    count++;
+  }
+  console_printf("%u identity profiles (values are never printed)\n", count);
+}
+
+/* pair [test]: encrypted link state (no keys); test = P-256 on the PKA self-test. */
+static void cmd_pair(int argc, char **argv)
+{
+  char line[96];
+  if (argc > 1 && strcmp(argv[1], "test") == 0) {
+    uint32_t t0 = HAL_GetTick();
+    bool ok = ecc_p256_selftest();
+    console_printf("p256     self-test %s (%lu ms: G check, point check, 2 key pairs, 2 ECDH)\n", ok ? "passed" : "FAILED",
+                   (unsigned long)(HAL_GetTick() - t0));
+  }
+  link_secure_status(line, sizeof(line));
+  console_printf("%s\n", line);
+}
+
+/* fill [stop]: state of the companion fill (no values); stop ends it. */
+static void cmd_fill(int argc, char **argv)
+{
+  char line[120];
+  if (argc > 1 && strcmp(argv[1], "stop") == 0) {
+    link_fill_cancel();
+  } else if (argc > 1) {
+    console_puts("usage: fill [stop]\n");
+    return;
+  }
+  link_fill_status(line, sizeof(line));
+  console_printf("%s\n", line);
+}
+
 /* type <text>: the raw rest of the line; \n \t \\ escapes. */
 static void cmd_type(int argc, char **argv)
 {
@@ -989,17 +1161,17 @@ static void cmd_msc(int argc, char **argv)
   } else if (strcmp(sub, "rw") == 0) {
     usb_msc_set_write_protect(false);
   } else if (strcmp(sub, "eject") == 0) {
-    usb_msc_set_present(false);
+    ramdisk_hide();
   } else if (strcmp(sub, "insert") == 0) {
-    usb_msc_set_present(true);
+    if (!ramdisk_show()) console_puts("vault is locked: the drive appears only while unlocked\n");
   } else if (argc > 1) {
     console_puts("usage: msc [ro|rw|eject|insert]\n");
     return;
   }
   msc_stats_t m;
   usb_msc_get_stats(&m);
-  console_printf("msc      medium %s, %s, RAM disk %u KB; commands %lu, read %lu, written %lu blocks, errors %lu, last op 0x%02X\n",
-                 usb_msc_present() ? "present" : "ejected", usb_msc_write_protected() ? "read-only" : "WRITABLE",
+  console_printf("msc      medium %s (%s), %s, RAM disk %u KB; commands %lu, read %lu, written %lu blocks, errors %lu, last op 0x%02X\n",
+                 usb_msc_present() ? "present" : "ejected", ramdisk_gate_state(), usb_msc_write_protected() ? "read-only" : "WRITABLE",
                  (unsigned)(RAMDISK_BLOCKS / 2u), (unsigned long)m.commands, (unsigned long)m.blocks_read,
                  (unsigned long)m.blocks_written, (unsigned long)m.errors, m.last_opcode);
 }
@@ -1027,32 +1199,44 @@ static const console_cmd_t commands[] = {
   { "help",  "this list",                                     cmd_help },
   { "info",  "firmware, UID, clock, display status",          cmd_info },
   { "btn",   "[timing|double|raw] buttons, gesture settings", cmd_btn },
+  { "time",  "[set <unix>|set YYYY-MM-DD HH:MM:SS] RTC (UTC)", cmd_time },
+  { "epd",   "full|fast|pattern|clear|restore|lut|auto|init|sleep", display_cmd_epd },
+#if INKVAULT_CCID
+  { "ccid",  "[status|pub|selftest|gen|pinreset|apdu <hex>] smart card", ccid_cmd },
+#endif
+#if INKVAULT_GAMES
+  { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
+#endif
+  { "selftest", "crypto known-answer tests",                 cmd_selftest },
+#if INKVAULT_DEV_COMMANDS   /* development only: emulate buttons, read/type secrets, change the vault; never in the demo build */
   { "press", "<1-4> emulate a click",                         cmd_press },
   { "long",  "<1-4> [ms] emulate a long press",               cmd_long },
   { "double","<1-4> emulate a double click",                  cmd_double },
   { "chord", "<a> <b> [ms] emulate a two-button chord",       cmd_chord },
   { "led",   "[red|blue|all <mode>|flash [n]] status LEDs",   cmd_led },
-  { "time",  "[set <unix>|set YYYY-MM-DD HH:MM:SS] RTC (UTC)", cmd_time },
-  { "epd",   "full|fast|pattern|clear|restore|lut|auto|init|sleep", display_cmd_epd },
   { "rot",   "<0-3> [m] screen rotation, m = mirror",         display_cmd_rot },
   { "fb",    "dump the frame buffers (dev: tools/fb_png.py)", display_cmd_fb },
   { "usb",   "[start|stop] USB device status",               cmd_usb },
   { "type",  "<text> type on the host via USB keyboard (US)",  cmd_type },
+  { "fill",  "[stop] companion fill state (link v4 FILL)",     cmd_fill },
+  { "pair",  "[test] encrypted link state / P-256 self-test",  cmd_pair },
+  { "identity", "identity profiles (fields set, no values)",     cmd_identity },
   { "msc",   "[ro|rw|eject|insert] USB drive (RAM disk)",     cmd_msc },
   { "kbd",   "[delay|gap|settle <ms>|abort] keyboard typing",   cmd_kbd },
-  { "selftest", "crypto known-answer tests",                 cmd_selftest },
   { "rng",   "[n] n random bytes (hex, test only)",            cmd_rng },
   { "icache","[on|off] instruction cache (debug)",            cmd_icache },
   { "vault", "[create|unlock <PIN>|lock|pin <NEW>|wipe yes]",   cmd_vault },
   { "totp",  "[list|add <title> <base32> ...|test] TOTP codes", cmd_totp },
   { "entry", "[list|add|show|type|del|stats|gc|stress] entries", cmd_entry },
+  { "audit", "[n] newest audit records (no secrets)",       cmd_audit },
   { "backup","[status|words|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz|autolock|leds|lock|refresh|open|grid|anim] UI", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|open|grid|anim] UI", cmd_ui },
   { "sleep", "[now] standby status / sleep now (BTN4 wakes)",   cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
+#endif
 };
 
 /* ------------------------------------------------------------------ */
@@ -1092,7 +1276,7 @@ void app_run(void)
     print_time();
   }
 
-  /* Crypto known-answer tests (VAULT_DESIGN.md §6): a failure will block unlock. */
+  /* Crypto known-answer tests: a failure will block unlock. */
   st.crypto_ok = crypto_selftest(false) && otp_selftest(false);
   console_printf("[crypto] self-test %s\n", st.crypto_ok ? "passed" : "FAILED (run 'selftest')");
   vault_init(st.crypto_ok);
@@ -1100,10 +1284,13 @@ void app_run(void)
 
   leds_init();
 
-  /* USB: HID keyboard + CDC; the console is mirrored on the CDC port. */
+  /* USB: HID keyboard + CDC; development builds mirror the console on a second CDC port
+   * (the demo build has no USB console at all). */
+#if INKVAULT_USB_CONSOLE
   console_set_aux(usb_cdc_console_read, usb_cdc_console_write);
-  usb_msc_set_disk(ramdisk_init());       /* read-only by default */
-  usb_msc_set_present(true);
+#endif
+  usb_msc_set_disk(ramdisk_init());       /* read-only by default; medium only while unlocked */
+  usb_msc_set_present(false);
   console_printf("[usb] %s\n", usb_start() ? "started" : "START FAILED");
 
   buttons_init();
@@ -1126,6 +1313,7 @@ void app_run(void)
     leds_poll();
     usb_poll();
     link_poll();
+    ramdisk_gate_poll();
     uint32_t dt = DWT->CYCCNT - t0;
     if (st.loop_reset) {
       st.loop_reset = false;

@@ -22,6 +22,8 @@
 #define FULL_EVERY_N_PARTIAL   50u
 /* FULL refresh once the user has been idle this long after partials. */
 #define FULL_AFTER_IDLE_MS     (2u * 60u * 1000u)
+/* The count-based cleanup waits until the user paused this long. */
+#define CLEANUP_PAUSE_MS       5000u
 /* Give up on the display after this many consecutive errors ('epd init'). */
 #define EPD_MAX_ERRORS         3u
 
@@ -123,8 +125,12 @@ static struct {
   disp_screen_t screen;
   bool dirty;
   bool want_full;
+  const char *full_cause;       /* why the next FULL refresh happens (logged) */
+  uint8_t clean_phase;          /* fast B/W cleanup: 1 = inverted partial next, 2 = normal partial next */
   bool epd_ok;
-  bool auto_full;               /* idle / count based FULL refresh enabled */
+  bool auto_full;               /* idle / count based FULL refresh enabled (console `epd auto`) */
+  uint16_t full_every;          /* FULL after this many partials (settings: full refresh mode) */
+  uint32_t full_idle_ms;        /* ... or after this long idle; 0 = never */
   uint32_t epd_errors;          /* consecutive display errors */
   uint32_t full_count;
   uint32_t partial_count;
@@ -170,6 +176,7 @@ static void restore_stop(const char *why)
   d.screen = DISP_UI;
   d.dirty = true;
   d.want_full = true;
+  d.full_cause = "restore finished";
 }
 
 /* Called when the panel is idle: queue the next solid colour. */
@@ -188,6 +195,7 @@ static void restore_service(void)
                  (unsigned long)(d.restore_duration_ms / 60000u));
   d.dirty = true;
   d.want_full = true;
+  d.full_cause = "panel restore";
 }
 
 /* The driver re-initialises the controller on the next refresh after an
@@ -202,6 +210,7 @@ static void epd_failed(epd_status_t err)
   } else {
     d.dirty = true;
     d.want_full = true;
+    d.full_cause = "error retry";
   }
 }
 
@@ -240,26 +249,39 @@ void display_poll(void)
     restore_service();
   }
 
-  /* Ghosting cleanup: FULL after many partials or after idle time. */
+  /* Ghosting cleanup, never in the middle of a user action:
+   * - after full_idle_ms without input: a real FULL (nobody is waiting for the screen);
+   * - after full_every partials: a fast B/W cleanup (inverted + normal partial, ~1.6 s instead of the
+   *   ~21 s three-colour FULL), only once the user has paused for CLEANUP_PAUSE_MS. */
   if (!d.restore_active && d.auto_full && d.partial_since_full > 0u && !d.dirty &&
-      ((now - d.last_activity_ms) >= FULL_AFTER_IDLE_MS)) {
-    console_puts("[epd] idle cleanup\n");
+      d.full_idle_ms != 0u && ((now - d.last_activity_ms) >= d.full_idle_ms)) {
     d.dirty = true;
     d.want_full = true;
+    d.full_cause = "idle cleanup";
+  }
+  if (!d.restore_active && d.auto_full && d.full_every != 0u && d.partial_since_full >= d.full_every && !d.dirty &&
+      d.clean_phase == 0u && (now - d.last_activity_ms) >= CLEANUP_PAUSE_MS) {
+    console_printf("[epd] fast cleanup after %lu partials\n", (unsigned long)d.partial_since_full);
+    d.clean_phase = 1;
+    d.dirty = true;
   }
 
   if (!d.dirty || (now - d.last_refresh_start) < REFRESH_COOLDOWN_MS) {
     return;
   }
-  if (d.auto_full && d.partial_since_full >= FULL_EVERY_N_PARTIAL) {
-    d.want_full = true;
-  }
-
   if (d.screen == DISP_UI && renderer != NULL && renderer_wants_full != NULL && renderer_wants_full()) {
-    d.want_full = true;                 /* screens with red accents (lock, warnings) */
+    d.want_full = true;                 /* boot, lock, sleep, warnings (the UI asks only there) */
+    d.full_cause = "screen";
   }
   epd_refresh_t mode = d.want_full ? EPD_REFRESH_FULL : EPD_REFRESH_PARTIAL;
+  if (mode == EPD_REFRESH_FULL) {
+    console_printf("[epd] FULL refresh: %s\n", d.full_cause ? d.full_cause : "request");
+    d.clean_phase = 0;
+  }
   render(mode == EPD_REFRESH_FULL);
+  if (d.clean_phase == 1u) {            /* fast cleanup, first pass: every pixel flips */
+    for (size_t i = 0; i < sizeof(fb_bw); i++) fb_bw[i] = (uint8_t)~fb_bw[i];
+  }
   epd_status_t r = epd_refresh_start(fb_bw, fb_red, mode);
   if (r != EPD_OK) {
     epd_failed(r);
@@ -269,6 +291,14 @@ void display_poll(void)
   d.partial_since_full = (mode == EPD_REFRESH_FULL) ? 0u : d.partial_since_full + 1u;
   d.dirty = false;
   d.want_full = false;
+  d.full_cause = NULL;
+  if (d.clean_phase == 1u) {
+    d.clean_phase = 2u;                 /* second pass: the real picture */
+    d.dirty = true;
+  } else if (d.clean_phase == 2u) {
+    d.clean_phase = 0;
+    d.partial_since_full = 0;           /* the count restarts after a cleanup */
+  }
   d.last_refresh_start = now;
   d.was_busy = true;
 }
@@ -278,7 +308,15 @@ void display_request(bool full)
   d.dirty = true;
   if (full) {
     d.want_full = true;
+    if (!d.full_cause) d.full_cause = "request";
   }
+  d.last_activity_ms = HAL_GetTick();
+}
+
+void display_request_clean(void)
+{
+  d.dirty = true;
+  if (d.clean_phase == 0u) d.clean_phase = 1;
   d.last_activity_ms = HAL_GetTick();
 }
 
@@ -368,6 +406,8 @@ void display_init(void)
 {
   memset(&d, 0, sizeof(d));
   d.auto_full = true;
+  d.full_every = FULL_EVERY_N_PARTIAL;
+  d.full_idle_ms = FULL_AFTER_IDLE_MS;
   gfx_init(fb_bw, fb_red);
   gfx_set_rotation(DEFAULT_ROTATION);
   epd_status_t r = epd_init();
@@ -376,6 +416,15 @@ void display_init(void)
                  epd_busy_pin() ? "high" : "low");
   d.screen = DISP_UI;
   display_request(true);
+}
+
+void display_set_full_mode(uint8_t mode)
+{
+  switch (mode) {
+    case 1u:  d.full_every = FULL_EVERY_N_PARTIAL; d.full_idle_ms = FULL_AFTER_IDLE_MS; break;    /* normal */
+    case 2u:  d.full_every = 0u; d.full_idle_ms = 0u; break;                                       /* off */
+    default:  d.full_every = 200u; d.full_idle_ms = 10u * 60u * 1000u; break;                      /* rare */
+  }
 }
 
 void display_set_renderer(display_render_fn render_fn, display_full_fn wants_full)
@@ -425,6 +474,8 @@ void display_print_info(void)
                  (unsigned long)d.partial_count, (unsigned long)d.partial_since_full,
                  (unsigned long)epd_last_refresh_ms(), d.auto_full ? "on" : "off");
   console_printf("epd spi  %s\n", epd_dma_enabled() ? "LPDMA1 CH0" : "blocking (DMA channel has a HW trigger set in CubeMX2)");
+  console_printf("epd full cleanup after %u partials / %lu s idle (0 = never; settings: full refresh)\n", d.full_every,
+                 (unsigned long)(d.full_idle_ms / 1000u));
 }
 
 /* fb: dump the current frame buffers as hex (development: lets the host

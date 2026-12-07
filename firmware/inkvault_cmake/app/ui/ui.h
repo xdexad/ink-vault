@@ -23,11 +23,24 @@ int16_t ui_tz(void);
 void ui_set_autolock(uint16_t seconds);   /* rounded down to 0/30/60/120/300/600 */
 uint16_t ui_autolock(void);
 void ui_set_leds(bool on);
+/* e-paper full-refresh mode (SETTINGS_FULL_RARE / NORMAL / OFF), stored. */
+bool ui_set_full_refresh(uint8_t mode);
+uint8_t ui_full_refresh(void);
 bool ui_leds(void);
 /* Console: go to sleep (Standby) as soon as allowed, without the timeout. */
 void ui_sleep_now(void);
 uint16_t ui_sleep_timeout(void);          /* seconds, 0 = off */
 void ui_set_sleep(uint16_t seconds);      /* rounded down to 0/60/120/300/600 */
+void ui_idle_now(void);                   /* idle screen at the next tick (console test) */
+uint16_t ui_idle_timeout(void);           /* idle screen, seconds, 0 = off */
+void ui_set_idle(uint16_t seconds);       /* rounded down to 0/60/120/300/600 */
+void ui_set_usb_lock(bool on);            /* lock when the USB host goes away */
+bool ui_usb_lock(void);
+void ui_set_host_info(bool on);           /* host status on the idle screen */
+bool ui_host_info(void);
+void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code);   /* from HOST_STATUS (0 = no code) */
+bool ui_show_qr(uint16_t id);             /* the entry's site URL as a QR code (console test) */
+bool ui_host_numbers(uint8_t *cpu, uint8_t *ram);   /* fresh host CPU / RAM for the list status bar */
 /* Lock now (wipes the key, shows the lock screen). */
 void ui_lock(void);
 /* Name of the current screen (console). */
@@ -67,6 +80,42 @@ void ui_link_progress(const char *what, uint8_t percent);
 /* Short message after a companion transfer (backup sent, restored); the
  * entry list is re-read. Ignored while something is being entered. */
 void ui_link_notice(const char *m1, const char *m2);
+/* FILL screens (app/link/link_fill.c). fill_ask: request / entry pick
+ * (n > 1: B2 next, B3 prev) / fill form, with the site, candidate titles + user
+ * names, the field types and the link state ("PLAIN" / "SECURE 48"); choice: the
+ * selected candidate. blocked / no_entry: refusals the owner acknowledges (any
+ * key). fill: typing progress (bit i of done = field i typed, typing = the field
+ * being typed or -1), B1 stops it; stopped: B1 pressed or the screen left.
+ * fill_done: the fill ended (why, typed fields, a field stopped inside with its
+ * character counts) — closes itself after 8 s. pair: the SAS for link pairing.
+ * tick: countdown redraws (from ui_tick). */
+bool ui_link_fill_ask(bool form, const char *site, const char *const *titles, const char *const *users, uint8_t n,
+                      const uint8_t *types, uint8_t ntypes, const char *link);
+uint8_t ui_link_choice(void);
+bool ui_link_blocked(const char *looks, const char *site);
+bool ui_link_no_entry(const char *site, bool profile);
+void ui_link_fill(const char *site, const char *entry, const uint8_t *types, uint8_t n, uint32_t done, int8_t typing);
+bool ui_link_stopped(void);
+void ui_link_fill_done(const char *why, uint32_t done, int8_t partial, uint16_t chars_typed, uint16_t chars_total);
+bool ui_link_pair(const char *sas);
+void ui_link_tick(void);
+/* Flow grant: flow(max_steps, ttl_s) before fill_ask (0 = an ordinary fill); fill_step: the step strip
+ * on the typing screen; moved: the sign-in moved to another host, a new confirmation is needed. */
+void ui_link_flow(uint8_t max_steps, uint8_t ttl_s);
+void ui_link_fill_step(uint8_t step, uint8_t max_steps);
+bool ui_link_moved(const char *from, const char *to);
+/* Change password: ask whether the site accepted the new password; answer +1 save, -1 keep old, 0 waiting,
+ * -2 the screen is gone (locked) — then nothing is decided, the pending password stays in the entry. */
+bool ui_link_newpw(const char *site, const char *entry);
+/* Change password, set before ui_link_fill_ask: 0 login, 1 change password, 2 change with the same pending password. */
+void ui_link_fill_change(uint8_t change);
+void ui_link_fill_card(bool card);        /* the next fill ask is a card request */
+int ui_link_newpw_answer(void);
+void ui_link_newpw_close(const char *m1, const char *m2);
+/* Close the request screen with a three-line message (fill summary). */
+void ui_link_done3(const char *m1, const char *m2, const char *m3, bool to_list);
+/* Status-bar mark: 0 no agent, 1 agent on the plain link, 2 encrypted (paired). */
+void ui_set_agent(uint8_t level);
 
 /* Development: current Grid PIN layout (same as on screen), "" if not on the PIN screen. */
 void ui_debug_grid(char out[17]);
