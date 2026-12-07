@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "app": { "kind": "browser", "name": "Firefox", "url": "https://eshop.localhost/checkout", "domain": "eshop.localhost" },
+  "page": { "kind": "identity_form", "looks_like": null, "phishing": { "risk": "low" } },
+  "profile": "personal",
+  "fields": [
+    { "id": "name", "type": "full_name", "label": "Meno a priezvisko", "after": "tab" },
+    { "id": "street", "type": "street", "label": "Ulica", "after": "tab" },
+    { "id": "city", "type": "city", "label": "Mesto", "after": "tab" },
+    { "id": "zip", "type": "postal_code", "label": "PSČ", "after": "tab" },
+    { "id": "phone", "type": "phone", "label": "Telefón", "after": "none" }
+  ]
+}

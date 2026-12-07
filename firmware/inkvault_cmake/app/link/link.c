@@ -1,4 +1,4 @@
-/* Companion link protocol, see link.h and firmware/LINK_PROTOCOL.md. */
+/* Companion link protocol, see link.h. */
 #include "link.h"
 #include "power.h"
 
@@ -7,12 +7,30 @@
 #include "boot_dfu.h"
 #include "crypto.h"
 #include "cobs.h"
+#include "link_fill.h"
+#include "link_secure.h"
+
+/* Encrypted link: 1 = pairing + SECURE active (CMake option INKVAULT_SECURE_LINK, default off
+ * until it is board-tested). Off: the plain link without pairing. */
+#ifndef INKVAULT_SECURE_LINK
+#define INKVAULT_SECURE_LINK 0
+#endif
+#ifndef INKVAULT_FLOW_GRANT
+#define INKVAULT_FLOW_GRANT 0
+#endif
+#ifndef INKVAULT_NEW_PASSWORD
+#define INKVAULT_NEW_PASSWORD 0
+#endif
+#ifndef INKVAULT_AUDIT
+#define INKVAULT_AUDIT 0
+#endif
 #include "link_vault.h"
 #include "vault.h"
 #include "version.h"
 #include "main.h"
 #include "rtc_clock.h"
 #include "usb.h"
+#include "ui.h"
 
 #define HDR_LEN      4u                                   /* cmd, seq, len16 */
 #define FRAME_MAX    (HDR_LEN + LINK_MAX_PAYLOAD + 2u)    /* request: + CRC */
@@ -54,15 +72,31 @@ static void respond(uint8_t cmd, uint8_t seq, uint8_t status, const uint8_t *dat
   }
 }
 
-static void cmd_get_info(uint8_t seq)
+static uint16_t get_info(uint8_t *d)
 {
-  uint8_t d[1 + 3 + 2 + 12 + 24];
   const uint32_t *uid = (const uint32_t *)UID_BASE;
   uint16_t flags = 0;
   if (rtc_clock_is_set()) flags |= 1u << 0;
   if (vault_state() != VAULT_NONE) flags |= 1u << 1;
   if (vault_state() == VAULT_UNLOCKED) flags |= 1u << 2;
   if (link_vault_session()) flags |= 1u << 5;
+  if (link_fill_active()) flags |= 1u << 6;
+#if INKVAULT_SECURE_LINK
+  if (link_secure_paired()) flags |= 1u << 7;
+  if (link_secure_required()) flags |= 1u << 8;     /* plain FILL / vault refused after a pairing */
+#endif
+  /* capabilities of this build, for the host: bits 9..12 */
+  if (INKVAULT_SECURE_LINK) flags |= 1u << 9;     /* pairing + SECURE */
+  if (INKVAULT_FLOW_GRANT) flags |= 1u << 10;     /* flow grant: FILL_STEP / flow bytes */
+  if (INKVAULT_NEW_PASSWORD) flags |= 1u << 11;   /* change password: new_password */
+  if (INKVAULT_AUDIT) flags |= 1u << 12;          /* audit log: AUDIT_READ */
+#if defined(INKVAULT_DEV_COMMANDS) && INKVAULT_DEV_COMMANDS
+  /* bit 13 "pin_off" (warning banner in the desktop app): development build — the UART console can unlock the vault and
+   * emulate buttons, so the PIN is not only entered on the device. Never set in the demo build. */
+  flags |= 1u << 13;
+#endif
+  flags |= 1u << 14;                                 /* entry expiry (tag 13, FILL_OK exp_days) */
+  flags |= 1u << 15;                                 /* host status: HOST_STATUS 0x29 */
   if (usb_msc_present()) flags |= 1u << 3;
   if (!usb_msc_write_protected()) flags |= 1u << 4;
   size_t n = 0;
@@ -76,78 +110,168 @@ static void cmd_get_info(uint8_t seq)
     put32(&d[n], uid[w]);
     n += 4;
   }
+#if INKVAULT_DEMO_BUILD
+  static const char name[] = "InkVault demo";
+#else
   static const char name[] = "InkVault test firmware";
+#endif
   memcpy(&d[n], name, sizeof(name) - 1u);
   n += sizeof(name) - 1u;
-  respond(LINK_CMD_GET_INFO | 0x80u, seq, LINK_OK, d, (uint16_t)n);
+  return (uint16_t)n;
+}
+
+#if INKVAULT_SECURE_LINK
+/* Once a computer was paired since boot, everything except these plain commands
+ * must come inside SECURE; POLL / CANCEL plain only for a pairing in progress. */
+static bool plain_allowed(uint8_t cmd)
+{
+  switch (cmd) {
+    case LINK_CMD_PING: case LINK_CMD_GET_INFO: case LINK_CMD_GET_TIME: case LINK_CMD_LOCK:
+    case LINK_CMD_PAIR_COMMIT: case LINK_CMD_PAIR_REVEAL: case LINK_CMD_SETTINGS_GET:
+    case LINK_CMD_HOST_STATUS:                           /* numbers and fixed codes only */
+      return true;
+    case LINK_CMD_POLL:
+      return link_secure_pairing() || link_secure_pair_poll_due();   /* the pairing's own outcome */
+    case LINK_CMD_CANCEL:
+      return link_secure_pairing();
+    default:
+      return false;
+  }
+}
+#endif
+
+/* Host status: link_vault.c has the real one; this weak fallback keeps builds without it (the fuzz
+ * harness stubs link_vault) linking: the command is then unknown. */
+__attribute__((weak)) uint8_t link_vault_host_status(const uint8_t *p, uint16_t len)
+{
+  (void)p; (void)len;
+  return LINK_ERR_UNKNOWN;
+}
+
+/* One request -> status + response data (out, at most max bytes). Used for plain
+ * requests and for the inner request of a SECURE frame. */
+static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *out, uint16_t *olen, uint16_t max)
+{
+  uint8_t st = LINK_OK;
+  *olen = 0;
+  switch (cmd) {
+    case LINK_CMD_PING:
+      if (plen > max) return LINK_ERR_LENGTH;
+      memcpy(out, p, plen);
+      *olen = plen;
+      return LINK_OK;
+    case LINK_CMD_GET_INFO:
+      *olen = get_info(out);
+      return LINK_OK;
+    case LINK_CMD_GET_TIME: {
+      uint32_t t = 0;
+      uint16_t ms = 0;
+      out[0] = rtc_clock_get_unix(&t, &ms) ? 1u : 0u;
+      put32(&out[1], t);
+      put16(&out[5], ms);
+      *olen = 7;
+      return LINK_OK;
+    }
+    case LINK_CMD_SET_TIME:
+      /* large changes of a set clock need a confirmation (TOTP depends on it) */
+      if (plen != 4u) return LINK_ERR_LENGTH;
+      if (get32(p) < 946684800uL || get32(p) > 4102444799uL) return LINK_ERR_VALUE;
+      if (!link_vault_time_check(get32(p), &st)) return st;
+      return rtc_clock_set_unix(get32(p)) ? LINK_OK : LINK_ERR_VALUE;
+    case LINK_CMD_ENTER_DFU:
+#if INKVAULT_DFU_ENTRY
+      /* The owner confirms "UPDATE FIRMWARE?" on the device (hold B4), then the
+       * device reboots into the ROM USB DFU bootloader (link_poll). */
+      if (!boot_dfu_possible()) return LINK_ERR_DENIED;
+      link_fill_release_poll();
+      return link_vault_dfu_ask();
+#else
+      return LINK_ERR_DENIED;
+#endif
+#if INKVAULT_SECURE_LINK
+    case LINK_CMD_PAIR_COMMIT:
+      link_fill_release_poll();
+      return link_secure_commit(p, plen, out, olen);
+    case LINK_CMD_PAIR_REVEAL:
+      link_fill_release_poll();                          /* its POLL goes to link_vault */
+      return link_secure_reveal(p, plen);
+    case LINK_CMD_SECURE:
+      return LINK_ERR_UNKNOWN;                           /* never nested */
+#endif
+    case LINK_CMD_HOST_STATUS:                           /* host status: never touches a fill's POLL */
+      return link_vault_host_status(p, plen);
+    default:
+#if INKVAULT_SECURE_LINK
+      link_vault_set_out_max(max);
+#else
+      (void)max;
+#endif
+      if ((cmd == LINK_CMD_POLL && link_fill_owns_poll()) ||
+          (cmd >= LINK_CMD_FILL_BEGIN && cmd <= LINK_CMD_FILL_END) || cmd == LINK_CMD_FILL_CONTINUE ||
+          cmd == LINK_CMD_FILL_STEP) {
+        st = link_fill_cmd(cmd, p, plen, out, olen);
+      } else {
+        if (cmd != LINK_CMD_POLL) link_fill_release_poll();   /* its outcome replaces the fill's */
+        st = link_vault_cmd(cmd, p, plen, out, olen);
+        if (cmd == LINK_CMD_CANCEL) link_fill_cancel();
+      }
+#if INKVAULT_SECURE_LINK
+      link_vault_set_out_max(0);
+#endif
+      return st;
+  }
 }
 
 static void dispatch(const uint8_t *f, uint16_t plen)
 {
+  static uint8_t out[LINK_MAX_PAYLOAD];
   uint8_t cmd = f[0], seq = f[1];
   const uint8_t *p = &f[HDR_LEN];
   uint8_t rcmd = (uint8_t)(cmd | 0x80u);
-  uint8_t st = LINK_OK;
+  uint16_t olen = 0;
 
-  switch (cmd) {
-    case LINK_CMD_PING:
-      respond(rcmd, seq, LINK_OK, p, plen);
-      break;
-    case LINK_CMD_GET_INFO:
-      cmd_get_info(seq);
-      break;
-    case LINK_CMD_GET_TIME: {
-      uint8_t d[7] = { 0 };
-      uint32_t t = 0;
-      uint16_t ms = 0;
-      d[0] = rtc_clock_get_unix(&t, &ms) ? 1u : 0u;
-      put32(&d[1], t);
-      put16(&d[5], ms);
-      respond(rcmd, seq, LINK_OK, d, sizeof(d));
-      break;
+#if INKVAULT_SECURE_LINK
+  static uint8_t inner[LINK_MAX_PAYLOAD], sealed[LINK_MAX_PAYLOAD];
+  if (cmd == LINK_CMD_SECURE) {
+    uint8_t icmd = 0;
+    uint16_t ilen = 0, slen = 0;
+    uint32_t ctr = 0;
+    uint8_t st = link_secure_open(seq, p, plen, &icmd, inner, &ilen, &ctr);
+    if (st != LINK_OK) {
+      respond(rcmd, seq, st, NULL, 0);
+      return;
     }
-    case LINK_CMD_SET_TIME:
-      /* large changes of a set clock need a confirmation (TOTP depends on it) */
-      if (plen != 4u) {
-        respond(rcmd, seq, LINK_ERR_LENGTH, NULL, 0);
-      } else if (get32(p) < 946684800uL || get32(p) > 4102444799uL) {
-        respond(rcmd, seq, LINK_ERR_VALUE, NULL, 0);
-      } else if (!link_vault_time_check(get32(p), &st)) {
-        respond(rcmd, seq, st, NULL, 0);
-      } else if (!rtc_clock_set_unix(get32(p))) {
-        respond(rcmd, seq, LINK_ERR_VALUE, NULL, 0);
-      } else {
-        respond(rcmd, seq, LINK_OK, NULL, 0);
-      }
-      break;
-    case LINK_CMD_ENTER_DFU:
-#if INKVAULT_DFU_ENTRY
-      /* TODO(security): release builds need a physical confirmation here. */
-      if (!boot_dfu_possible()) {
-        respond(rcmd, seq, LINK_ERR_DENIED, NULL, 0);
-      } else {
-        respond(rcmd, seq, LINK_OK, NULL, 0);
-        dfu_at_ms = HAL_GetTick() + 200u;   /* let the response reach the host */
-        if (dfu_at_ms == 0u) dfu_at_ms = 1u;
-      }
-#else
-      respond(rcmd, seq, LINK_ERR_DENIED, NULL, 0);
-#endif
-      break;
-    default: {
-      static uint8_t out[LINK_MAX_PAYLOAD];
-      uint16_t olen = 0;
-      st = link_vault_cmd(cmd, p, plen, out, &olen);
-      respond(rcmd, seq, st, out, olen);
-      crypto_wipe(out, sizeof(out));
-      break;
+    /* inner response: status + data, sealed into counter + ciphertext + tag */
+    uint16_t max = (uint16_t)(LINK_MAX_PAYLOAD - LINK_SECURE_OVERHEAD);
+    st = (icmd == LINK_CMD_PAIR_COMMIT || icmd == LINK_CMD_PAIR_REVEAL) ? LINK_ERR_UNKNOWN
+                                                                         : execute(icmd, inner, ilen, out, &olen, max);
+    if (olen > max) { olen = 0; st = LINK_ERR_LENGTH; }
+    if (link_secure_seal(seq, ctr, st, out, olen, sealed, &slen)) {
+      respond(rcmd, seq, LINK_OK, sealed, slen);
+    } else {
+      respond(rcmd, seq, LINK_ERR_DEVICE, NULL, 0);
     }
+    crypto_wipe(inner, sizeof(inner));
+    crypto_wipe(out, sizeof(out));
+    crypto_wipe(sealed, sizeof(sealed));
+    return;
   }
+  if (link_secure_required() && !plain_allowed(cmd)) {
+    respond(rcmd, seq, LINK_ERR_NOT_PAIRED, NULL, 0);   /* status 17: use the encrypted link */
+    return;
+  }
+#endif
+  uint8_t st = execute(cmd, p, plen, out, &olen, LINK_MAX_PAYLOAD);
+#if INKVAULT_SECURE_LINK
+  if (cmd == LINK_CMD_POLL && link_secure_pair_poll_due()) link_secure_pair_poll_done();   /* once */
+#endif
+  respond(rcmd, seq, st, out, olen);
+  crypto_wipe(out, sizeof(out));
 }
 
 static void handle_frame(void)
 {
-  size_t n = cobs_decode(rx_enc, rx_len, frame);
+  size_t n = cobs_decode_max(rx_enc, rx_len, frame, sizeof(frame));   /* bounded decode of received frames */
   if (n == (size_t)-1 || n < HDR_LEN + 2u || n > FRAME_MAX) {
     stats.frames_bad++;
     respond(LINK_RSP_BAD_FRAME, 0, LINK_ERR_FRAME, NULL, 0);
@@ -161,13 +285,26 @@ static void handle_frame(void)
     return;
   }
   stats.frames_ok++;
-  power_note_activity();
+  if (frame[0] != LINK_CMD_HOST_STATUS) power_note_activity();   /* a host status packet is not activity */
   dispatch(frame, plen);
 }
 
 void link_poll(void)
 {
+#if INKVAULT_SECURE_LINK
+  ui_set_agent(usb_cdc_connected(USB_CDC_LINK) ? (link_secure_paired() ? 2u : 1u) : 0u);   /* status bar: plain / encrypted link */
+#else
+  ui_set_agent(usb_cdc_connected(USB_CDC_LINK) ? 1u : 0u);                                  /* status bar: host connected */
+#endif
   link_vault_poll();
+  link_fill_poll();
+#if INKVAULT_SECURE_LINK
+  link_secure_poll();
+#endif
+  if (link_vault_take_dfu()) {                           /* allowed on the device: reboot after the POLL answer */
+    dfu_at_ms = HAL_GetTick() + 300u;
+    if (dfu_at_ms == 0u) dfu_at_ms = 1u;
+  }
   if (dfu_at_ms != 0u && (int32_t)(HAL_GetTick() - dfu_at_ms) >= 0) {
     boot_enter_dfu();
     dfu_at_ms = 0;   /* only reached if not possible */

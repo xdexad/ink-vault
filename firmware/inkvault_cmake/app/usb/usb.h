@@ -7,6 +7,9 @@
 #include "usb_core.h"
 #include "usb_kbd.h"
 #include "usb_msc.h"
+#if INKVAULT_CCID
+#include "ccid_usb.h"
+#endif
 
 /* Call from the main loop. */
 static inline void usb_poll(void)
@@ -14,6 +17,9 @@ static inline void usb_poll(void)
   usb_kbd_poll();
   usb_cdc_poll();
   usb_msc_poll();
+#if INKVAULT_CCID
+  ccid_usb_poll();
+#endif
 }
 
 #endif /* USB_H */

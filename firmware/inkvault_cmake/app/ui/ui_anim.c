@@ -1,4 +1,4 @@
-/* Animation player for Vix (IVA1 assets of the design pack).
+/* Animation player for Vix (IVA1 assets of the graphics pack).
  *
  * One animated sprite per screen. The screen's render function calls
  * ui_anim_sprite(); the first call after a screen change registers the

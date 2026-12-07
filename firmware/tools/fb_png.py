@@ -6,7 +6,7 @@ the portrait screen (rotation 3) like the panel would show it after a FULL
 refresh (red visible). Uses the ST-LINK UART (the USB console drops data
 when its 2 KB buffer is full).
 
-  fb_png.py out.png [--port /dev/ttyACM0] [--scale 3] [--cmd "press 4"]...
+  fb_png.py out.png [--port <ST-LINK VCP, found by id>] [--scale 3] [--cmd "press 4"]...
 
 --cmd sends console commands first (e.g. emulated buttons), --wait seconds
 after them so the UI can redraw.
@@ -16,6 +16,8 @@ import sys
 import time
 
 import serial
+
+import board_lock  # noqa: E402  (firmware/tools/board_lock.py)
 from PIL import Image
 
 W, H = 128, 296
@@ -70,12 +72,13 @@ def render(bw, red, scale):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--port", default="/dev/ttyACM0")
+    ap.add_argument("--port", default=None)  # None: the ST-LINK console port (board_lock.console_port)
     ap.add_argument("--scale", type=int, default=3)
     ap.add_argument("--cmd", action="append", default=[])
     ap.add_argument("--wait", type=float, default=0.5)
     a = ap.parse_args()
-    bw, red = read_fb(a.port, a.cmd, a.wait)
+    board_lock.require()
+    bw, red = read_fb(a.port or board_lock.console_port(), a.cmd, a.wait)
     render(bw, red, a.scale).save(a.out)
     print("saved", a.out)
 

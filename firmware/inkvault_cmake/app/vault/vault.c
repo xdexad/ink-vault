@@ -23,7 +23,7 @@ typedef struct __attribute__((packed)) {
   uint8_t failed;
   uint8_t version;
   uint8_t flags;
-  uint8_t reserved0;
+  uint8_t settings_ext;    /* second settings byte (settings.h); was reserved, 0 in old records */
   uint32_t crc;            /* CRC-32 of the record with this field = 0 */
   uint8_t salt[16];
   uint8_t nonce[12];
@@ -272,8 +272,12 @@ vault_result_t vault_unlock(const char *pin)
   return VAULT_ERR_BAD_PIN;
 }
 
+/* The USB drive is ejected before the key is wiped (ramdisk.c overrides this). */
+__attribute__((weak)) void vault_lock_hook(void) {}
+
 void vault_lock(void)
 {
+  vault_lock_hook();
   crypto_wipe(vk, sizeof(vk));
   if (state == VAULT_UNLOCKED) state = VAULT_LOCKED;
 }
@@ -286,6 +290,7 @@ vault_result_t vault_change_pin(const char *new_pin)
   state_rec_t rec;
   memset(&rec, 0, sizeof(rec));
   rec.settings = cur.settings;
+  rec.settings_ext = cur.settings_ext;
   vault_result_t res = wrap(&rec, p, vk) ? (append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH) : VAULT_ERR_CRYPTO;
   crypto_wipe(p, sizeof(p));
   return res;
@@ -296,19 +301,30 @@ uint32_t vault_settings(void)
   return state == VAULT_NONE ? 0u : cur.settings;
 }
 
-vault_result_t vault_save_settings(uint32_t settings)
+uint8_t vault_settings_ext(void)
+{
+  return state == VAULT_NONE ? 0u : cur.settings_ext;
+}
+
+vault_result_t vault_save_settings2(uint32_t settings, uint8_t ext)
 {
   if (state == VAULT_NONE) return VAULT_ERR_STATE;
-  if (settings == cur.settings) return VAULT_OK;
+  if (settings == cur.settings && ext == cur.settings_ext) return VAULT_OK;
   state_rec_t rec = cur;                  /* same key, salt, counter: only the settings change */
   rec.settings = settings;
+  rec.settings_ext = ext;
   return append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH;
+}
+
+vault_result_t vault_save_settings(uint32_t settings)
+{
+  return vault_save_settings2(settings, state == VAULT_NONE ? 0u : cur.settings_ext);
 }
 
 const char *vault_result_name(vault_result_t r)
 {
-  static const char *const n[] = { "ok", "PIN must be 6 hex symbols", "wrong PIN", "wrong PIN: VAULT WIPED",
-                                   "not allowed in this state", "flash error", "crypto error" };
+  static const char *const n[] = { "ok", "6 hex symbols needed", "wrong PIN", "wrong PIN: wiped",
+                                   "not allowed now", "flash error", "crypto error" };
   return (r <= VAULT_ERR_CRYPTO) ? n[r] : "?";
 }
 

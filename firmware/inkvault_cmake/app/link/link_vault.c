@@ -1,5 +1,4 @@
-/* Companion link, protocol v2: vault commands and on-device confirmation
- * (firmware/LINK_PROTOCOL.md "Vault commands").
+/* Companion link, protocol v2: vault commands and on-device confirmation.
  *
  * Rules:
  * - Everything here needs the vault unlocked on the device.
@@ -25,24 +24,33 @@
 
 #include "backup.h"
 #include "crypto.h"
+#include "fill_policy.h"
 #include "entries.h"
 #include "main.h"
 #include "otp.h"
 #include "pwgen.h"
 #include "rtc_clock.h"
+#include "settings.h"
 #include "ui.h"
 #include "vault.h"
 #include "vlog.h"
+#ifndef INKVAULT_AUDIT
+#define INKVAULT_AUDIT 0
+#endif
+#if INKVAULT_AUDIT
+#include "audit.h"
+#endif
 
 #define CONFIRM_TIMEOUT_MS  60000u
 #define WORDS_TIMEOUT_MS    600000u  /* restore: entering the six words */
 #define KDF_SLICE_MS        25u      /* key derivation work per main-loop pass */
 #define TIME_GRANT_MS       15000u   /* SET_TIME accepted after a confirmed request */
 #define TIME_FREE_DELTA_S   300      /* smaller clock corrections need no confirmation */
+#define TIME_GRANT_SLACK_S  2        /* the granted SET_TIME must be the shown time (+ elapsed) */
 #define MAX_FIELDS          16u
 #define LIST_TITLE_MAX      48u
 
-typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE } op_t;
+typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE, OP_DFU, OP_PAIR, OP_SETTING } op_t;
 typedef enum { RS_CONFIRM = 0, RS_WORDS, RS_KDF } restore_phase_t;
 typedef enum { ST_IDLE = 0, ST_WAITING, ST_DONE } op_state_t;
 
@@ -60,6 +68,12 @@ static struct {
   uint16_t req_len;
   uint32_t t0;
   uint32_t time_grant_ms;             /* != 0: SET_TIME allowed until then */
+  uint32_t time_req_unix;             /* the time the owner saw on "SET CLOCK?" ... */
+  uint32_t time_req_tick;             /* ... and when it was asked (it advances with the tick) */
+  uint32_t time_free_used;            /* sum of |unconfirmed clock changes| since boot or the last confirmed change */
+  bool dfu_go;                        /* the owner allowed ENTER_DFU */
+  bool pair_go;                       /* the owner confirmed the SAS */
+  uint16_t out_max;                   /* LIST / GET response limit (0 = LINK_MAX_PAYLOAD) */
 } s;
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -137,16 +151,27 @@ typedef struct {
   uint32_t count;
   entry_field_desc_t f[MAX_FIELDS];
   bool gen;                           /* LINK_FIELD_GEN_PASSWORD */
-  uint32_t set_tags, del_tags;
+  uint32_t set_tags, del_tags;        /* tags 0..31 */
+  uint16_t id_set, id_del;            /* identity tags 32..47 */
 } put_req_t;
+
+#define LINK_TAG_EXPIRES 13u   /* FIELD_EXPIRES in entries.h (kept numeric for the fuzz stubs) */
+
+/* A typed value never holds a control byte (Enter, Tab, Backspace, Esc ...). */
+static bool printable(const uint8_t *v, uint8_t len)
+{
+  for (uint8_t i = 0; i < len; i++) if (v[i] < 0x20u || v[i] == 0x7Fu) return false;
+  return true;
+}
 
 static bool field_ok(uint8_t tag, const uint8_t *v, uint8_t len)
 {
-  if (len == 0u) return tag != FIELD_TITLE;          /* removing a field; a title is required */
+  /* removing a field; a title is required; the pending / previous passwords are device-only */
+  if (len == 0u) return tag != FIELD_TITLE && tag != FIELD_PW_NEW && tag != FIELD_PW_OLD && tag != FIELD_CARD_LAST4;
   switch (tag) {
     case FIELD_TITLE:       return len <= 64u;
     case FIELD_USER:
-    case FIELD_PASSWORD:
+    case FIELD_PASSWORD:    return printable(v, len);
     case FIELD_URL:
     case FIELD_NOTES:
     case FIELD_AUTOTYPE:    return true;
@@ -154,7 +179,16 @@ static bool field_ok(uint8_t tag, const uint8_t *v, uint8_t len)
     case FIELD_TOTP_DIGITS: return len == 1u && v[0] >= 6u && v[0] <= 8u;
     case FIELD_TOTP_PERIOD: return len == 2u && get16(v) >= 10u && get16(v) <= 300u;
     case FIELD_TOTP_ALGO:   return len == 1u && v[0] <= OTP_SHA512;
-    default:                return false;
+    case FIELD_ID_PROFILE:  return len == 1u && v[0] >= 1u && v[0] <= 2u;
+    case FIELD_CARD_HOLDER: return len <= 64u && printable(v, len);                /* payment card */
+    case FIELD_CARD_NUMBER: return fill_card_number_ok((const char *)v, len);     /* digits + Luhn */
+    case FIELD_CARD_EXPIRY: return fill_card_expiry_ok((const char *)v, len);     /* "MM/YY" */
+    case LINK_TAG_EXPIRES: {   /* exactly 4 bytes, 2000-01-01 .. 2100-01-01 */
+      if (len != 4u) return false;
+      uint32_t t = (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+      return t >= 946684800uL && t <= 4102444800uL;
+    }
+    default:                return tag >= FIELD_ID_GIVEN && tag <= FIELD_ID_NUMBER && len <= 64u && printable(v, len);
   }
 }
 
@@ -165,7 +199,7 @@ static uint8_t parse_put(const uint8_t *p, uint16_t len, put_req_t *r)
   if (len < 3u) return LINK_ERR_LENGTH;
   r->id = get16(p);
   r->type = p[2];
-  if (r->type > ENTRY_NOTE) return LINK_ERR_VALUE;
+  if (r->type == ENTRY_KEY || r->type > ENTRY_CARD) return LINK_ERR_VALUE;
   for (uint16_t i = 3; i < len;) {
     if (i + 2u > len) return LINK_ERR_LENGTH;
     uint8_t tag = p[i], l = p[i + 1];
@@ -175,23 +209,44 @@ static uint8_t parse_put(const uint8_t *p, uint16_t len, put_req_t *r)
       r->gen = true;
     } else {
       uint32_t bit = (tag < 32u) ? 1uL << tag : 0u;
-      if (!field_ok(tag, &p[i + 2], l) || r->count >= MAX_FIELDS || ((r->set_tags | r->del_tags) & bit)) {
+      uint16_t ibit = (tag >= 32u && tag < 48u) ? (uint16_t)(1u << (tag - 32u)) : 0u;
+      if (!field_ok(tag, &p[i + 2], l) || r->count >= MAX_FIELDS || ((r->set_tags | r->del_tags) & bit) ||
+          ((r->id_set | r->id_del) & ibit)) {
         return LINK_ERR_VALUE;
       }
       r->f[r->count].tag = tag;
       r->f[r->count].len = l;
       r->f[r->count].data = &p[i + 2];
       r->count++;
-      if (l) r->set_tags |= bit; else r->del_tags |= bit;
+      if (l) { r->set_tags |= bit; r->id_set |= ibit; } else { r->del_tags |= bit; r->id_del |= ibit; }
     }
     i = (uint16_t)(i + 2u + l);
   }
   if (r->gen && ((r->set_tags | r->del_tags) & (1uL << FIELD_PASSWORD))) return LINK_ERR_VALUE;
+  uint8_t old_type = 0;
+  if (r->id != 0u && !vlog_exists(r->id, &old_type, NULL)) return LINK_ERR_NOT_FOUND;
+  uint8_t eff = r->type ? r->type : old_type;
+  /* identity fields only in identity profiles, card fields only in cards; both carry no passwords /
+   * OTP seeds; an entry never changes to or from a card (its number would stay behind) */
+  const uint16_t card_bits = (uint16_t)((1u << (FIELD_CARD_HOLDER - 32u)) | (1u << (FIELD_CARD_NUMBER - 32u)) |
+                                        (1u << (FIELD_CARD_EXPIRY - 32u)));
+  uint16_t ext = (uint16_t)(r->id_set | r->id_del);
+  if ((ext & ~card_bits) && eff != ENTRY_IDENTITY) return LINK_ERR_VALUE;
+  if ((ext & card_bits) && eff != ENTRY_CARD) return LINK_ERR_VALUE;
+  if (r->id != 0u && r->type != 0u && r->type != old_type && (r->type == ENTRY_CARD || old_type == ENTRY_CARD)) {
+    return LINK_ERR_VALUE;
+  }
+  if ((eff == ENTRY_IDENTITY || eff == ENTRY_CARD) &&
+      (r->gen || ((r->set_tags | r->del_tags) & ~((1uL << FIELD_TITLE) | (1uL << FIELD_NOTES))))) {
+    return LINK_ERR_VALUE;
+  }
+  if (eff == ENTRY_CARD && (r->id_del & (1u << (FIELD_CARD_NUMBER - 32u)))) return LINK_ERR_VALUE;
   if (r->id == 0u) {
     if (r->type == 0u || !(r->set_tags & (1uL << FIELD_TITLE))) return LINK_ERR_VALUE;
     if (r->type == ENTRY_TOTP && !(r->set_tags & (1uL << FIELD_TOTP_SECRET))) return LINK_ERR_VALUE;
-  } else if (!vlog_exists(r->id, NULL, NULL)) {
-    return LINK_ERR_NOT_FOUND;
+    if (r->type == ENTRY_IDENTITY && !(r->id_set & (1u << (FIELD_ID_PROFILE - 32u)))) return LINK_ERR_VALUE;
+    if (r->type == ENTRY_CARD && (!(r->id_set & (1u << (FIELD_CARD_NUMBER - 32u))) ||
+                                  !(r->id_set & (1u << (FIELD_CARD_EXPIRY - 32u))))) return LINK_ERR_VALUE;
   }
   return LINK_OK;
 }
@@ -208,6 +263,7 @@ static void field_words(uint32_t mask, bool gen, char *out, size_t max)
     { FIELD_TITLE, "title" }, { FIELD_USER, "user" }, { FIELD_PASSWORD, "pass" }, { FIELD_URL, "url" },
     { FIELD_NOTES, "note" }, { FIELD_TOTP_SECRET, "otp" }, { FIELD_TOTP_DIGITS, "dig" },
     { FIELD_TOTP_PERIOD, "per" }, { FIELD_TOTP_ALGO, "alg" }, { FIELD_AUTOTYPE, "auto" },
+    { LINK_TAG_EXPIRES, "exp" },
   };
   size_t n = 0;
   out[0] = '\0';
@@ -243,6 +299,10 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len)
   put_req_t r;
   uint8_t st = parse_put(p, len, &r);
   if (st != LINK_OK) return st;
+  if (r.id) {                       /* a smart-card key record is never changed over the link */
+    uint8_t cur_type = 0;
+    if (vlog_exists(r.id, &cur_type, NULL) && cur_type == ENTRY_KEY) return LINK_ERR_DENIED;
+  }
 
   char title[24], old[24], set[22], del[22], l2[22], l3[22], l4[22];
   title_of(&r, 0, title, sizeof(title));
@@ -254,6 +314,19 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len)
     old[n] = '\0';
   }
   field_words(r.set_tags & ~(1uL << FIELD_TITLE), r.gen, set, sizeof(set));
+  if (r.id_set) {
+    unsigned c = 0;
+    for (uint16_t b = r.id_set; b; b &= (uint16_t)(b - 1u)) c++;
+    bool card = (r.id_set & (uint16_t)(7u << (FIELD_CARD_HOLDER - 32u))) != 0u;   /* card: never the number */
+    snprintf(set + strlen(set), sizeof(set) - strlen(set), "%s%u %s", set[0] ? " " : "", c, card ? "card" : "profile");
+  }
+  char cardl[22];
+  cardl[0] = '\0';
+  for (uint32_t k = 0; k < r.count; k++) {          /* "card •••• 1234" for a new / replaced number */
+    if (r.f[k].tag == FIELD_CARD_NUMBER && r.f[k].len >= 4u) {
+      snprintf(cardl, sizeof(cardl), "card \x01\x01\x01\x01 %.4s", (const char *)r.f[k].data + r.f[k].len - 4u);
+    }
+  }
   field_words(r.del_tags, false, del, sizeof(del));
   snprintf(l3, sizeof(l3), "set %.17s", set[0] ? set : "-");
   const char *gen = r.gen ? "pass: device-made" : "";
@@ -262,7 +335,7 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len)
     lines[0] = title;
     lines[1] = type_word(r.type);
     lines[2] = l3;
-    lines[3] = gen;
+    lines[3] = cardl[0] ? cardl : gen;
     lines[4] = "";
   } else {
     snprintf(l2, sizeof(l2), "-> %.18s", title);
@@ -271,7 +344,7 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len)
     lines[1] = title[0] ? l2 : "";
     lines[2] = l3;
     lines[3] = del[0] ? l4 : "";
-    lines[4] = gen;
+    lines[4] = cardl[0] ? cardl : gen;
   }
   st = start(OP_PUT, p, len, r.id ? "CHANGE ENTRY?" : "ADD ENTRY?", lines);
   crypto_wipe(&r, sizeof(r));
@@ -335,9 +408,44 @@ static void exec_delete(void)
 static uint8_t cmd_session(void)
 {
   if (s.session) return LINK_OK;
-  static const char *const lines[5] = { "it may list titles,", "user names, URLs.", "never passwords,",
-                                        "OTP seeds, notes.", "changes ask again." };
+  /* exactly what a session's LIST / GET can return */
+  static const char *const lines[5] = { "it may read titles,", "users, URLs, names,", "addresses, card end.",
+                                        "never passwords,", "OTP seeds, notes." };
   return start(OP_SESSION, NULL, 0, "ALLOW HOST?", lines);
+}
+
+/* ------------------------------------------------------------------ */
+/* HOST_STATUS                                                         */
+
+#define HOST_STATUS_MIN_MS 5000u        /* rate limit */
+#define HOST_CODE_MAX      5u           /* 1 fill done, 2 fill blocked, 3 clock synced, 4 expires, 5 backup */
+
+/* Weak fallback for builds without the UI (fuzz harness); ui.c has the real one. */
+__attribute__((weak)) void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code) { (void)cpu; (void)ram; (void)code; }
+
+static bool vault_present(void) { return vault_state() != VAULT_NONE; }
+
+uint8_t link_vault_host_status(const uint8_t *p, uint16_t len)
+{
+  static uint32_t last_ms;
+  static bool seen;
+  if (len < 4u || len != 4u + 3u * (uint16_t)p[3]) return LINK_ERR_LENGTH;
+  if (p[0] != 1u || p[3] > 4u) return LINK_ERR_VALUE;
+  if ((p[1] > 100u && p[1] != 255u) || (p[2] > 100u && p[2] != 255u)) return LINK_ERR_VALUE;
+  uint8_t code = 0;
+  for (uint8_t i = 0; i < p[3]; i++) {
+    uint8_t c = p[4u + 3u * i];
+    if (c < 1u || c > HOST_CODE_MAX) return LINK_ERR_VALUE;
+    code = c;                                         /* the newest one is shown */
+  }
+  if (!vault_present()) return LINK_ERR_LOCKED;              /* a vault must exist */
+  if (!ui_host_info()) return LINK_ERR_DENIED;
+  uint32_t now = HAL_GetTick();
+  if (seen && (now - last_ms) < HOST_STATUS_MIN_MS) return LINK_ERR_BUSY;
+  seen = true;
+  last_ms = now;
+  ui_host_status(p[1], p[2], unlocked() ? code : 0u);         /* locked: numbers only, codes dropped */
+  return LINK_OK;
 }
 
 /* SET_TIME (link.c asks first): true = set it now, else *status is the answer. */
@@ -346,13 +454,28 @@ bool link_vault_time_check(uint32_t unix_s, uint8_t *status)
   uint32_t now;
   uint16_t ms;
   if (s.time_grant_ms != 0u) {
-    bool granted = (int32_t)(HAL_GetTick() - s.time_grant_ms) < 0;
+    uint32_t tick = HAL_GetTick();
+    bool granted = (int32_t)(tick - s.time_grant_ms) < 0;
     s.time_grant_ms = 0;                                   /* one use */
-    if (granted) return true;
+    if (granted) {
+      /* Only the time the owner confirmed (advanced by the time since it was asked), never
+       * another value sent inside the grant window. */
+      int64_t want = (int64_t)s.time_req_unix + (int64_t)((tick - s.time_req_tick) / 1000u);
+      int64_t off = (int64_t)unix_s - want;
+      if (off >= -TIME_GRANT_SLACK_S && off <= TIME_GRANT_SLACK_S) return true;
+      *status = LINK_ERR_DENIED;
+      return false;
+    }
   }
   if (vault_state() == VAULT_NONE || !rtc_clock_get_unix(&now, &ms)) return true;   /* first setup */
   int64_t d = (int64_t)unix_s - (int64_t)now;
-  if (d >= -TIME_FREE_DELTA_S && d <= TIME_FREE_DELTA_S) return true;
+  uint32_t ad = (uint32_t)(d < 0 ? -d : d);
+  /* Small corrections are free, but only TIME_FREE_DELTA_S in total since boot or the
+   * last owner-confirmed change (locking does not reset it: SEC-03b) */
+  if (ad <= (uint32_t)TIME_FREE_DELTA_S && s.time_free_used + ad <= (uint32_t)TIME_FREE_DELTA_S) {
+    s.time_free_used += ad;
+    return true;
+  }
 
   char l1[32], l2[32], l3[22];
   rtc_datetime_t dt;
@@ -370,7 +493,8 @@ bool link_vault_time_check(uint32_t unix_s, uint8_t *status)
              (unsigned long)(a % 3600 / 60));
   }
   const char *lines[5] = { l1, l2, l3, "", "2FA codes follow it" };
-  *status = start(OP_TIME, NULL, 0, "SET CLOCK?", lines);
+  uint8_t req[4] = { (uint8_t)unix_s, (uint8_t)(unix_s >> 8), (uint8_t)(unix_s >> 16), (uint8_t)(unix_s >> 24) };
+  *status = start(OP_TIME, req, sizeof(req), "SET CLOCK?", lines);   /* kept only if shown */
   return false;
 }
 
@@ -446,7 +570,8 @@ static uint8_t cmd_restore(const uint8_t *p, uint16_t len)
   }
   snprintf(l2, sizeof(l2), "%u entries in it", inf.entries);
   snprintf(l3, sizeof(l3), "replaces all %u here", backup_entry_count());
-  const char *lines[5] = { l1, l2, l3, "", stored ? "" : "then: enter words" };
+  const char *lines[5] = { l1, l2, l3, backup_device_has_key() ? "PIV key gets deleted" : "",
+                           stored ? "" : "then: enter words" };     /* a restore deletes the smart-card key */
   st = start(OP_RESTORE, NULL, 0, "RESTORE ALL?", lines);
   if (st != LINK_PENDING) {
     backup_abort();
@@ -545,7 +670,7 @@ static uint8_t cmd_list(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *
     uint16_t tl = 0;
     (void)vlog_exists(id, &type, NULL);
     vlog_result_t r = entry_summary(id, &tags, title, sizeof(title), &tl);
-    if (n + 5u + tl > LINK_MAX_PAYLOAD) break;
+    if (n + 5u + tl > (s.out_max ? s.out_max : LINK_MAX_PAYLOAD)) break;
     put16(&out[n], id);
     out[n + 2] = type;
     out[n + 3] = (uint8_t)(field_flags(tags) | (r != VLOG_OK ? LINK_EF_ERROR : 0u));
@@ -558,12 +683,16 @@ static uint8_t cmd_list(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *
 }
 
 /* Request: id u16. Response: id u16, type u8, flags u8, then the public
- * fields [tag u8][len u8][value]: title, user, url, TOTP digits/period/algo.
+ * fields [tag u8][len u8][value]: title, user, url, TOTP digits/period/algo, expires.
  * Fields that do not fit are left out (flag LINK_EF_TRUNCATED). */
 static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
-  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
-                                 FIELD_TOTP_ALGO };
+  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, LINK_TAG_EXPIRES, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
+                                 FIELD_TOTP_ALGO, FIELD_ID_PROFILE, FIELD_ID_GIVEN, FIELD_ID_FAMILY, FIELD_ID_FULL,
+                                 FIELD_ID_STREET, FIELD_ID_CITY, FIELD_ID_POSTAL, FIELD_ID_COUNTRY, FIELD_ID_PHONE,
+                                 FIELD_ID_EMAIL, FIELD_CARD_HOLDER };
+                                 /* never FIELD_ID_BIRTH / FIELD_ID_NUMBER / FIELD_CARD_NUMBER / FIELD_CARD_EXPIRY
+                                  * (the card expiry is only typed) */
   if (len != 2u) return LINK_ERR_LENGTH;
   uint16_t id = get16(p);
   uint8_t type = 0;
@@ -574,17 +703,33 @@ static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
   uint8_t flags = field_flags(tags);
   uint16_t n = 4;
   for (size_t i = 0; i < sizeof(pub); i++) {
-    if (!(tags & (1uL << pub[i]))) continue;
+    if (pub[i] < 32u && !(tags & (1uL << pub[i]))) continue;
+    if (pub[i] >= 32u && pub[i] < FIELD_CARD_HOLDER && type != ENTRY_IDENTITY) continue;
+    if (pub[i] >= FIELD_CARD_HOLDER && type != ENTRY_CARD) continue;
     uint16_t l = 0;
     uint8_t *v = &out[n + 2];
-    uint16_t room = (uint16_t)(LINK_MAX_PAYLOAD - n - 2u);
-    if (n + 2u > LINK_MAX_PAYLOAD || entry_field(id, (entry_field_t)pub[i], v, room > 255u ? 255u : room, &l) != VLOG_OK) {
+    uint16_t lim = s.out_max ? s.out_max : LINK_MAX_PAYLOAD;
+    uint16_t room = (uint16_t)(n + 2u < lim ? lim - n - 2u : 0u);
+    if (n + 2u > lim || entry_field(id, (entry_field_t)pub[i], v, room > 255u ? 255u : room, &l) != VLOG_OK) {
       flags |= LINK_EF_TRUNCATED;
       continue;
     }
+    if (l == 0u) continue;                                 /* identity field not set */
     out[n] = pub[i];
     out[n + 1] = (uint8_t)l;
     n = (uint16_t)(n + 2u + l);
+  }
+  if (type == ENTRY_CARD) {                         /* card: the last 4 digits only, computed here */
+    char num[20];
+    uint16_t l = 0;
+    uint16_t lim = s.out_max ? s.out_max : LINK_MAX_PAYLOAD;
+    if (entry_field(id, FIELD_CARD_NUMBER, num, sizeof(num), &l) == VLOG_OK && l >= 4u && n + 6u <= lim) {
+      out[n] = FIELD_CARD_LAST4;
+      out[n + 1] = 4u;
+      memcpy(&out[n + 2], &num[l - 4u], 4);
+      n = (uint16_t)(n + 6u);
+    }
+    crypto_wipe(num, sizeof(num));
   }
   put16(out, id);
   out[2] = type;
@@ -594,6 +739,137 @@ static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
 }
 
 /* ------------------------------------------------------------------ */
+/* SETTINGS_GET / SETTINGS_SET (v4, for the host app)                   */
+
+enum { SET_MODE = 1, SET_AUTOLOCK, SET_SLEEP, SET_TZ, SET_FULL, SET_LEDS, SET_IDLE, SET_USB_LOCK, SET_HOST_INFO };
+
+/* Response: version 1, mode u8 (0 strict, 1 geek), autolock_s u16, sleep_s u16, tz_min i16,
+ * full_refresh u8 (0 rare, 1 normal, 2 off), leds u8, idle_s u16, usb_lock u8, host_info u8;
+ * older firmware ends earlier.
+ * Readable without a session: nothing secret. */
+static uint8_t cmd_settings_get(uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (len) return LINK_ERR_LENGTH;
+  out[0] = 1u;
+  out[1] = ui_geek() ? 1u : 0u;
+  put16(&out[2], ui_autolock());
+  put16(&out[4], ui_sleep_timeout());
+  put16(&out[6], (uint16_t)ui_tz());
+  out[8] = ui_full_refresh();
+  out[9] = ui_leds() ? 1u : 0u;
+  put16(&out[10], ui_idle_timeout());
+  out[12] = ui_usb_lock() ? 1u : 0u;
+  out[13] = ui_host_info() ? 1u : 0u;
+  *olen = 14;
+  return LINK_OK;
+}
+
+static bool in_table(uint16_t v, const uint16_t *t, uint8_t n, bool allow_zero)
+{
+  for (uint8_t i = 0; i < n; i++) if (t[i] == v && (v != 0u || allow_zero)) return true;
+  return false;
+}
+
+static void setting_str(uint8_t field, uint16_t v, char *out, size_t max)
+{
+  switch (field) {
+    case SET_MODE:     snprintf(out, max, "%s", v ? "geek" : "strict"); break;
+    case SET_AUTOLOCK:
+    case SET_IDLE:
+    case SET_SLEEP:    settings_seconds_str(v, out, (unsigned)max); break;
+    case SET_TZ:       settings_tz_str((int16_t)v, out, (unsigned)max); break;
+    case SET_FULL:     snprintf(out, max, "%s", settings_full_str((uint8_t)v)); break;
+    default:           snprintf(out, max, "%s", v ? "on" : "off"); break;
+  }
+}
+
+/* Request: field u8, value (u8 for mode / full / leds, u16 for autolock / sleep, i16 for tz).
+ * Never PIN, wipe or autolock off: those stay on the device. */
+static uint8_t cmd_settings_set(const uint8_t *p, uint16_t len)
+{
+  if (len < 2u) return LINK_ERR_LENGTH;
+  uint8_t field = p[0];
+  bool wide = field == SET_AUTOLOCK || field == SET_SLEEP || field == SET_TZ || field == SET_IDLE;
+  if (len != (wide ? 3u : 2u)) return LINK_ERR_LENGTH;
+  uint16_t v = wide ? get16(&p[1]) : p[1];
+  uint16_t old = 0;
+  const char *name = "";
+  switch (field) {
+    case SET_MODE:     if (v > 1u) return LINK_ERR_VALUE; old = ui_geek(); name = "mode"; break;
+    case SET_AUTOLOCK: if (!in_table(v, settings_autolock_s, SETTINGS_AUTOLOCK_COUNT, false)) return LINK_ERR_VALUE;
+                       old = ui_autolock(); name = "autolock"; break;
+    case SET_SLEEP:    if (!in_table(v, settings_sleep_s, SETTINGS_SLEEP_COUNT, true)) return LINK_ERR_VALUE;
+                       old = ui_sleep_timeout(); name = "sleep"; break;
+    case SET_TZ: {
+      int16_t tz = (int16_t)v;
+      if (tz < SETTINGS_TZ_MIN || tz > SETTINGS_TZ_MAX || tz % SETTINGS_TZ_STEP_MIN != 0) return LINK_ERR_VALUE;
+      old = (uint16_t)ui_tz(); name = "time zone"; break;
+    }
+    case SET_FULL:     if (v >= SETTINGS_FULL_COUNT) return LINK_ERR_VALUE; old = ui_full_refresh(); name = "full refresh"; break;
+    case SET_LEDS:     if (v > 1u) return LINK_ERR_VALUE; old = ui_leds(); name = "leds"; break;
+    case SET_IDLE:     if (!in_table(v, settings_idle_s, SETTINGS_IDLE_COUNT, true)) return LINK_ERR_VALUE;
+                       old = ui_idle_timeout(); name = "idle screen"; break;
+    /* The computer may only switch the USB-loss lock ON; off is device-only (like autolock off) */
+    case SET_USB_LOCK: if (v != 1u) return LINK_ERR_VALUE; old = ui_usb_lock(); name = "usb lock"; break;
+    case SET_HOST_INFO: if (v > 1u) return LINK_ERR_VALUE; old = ui_host_info(); name = "host info"; break;
+    default:           return LINK_ERR_VALUE;
+  }
+  char a[16], b[16], l2[24];
+  setting_str(field, old, a, sizeof(a));
+  setting_str(field, v, b, sizeof(b));
+  snprintf(l2, sizeof(l2), "%.9s -> %.9s", a, b);
+  const char *lines[5] = { name, l2, "", "a computer asks to", "change it." };
+  return start(OP_SETTING, p, len, "CHANGE SETTING?", lines);
+}
+
+static void exec_setting(void)
+{
+  uint8_t field = s.req[0];
+  uint16_t v = (field == SET_AUTOLOCK || field == SET_SLEEP || field == SET_TZ || field == SET_IDLE)
+               ? get16(&s.req[1]) : s.req[1];
+  switch (field) {
+    case SET_MODE:     ui_set_geek(v != 0u); break;
+    case SET_AUTOLOCK: ui_set_autolock(v); break;
+    case SET_SLEEP:    ui_set_sleep(v); break;
+    case SET_TZ:       (void)ui_set_tz((int16_t)v); break;
+    case SET_FULL:     (void)ui_set_full_refresh((uint8_t)v); break;
+    case SET_IDLE:     ui_set_idle(v); break;
+    case SET_USB_LOCK: ui_set_usb_lock(true); break;
+    case SET_HOST_INFO: ui_set_host_info(v != 0u); break;
+    default:           ui_set_leds(v != 0u); break;
+  }
+  finish(LINK_OK, 0);
+  ui_link_done("setting changed", "", false);
+}
+
+/* ------------------------------------------------------------------ */
+
+#if INKVAULT_AUDIT
+/* AUDIT_READ. Request: after u32 (0 = from the oldest kept). Response: last u32 (newest number),
+ * then [len u8][record] for the records after `after`, oldest first, as many as fit; none = up to date.
+ * Records hold domains, entry titles, field types and results, never a secret (audit.h). */
+static uint8_t cmd_audit_read(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (len != 4u) return LINK_ERR_LENGTH;
+  uint32_t after = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+  uint32_t last = audit_last();
+  uint16_t max = s.out_max ? s.out_max : LINK_MAX_PAYLOAD;
+  for (int i = 0; i < 4; i++) out[i] = (uint8_t)(last >> (8 * i));
+  uint16_t n = 4;
+  uint32_t first = last > AUDIT_SLOTS ? last - AUDIT_SLOTS + 1u : 1u;
+  for (uint32_t no = after + 1u > first ? after + 1u : first; no <= last && last != 0u; no++) {
+    uint8_t b[AUDIT_REC_MAX];
+    size_t l = audit_raw(no, b, sizeof(b));
+    if (l == 0u) continue;
+    if (n + 1u + l > max) break;
+    out[n] = (uint8_t)l;
+    memcpy(&out[n + 1u], b, l);
+    n = (uint16_t)(n + 1u + l);
+  }
+  *olen = n;
+  return LINK_OK;
+}
+#endif
 
 uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
@@ -611,6 +887,12 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
       memcpy(out, s.result, s.result_len);
       *olen = s.result_len;
       return s.status;
+    case LINK_CMD_SETTINGS_GET:
+      return cmd_settings_get(len, out, olen);
+    case LINK_CMD_SETTINGS_SET:
+      if (vault_state() == VAULT_NONE) return LINK_ERR_LOCKED;
+      if (s.state == ST_WAITING) return LINK_ERR_BUSY;
+      return cmd_settings_set(p, len);
     case LINK_CMD_CANCEL:
       if (s.state == ST_WAITING) {
         finish(LINK_ERR_DENIED, 0);
@@ -636,6 +918,9 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
     case LINK_CMD_BACKUP_READ: return cmd_backup_read(p, len, out, olen);
     case LINK_CMD_RESTORE: return cmd_restore(p, len);
     case LINK_CMD_RESTORE_WRITE: return cmd_restore_write(p, len, out, olen);
+#if INKVAULT_AUDIT
+    case LINK_CMD_AUDIT_READ: return cmd_audit_read(p, len, out, olen);
+#endif
     default:              return LINK_ERR_UNKNOWN;
   }
 }
@@ -664,7 +949,7 @@ void link_vault_poll(void)
     return;
   }
   if (a == 0) return;
-  if (a < 0 || (s.op != OP_TIME && !unlocked())) {
+  if (a < 0 || (s.op != OP_TIME && s.op != OP_DFU && s.op != OP_SETTING && !unlocked())) {
     finish(LINK_ERR_DENIED, 0);
     if (s.op == OP_RESTORE) backup_abort();
     ui_link_done(NULL, NULL, false);
@@ -695,7 +980,24 @@ void link_vault_poll(void)
         ui_link_words(false);
       }
       break;
+    case OP_SETTING:
+      exec_setting();
+      break;
+    case OP_PAIR:
+      s.pair_go = true;
+      finish(LINK_OK, 0);
+      ui_link_done("computer paired", "link encrypted", false);
+      break;
+    case OP_DFU:
+      s.dfu_go = true;
+      finish(LINK_OK, 0);
+      ui_link_done("update mode", "rebooting...", false);
+      break;
     case OP_TIME:
+      s.time_free_used = 0;              /* SEC-03b: the free budget restarts only after an owner-confirmed change */
+      s.time_req_unix = (uint32_t)s.req[0] | (uint32_t)s.req[1] << 8 | (uint32_t)s.req[2] << 16 |
+                        (uint32_t)s.req[3] << 24;
+      s.time_req_tick = s.t0;
       s.time_grant_ms = HAL_GetTick() + TIME_GRANT_MS;
       if (s.time_grant_ms == 0u) s.time_grant_ms = 1u;
       finish(LINK_OK, 0);
@@ -711,4 +1013,56 @@ void link_vault_poll(void)
 bool link_vault_session(void)
 {
   return s.session;
+}
+
+bool link_vault_waiting(void)
+{
+  return s.state == ST_WAITING;
+}
+
+uint8_t link_vault_dfu_ask(void)
+{
+  static const char *const lines[5] = { "reboot into the", "USB update mode?", "only if YOU are", "flashing firmware.",
+                                        "not you? DENY." };
+  return start(OP_DFU, NULL, 0, "UPDATE FIRMWARE?", lines);
+}
+
+bool link_vault_take_dfu(void)
+{
+  bool go = s.dfu_go;
+  s.dfu_go = false;
+  return go;
+}
+
+void link_vault_pair_cancel(void)
+{
+  s.pair_go = false;
+  if (s.state == ST_WAITING && s.op == OP_PAIR) {
+    finish(LINK_ERR_DENIED, 0);
+    ui_link_done("pairing", "cancelled", false);
+  }
+}
+
+uint8_t link_vault_pair_ask(const char *sas)
+{
+  s.pair_go = false;                                     /* never an approval from an earlier screen */
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;
+  if (!ui_link_pair(sas)) return LINK_ERR_BUSY;          /* "pair" screen: the SAS in big digits */
+  s.op = OP_PAIR;
+  s.req_len = 0;
+  s.t0 = HAL_GetTick();
+  s.state = ST_WAITING;
+  return LINK_PENDING;
+}
+
+bool link_vault_take_pair(void)
+{
+  bool go = s.pair_go;
+  s.pair_go = false;
+  return go;
+}
+
+void link_vault_set_out_max(uint16_t max)
+{
+  s.out_max = max;
 }

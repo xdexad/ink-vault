@@ -87,16 +87,30 @@ int ui_text_big(int x, int y, const char *s, ui_font_t fi, gfx_color_t c)
   return x;
 }
 
+static uint8_t agent_on;
+
+void ui_draw_set_agent(uint8_t level)
+{
+  agent_on = level;
+}
+
 void ui_status_bar(const char *left, const char *right, bool fox)
 {
   gfx_fill_rect(0, 0, UI_W, UI_BAR_H, GFX_BLACK);
-  int x = 3;
+  int x = 3, r = UI_W - 3;
   if (fox) {
     ui_asset(IVG_FOX_MINI, 0, 2, 1, false, true);
     x = 20;
   }
-  if (left) ui_text(x, 1, left, UF_12, GFX_WHITE);
-  if (right) ui_text_right(UI_W - 3, 1, right, UF_12, GFX_WHITE);
+  if (agent_on) {                       /* agent connected: two linked squares at the right edge */
+    if (agent_on >= 2u) gfx_fill_rect(UI_W - 9, 4, 4, 4, GFX_WHITE);   /* encrypted: both squares filled */
+    else gfx_rect(UI_W - 9, 4, 4, 4, GFX_WHITE);
+    gfx_fill_rect(UI_W - 6, 7, 4, 4, GFX_WHITE);
+    r = UI_W - 12;
+  }
+  int end = left ? ui_text(x, 1, left, UF_12, GFX_WHITE) : x;
+  /* the short state on the right only where it does not collide with the title (agent mark, long titles) */
+  if (right && r - ui_text_w(right, UF_12) >= end + 4) ui_text_right(r, 1, right, UF_12, GFX_WHITE);
 }
 
 void ui_quad_icon(int x, int y, int quad, gfx_color_t c)
@@ -215,6 +229,14 @@ void ui_asset(ivg_asset_id_t id, unsigned frame, int x, int y, bool full, bool i
   } else {
     (void)ivg_anim_draw(&t, a->data, a->size, frame, x, y);
   }
+}
+
+void ui_logo(ivg_asset_id_t id, int x, int y, bool full)
+{
+  if (id >= IVG_ASSET_COUNT) return;
+  const ivg_asset_t *a = &ivg_assets[id];
+  ivg_target_t t = { put_pixel, NULL, full ? IVG_RED_KEEP : IVG_RED_AS_BLACK, scratch, sizeof(scratch) };
+  (void)ivg_image_draw(&t, a->data, a->size, x, y);
 }
 
 void ui_asset_size(ivg_asset_id_t id, int *w, int *h)

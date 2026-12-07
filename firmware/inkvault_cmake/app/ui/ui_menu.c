@@ -6,6 +6,9 @@
 #include "ui_internal.h"
 #include "vault.h"
 #include "version.h"
+#if INKVAULT_GAMES
+#include "tetris.h"
+#endif
 
 typedef struct {
   const char *label;
@@ -17,9 +20,13 @@ static void open_totp(void) { ui_vault_open_totp(); }
 static void open_about(void) { ui_about_open(UI_MENU); }
 
 static const item_t items[] = {
-  { "generator",  "trng", ui_gen_open },
-  { "totp codes", NULL,   open_totp },
+  { "generator",  NULL,   ui_gen_open },
+  { "2FA codes",  NULL,   open_totp },
   { "backup words", NULL, ui_backup_open },
+  { "history",    NULL,   ui_history_open },
+#if INKVAULT_GAMES
+  { "tetris",     NULL,   tetris_open },
+#endif
   { "settings",   NULL,   ui_settings_open },
   { "about",      "v" FW_VERSION_SHORT, open_about },
   { "lock now",   NULL,   ui_lock },
@@ -44,7 +51,7 @@ void ui_menu_render(bool full)
   }
   y += N_ITEMS * UI_ROW_PITCH + 6;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  ui_text(UI_MARGIN, y + 8, "B3+B4 locks", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 8, "B3+B4: lock", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 21, "from any screen", UF_12, GFX_BLACK);
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
                     { UI_SYM_DOWN " down", UK_NORMAL, -1 }, { "BACK", UK_NORMAL, -1 },

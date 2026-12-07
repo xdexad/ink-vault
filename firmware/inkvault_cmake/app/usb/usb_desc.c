@@ -7,6 +7,11 @@
 #include "usb_cdc.h"
 #include "usb_kbd.h"
 #include "usb_msc.h"
+#if INKVAULT_CCID
+#include "ccid_usb.h"
+#else
+#define CCID_DESC_LEN 0
+#endif
 
 #define LO(x) ((uint8_t)((x) & 0xFFu))
 #define HI(x) ((uint8_t)(((x) >> 8) & 0xFFu))
@@ -62,7 +67,12 @@ static const uint8_t kbd_report_desc[] = {
 #define KBD_HID_DESC \
   9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, LO(sizeof(kbd_report_desc)), HI(sizeof(kbd_report_desc))
 
-#define CONFIG_LEN (9 + (9 + 9 + 7) + (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7) + (9 + 7 + 7) + (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7))
+#define CDC_FUNC_LEN (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7)
+#if INKVAULT_USB_CONSOLE
+#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CDC_FUNC_LEN + CCID_DESC_LEN)
+#else
+#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CCID_DESC_LEN)
+#endif
 
 static const uint8_t config_desc[CONFIG_LEN] = {
   /* Configuration */
@@ -96,7 +106,8 @@ static const uint8_t config_desc[CONFIG_LEN] = {
   7, USB_DESC_ENDPOINT, USB_EP_MSC_OUT, USB_EP_TYPE_BULK, USB_MSC_EP_SIZE, 0, 0,
   7, USB_DESC_ENDPOINT, USB_EP_MSC_IN, USB_EP_TYPE_BULK, USB_MSC_EP_SIZE, 0, 0,
 
-  /* IF 4+5: second CDC ACM, debug console (development builds) */
+#if INKVAULT_USB_CONSOLE
+  /* IF 4+5: second CDC ACM, debug console (development builds only) */
   8, USB_DESC_IAD, USB_IF_CON_COMM, 2, 0x02, 0x02, 0x00, USB_STR_CON,
   9, USB_DESC_INTERFACE, USB_IF_CON_COMM, 0, 1, 0x02, 0x02, 0x00, USB_STR_CON,
   5, 0x24, 0x00, 0x10, 0x01,
@@ -107,12 +118,23 @@ static const uint8_t config_desc[CONFIG_LEN] = {
   9, USB_DESC_INTERFACE, USB_IF_CON_DATA, 0, 2, 0x0A, 0x00, 0x00, 0,
   7, USB_DESC_ENDPOINT, USB_EP_CON_OUT, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
   7, USB_DESC_ENDPOINT, USB_EP_CON_IN, USB_EP_TYPE_BULK, USB_CDC_EP_SIZE, 0, 0,
+#endif
+#if INKVAULT_CCID
+  /* USB smart-card reader (CCID), PIV card inside */
+  CCID_IF_DESC(USB_IF_CCID, USB_STR_CCID),
+#endif
 };
 
 static const uint8_t kbd_hid_desc[9] = { KBD_HID_DESC };
 
 const usb_class_t *const usb_classes[] = {
-  &usb_kbd_class, &usb_cdc_link_class, &usb_msc_class, &usb_cdc_console_class,
+  &usb_kbd_class, &usb_cdc_link_class, &usb_msc_class,
+#if INKVAULT_USB_CONSOLE
+  &usb_cdc_console_class,
+#endif
+#if INKVAULT_CCID
+  &usb_ccid_class,
+#endif
 };
 const uint8_t usb_class_count = (uint8_t)(sizeof(usb_classes) / sizeof(usb_classes[0]));
 
@@ -172,6 +194,7 @@ const uint8_t *usb_desc_string(uint8_t index, uint16_t *len)
     case USB_STR_CDC:      s = "InkVault Companion"; break;
     case USB_STR_MSC:      s = "InkVault Drive"; break;
     case USB_STR_CON:      s = "InkVault Console"; break;
+    case USB_STR_CCID:     s = "InkVault Smart Card"; break;
     default:               return NULL;
   }
   size_t n = strlen(s);

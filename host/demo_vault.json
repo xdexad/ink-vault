@@ -1,0 +1,235 @@
+{
+  "note": "Synthetic demo data only (English, ASCII): fictional services, people and addresses. Used by MockDevice and the demo vault loader.",
+  "entries": [
+    {
+      "type": "password",
+      "title": "Northwind Bank",
+      "url": "https://northwind-bank.localhost",
+      "user": "demo.user",
+      "password": "Demo-Northwind-7341",
+      "totp": {
+        "secret": "JBSWY3DPEHPK3PXP",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "DevHub",
+      "url": "https://devhub.localhost",
+      "user": "demo.dev",
+      "password": "Demo-DevHub-2958"
+    },
+    {
+      "type": "password",
+      "title": "build-01 SSH",
+      "url": "app:ssh:build-01.example.org",
+      "user": "deploy",
+      "password": "Demo-SSH-Passphrase-4412"
+    },
+    {
+      "type": "password",
+      "title": "Keystone ID",
+      "url": "https://id.keystone.localhost",
+      "user": "demo.keystone",
+      "password": "Demo-Keystone-5826",
+      "totp": {
+        "secret": "4SCAY7ILOQ2ZYPIU",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "identity",
+      "title": "Personal",
+      "profile": "personal",
+      "given_name": "Jane",
+      "family_name": "Tester",
+      "street": "12 Example Street",
+      "city": "Exampleton",
+      "postal_code": "EX1 2AB",
+      "country": "United Kingdom",
+      "phone": "+44 7700 900123",
+      "email": "jane.tester@example.com"
+    },
+    {
+      "type": "identity",
+      "title": "Work",
+      "profile": "work",
+      "given_name": "Jane",
+      "family_name": "Tester",
+      "street": "1 Office Road",
+      "city": "Exampleton",
+      "postal_code": "EX2 3CD",
+      "country": "United Kingdom",
+      "phone": "+44 7700 900456",
+      "email": "jane.tester@example.org"
+    },
+    {
+      "type": "password",
+      "title": "Office VPN",
+      "url": "app:openvpn",
+      "user": "demo.vpn",
+      "password": "Demo-VPN-Pass-7731"
+    },
+    {
+      "type": "password",
+      "title": "Mailwick",
+      "url": "https://mailwick.localhost",
+      "user": "demo",
+      "password": "Demo-Mailwick-8280",
+      "expires": "2026-12-03"
+    },
+    {
+      "type": "password",
+      "title": "orbelle Account",
+      "url": "https://orbelle.localhost",
+      "user": "demo.user@example.com",
+      "password": "Demo-Orbelle-6912",
+      "totp": {
+        "secret": "B5PNTJPFPVOLCO42",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "Forgeloft",
+      "url": "https://forgeloft.localhost",
+      "user": "demo-dev",
+      "password": "Demo-Forgeloft-6420",
+      "totp": {
+        "secret": "S4CY5CWVLUF6LZXH",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "Harbourline",
+      "url": "https://harbourline.localhost",
+      "user": "40118823",
+      "password": "Demo-Harbourline-3696",
+      "totp": {
+        "secret": "GYIDELMYDYH5NS3R",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "CIVITAS",
+      "url": "https://civitas.localhost",
+      "user": "850101-1234",
+      "password": "Demo-Civitas-3235",
+      "totp": {
+        "secret": "YDWAFKIGSQZ4AGKI",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "Brindlewood",
+      "url": "https://brindlewood.localhost",
+      "user": "dstudent",
+      "password": "Demo-Brindlewood-8330"
+    },
+    {
+      "type": "password",
+      "title": "TELVORA",
+      "url": "https://telvora.localhost",
+      "user": "demo.user@telvora.example",
+      "password": "Demo-Telvora-5507",
+      "expires": "2027-02-01"
+    },
+    {
+      "type": "password",
+      "title": "IRONVALE",
+      "url": "https://ironvale.localhost",
+      "user": "demo.engineer@example.com",
+      "password": "Demo-Ironvale-9113"
+    },
+    {
+      "type": "password",
+      "title": "Quillstone Mail",
+      "url": "https://quillstone.localhost",
+      "user": "QSTONE\\demo",
+      "password": "Demo-Quillstone-5743"
+    },
+    {
+      "type": "password",
+      "title": "cirrova Console",
+      "url": "https://cirrova.localhost",
+      "user": "demo.cloud@example.com",
+      "password": "Demo-Cirrova-2037",
+      "totp": {
+        "secret": "N24GICULATD5S73B",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "Routerra",
+      "url": "https://routerra.localhost",
+      "user": "admin",
+      "password": "Demo-Routerra-7907",
+      "expires": "2026-12-20"
+    },
+    {
+      "type": "password",
+      "title": "termwell",
+      "url": "https://termwell.localhost",
+      "user": "demo",
+      "password": "Demo-Termwell-6086",
+      "totp": {
+        "secret": "2JMILHXAOSZWPWG5",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "Tunnelry VPN",
+      "url": "https://tunnelry.localhost",
+      "user": "demo.vpn",
+      "password": "Demo-Tunnelry-6506",
+      "totp": {
+        "secret": "EUAY6UKEVZSJW2UG",
+        "digits": 6,
+        "period": 30,
+        "algorithm": "SHA1"
+      }
+    },
+    {
+      "type": "password",
+      "title": "marketta",
+      "url": "https://marketta.localhost",
+      "user": "demo.shopper@example.com",
+      "password": "Demo-Marketta-5458"
+    },
+    {
+      "type": "card",
+      "title": "Test Visa",
+      "holder": "DEMO USER",
+      "number": "4111111111111111",
+      "expiry": "12/29"
+    },
+    {
+      "type": "card",
+      "title": "Test Mastercard",
+      "holder": "DEMO USER",
+      "number": "5555555555554444",
+      "expiry": "08/28"
+    }
+  ]
+}

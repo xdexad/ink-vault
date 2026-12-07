@@ -47,7 +47,7 @@ void ui_backup_wipe(void)
 static void leave(void)
 {
   ui_backup_wipe();
-  ui_go(UI_MENU, true);                 /* FULL: clears any ghost of the words */
+  ui_go_clean(UI_MENU);                 /* fast B/W cleanup: no ghost of the words */
 }
 
 void ui_backup_open(void)
@@ -120,7 +120,7 @@ static void render_show(void)
 {
   char w[BACKUP_WORDS][WORDLIST_MAXLEN + 1u];
   (void)wordlist_get_many(b.idx, BACKUP_WORDS, w);
-  ui_text(UI_MARGIN, 20, b.wrong ? "not right. again:" : "write them down:", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, 20, b.wrong ? "wrong, try again:" : "write them down:", UF_12, GFX_BLACK);
   for (unsigned i = 0; i < BACKUP_WORDS; i++) {
     char s[16];
     snprintf(s, sizeof(s), "%u", i + 1u);
@@ -141,7 +141,7 @@ static void render_quiz(void)
   char w[4][WORDLIST_MAXLEN + 1u];
   (void)wordlist_get_many(b.choice, 4, w);
   char s[24];
-  snprintf(s, sizeof(s), "WORD %u ?", b.pos[b.round] + 1u);
+  snprintf(s, sizeof(s), "WORD %u?", b.pos[b.round] + 1u);
   gfx_rect(4, 18, UI_W - 8, 22, GFX_BLACK);
   ui_text_center(22, s, UF_14B, GFX_BLACK);
   snprintf(s, sizeof(s), "check %u of %u", b.round + 1u, QUIZ_ROUNDS);
@@ -260,9 +260,9 @@ void ui_backup_tick(void)
   backup_result_t r = (k > 0) ? backup_key_store() : BACKUP_ERR_VAULT;
   crypto_wipe(&b, sizeof(b));
   if (r == BACKUP_OK) {
-    ui_message("backup", "words saved.", "make a backup with", "inkvault_link.py", UI_MENU, 0);
+    ui_message("backup", "words saved.", "make a backup in", "the desktop app", UI_MENU, 0);
   } else {
     ui_message("backup", "saving FAILED", backup_result_name(r), "", UI_MENU, 0);
   }
-  ui_go(UI_MESSAGE, true);              /* FULL: no ghost of the words */
+  ui_go_clean(UI_MESSAGE);              /* fast B/W cleanup: no ghost of the words */
 }

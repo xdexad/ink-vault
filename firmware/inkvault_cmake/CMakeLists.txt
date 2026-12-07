@@ -38,6 +38,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/cobs.c
   app/link/link.c
   app/link/link_vault.c
+  app/link/link_fill.c
+  app/link/fill_policy.c
+  app/vault/autotype.c
+  app/link/link_secure.c
+  app/crypto/ecc_p256.c
   app/backup/backup.c
   app/otp/base32.c
   app/otp/otp.c
@@ -51,11 +56,13 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/vault/entries.c
   app/vault/vault.c
   app/vault/vlog.c
+  app/vault/audit.c
   app/ui/ui.c
   app/ui/ui_about.c
   app/ui/ui_anim.c
   app/ui/ui_draw.c
   app/ui/ui_gen.c
+  app/ui/ui_history.c
   app/ui/ui_link.c
   app/ui/ui_words.c
   app/ui/ui_backup.c
@@ -63,6 +70,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_pin.c
   app/ui/ui_settings.c
   app/ui/ui_vault.c
+  app/ui/ui_qr.c
+  app/third_party/qrcodegen/qrcodegen.c
   app/usb/usb_cdc.c
   app/usb/usb_core.c
   app/usb/usb_desc.c
@@ -73,6 +82,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
+  ${CMAKE_BINARY_DIR}
   # Add additional include directories here
   app
   app/gfx
@@ -86,13 +96,71 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   app/otp
   app/gen
   app/ui
+  app/third_party/qrcodegen
 )
+# Nayuki qrcodegen (MIT, unmodified upstream file): its internal asserts are off in the firmware
+set_source_files_properties(app/third_party/qrcodegen/qrcodegen.c PROPERTIES COMPILE_DEFINITIONS NDEBUG)
+
+# Demo / release build: no USB debug console, no
+# development commands on the ST-LINK UART console, GET_INFO name "InkVault demo".
+# tools/build_flash.sh: DEMO=1 builds it in build/demo_GCC_NUCLEO-C5A3ZG.
+option(INKVAULT_DEMO_BUILD "demo/release build without development consoles" OFF)
+# Pairing + encrypted link (PAIR_COMMIT / PAIR_REVEAL / SECURE); off by default (INKVAULT_SECURE_LINK below).
+# Build stamp for `info` / GET_INFO checks (tests, operator): git commit + "-dirty", configure time.
+# Written to the build dir only when it changes, so only app.c recompiles.
+execute_process(COMMAND git rev-parse --short=7 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                OUTPUT_VARIABLE IV_GIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git status --porcelain --untracked-files=no -- . WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                OUTPUT_VARIABLE IV_GIT_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT IV_GIT)
+  set(IV_GIT "unknown")
+endif()
+if(IV_GIT_DIRTY)
+  set(IV_GIT "${IV_GIT}-dirty")
+endif()
+string(TIMESTAMP IV_BUILD_TIME "%Y-%m-%d %H:%M" UTC)
+file(WRITE ${CMAKE_BINARY_DIR}/build_info.h.tmp
+     "#define INKVAULT_GIT \"${IV_GIT}\"\n#define INKVAULT_BUILD_TIME \"${IV_BUILD_TIME} UTC\"\n")
+configure_file(${CMAKE_BINARY_DIR}/build_info.h.tmp ${CMAKE_BINARY_DIR}/build_info.h COPYONLY)
+
+option(INKVAULT_SECURE_LINK "link v4 pairing and SECURE channel" OFF)
+option(INKVAULT_FLOW_GRANT "sign-in flow grant (FILL_STEP)" OFF)
+option(INKVAULT_AUDIT "audit log of fills (AUDIT_READ, history screen)" ON)
+option(INKVAULT_NEW_PASSWORD "change password: generated new_password, confirmed on the device" OFF)
+# USB smart-card reader mode: CCID interface on EP 7 + PIV applet (app/ccid/); off by default.
+option(INKVAULT_CCID "USB smart-card reader (CCID + PIV, slot 9A P-256)" OFF)
+if(INKVAULT_CCID)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+    app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_port_fw.c)
+  target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
+endif()
+# Falling-blocks game in the unlocked main menu (app/games/), just for fun; off by default.
+option(INKVAULT_GAMES "Tetris-style game in the main menu (nothing stored)" OFF)
+if(INKVAULT_GAMES)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE app/games/tetris.c app/games/tetris_logic.c)
+  target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/games)
+endif()
+if(INKVAULT_DEMO_BUILD)
+  set(INKVAULT_DEV 0)
+else()
+  set(INKVAULT_DEV 1)
+endif()
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional defined symbols here
-  # 1 = development: firmware can reboot into the ROM USB DFU bootloader
-  # ('dfu enter', link command ENTER_DFU, tools/build_flash.sh flash-usb).
+  # 1 = firmware can reboot into the ROM USB DFU bootloader ('dfu enter' on the UART
+  # console in development builds; link command ENTER_DFU after "UPDATE FIRMWARE?"
+  # is allowed on the device; tools/build_flash.sh flash-usb).
   INKVAULT_DFU_ENTRY=1
+  INKVAULT_DEMO_BUILD=$<IF:$<BOOL:${INKVAULT_DEMO_BUILD}>,1,0>
+  INKVAULT_USB_CONSOLE=${INKVAULT_DEV}
+  INKVAULT_DEV_COMMANDS=${INKVAULT_DEV}
+  INKVAULT_SECURE_LINK=$<IF:$<BOOL:${INKVAULT_SECURE_LINK}>,1,0>
+  INKVAULT_FLOW_GRANT=$<IF:$<BOOL:${INKVAULT_FLOW_GRANT}>,1,0>
+  INKVAULT_AUDIT=$<IF:$<BOOL:${INKVAULT_AUDIT}>,1,0>
+  INKVAULT_NEW_PASSWORD=$<IF:$<BOOL:${INKVAULT_NEW_PASSWORD}>,1,0>
+  INKVAULT_CCID=$<IF:$<BOOL:${INKVAULT_CCID}>,1,0>
+  INKVAULT_GAMES=$<IF:$<BOOL:${INKVAULT_GAMES}>,1,0>
 )
 
 target_compile_options(${CMAKE_PROJECT_NAME} PUBLIC

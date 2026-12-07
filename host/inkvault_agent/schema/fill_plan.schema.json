@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/xdexad/ink-vault/host/inkvault_agent/schema/fill_plan.schema.json",
+  "title": "InkVault fill plan v1",
+  "description": "Produced by the host agent from the screen. Contains no secrets. The device decides what may be typed.",
+  "type": "object",
+  "required": ["v", "app", "page", "fields"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "app": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["browser", "native", "terminal"] },
+        "name": { "type": "string", "maxLength": 64 },
+        "window_title": { "type": "string", "maxLength": 200 },
+        "url": { "type": ["string", "null"], "maxLength": 512 },
+        "domain": {
+          "description": "Host name of the page as the browser shows it (lower case, no port). null for native apps.",
+          "type": ["string", "null"], "maxLength": 100
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["kind", "phishing"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["login", "totp", "change_password", "identity_form", "card_form", "unknown"] },
+        "looks_like": {
+          "description": "Brand or service the page visually/textually claims to be, e.g. 'Northwind Bank'. null if unknown.",
+          "type": ["string", "null"], "maxLength": 40
+        },
+        "phishing": {
+          "type": "object",
+          "required": ["risk"],
+          "additionalProperties": false,
+          "properties": {
+            "risk": { "enum": ["low", "medium", "high"] },
+            "reasons": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 80 } }
+          }
+        }
+      }
+    },
+    "profile": { "enum": ["personal", "work", null] },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "description": "In the order they must be filled.",
+      "items": {
+        "type": "object",
+        "required": ["id", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "maxLength": 16 },
+          "type": {
+            "enum": [
+              "username", "email", "password", "current_password", "new_password", "totp",
+              "given_name", "family_name", "full_name", "street", "city", "postal_code",
+              "country", "phone", "birth_date", "id_number",
+              "cc_name", "cc_number", "cc_exp", "cc_exp_month", "cc_exp_year", "cc_exp_year4", "other"
+            ]
+          },
+          "label": { "type": "string", "maxLength": 80 },
+          "after": { "enum": ["none", "tab", "enter"], "default": "none" },
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source": { "enum": ["atspi", "ocr", "vlm"] },
+              "atspi_path": { "type": "array", "items": { "type": "integer" } },
+              "bbox": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
+            }
+          }
+        }
+      }
+    },
+    "submit": { "enum": ["enter", "none"], "default": "none" },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "timing_ms": { "type": "object", "additionalProperties": { "type": "integer" } }
+  }
+}

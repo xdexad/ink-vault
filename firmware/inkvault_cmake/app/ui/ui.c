@@ -11,6 +11,7 @@
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "leds.h"
+#include "link_fill.h"
 #include "main.h"
 #include "power.h"
 #include "rtc_clock.h"
@@ -20,12 +21,16 @@
 #include "vault.h"
 #include "version.h"
 #include "vlog.h"
+#if INKVAULT_GAMES
+#include "tetris.h"
+#endif
 
 #define BOOT_SHOW_MS       3000u
+#define USB_LOST_LOCK_MS   1500u   /* the host is gone this long -> lock */
 
 static const char *const screen_names[UI_SCREEN_COUNT] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
-  "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup",
+  "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup", "history", "idle", "qr", "game",
 };
 
 static struct {
@@ -35,6 +40,7 @@ static struct {
   settings_t set;            /* persistent settings (vault state record) */
   bool set_dirty;            /* changed, not stored yet */
   bool sleep_now;            /* console: sleep without waiting for the timeout */
+  bool idle_now;             /* console: idle screen without waiting for the timeout */
   bool drawn_usb;            /* USB state shown on the lock screen */
   uint32_t entered_ms;
   uint32_t last_input_ms;
@@ -47,6 +53,25 @@ static struct {
   uint32_t msg_ms;
   ivg_asset_id_t msg_anim;   /* IVG_ASSET_COUNT = none */
 } u;
+
+/* Host status from the paired app (numbers and a fixed notice code only). */
+#define HOST_STALE_MS     30000u   /* no packet for this long: "--" */
+#define HOST_REDRAW_MS    10000u   /* at most one redraw for changed numbers per 10 s */
+#define HOST_LOCK_STALE_MS 120000u /* lock screen: "--" after 2 min without a status (or USB loss) */
+#define HOST_LOCK_REDRAW_MS 30000u /* lock screen: at most one redraw per 30 s (fast refresh) */
+static struct {
+  bool have;
+  uint8_t cpu, ram;              /* 0..100, 255 = unknown */
+  uint32_t t_ms;                 /* last packet */
+  uint8_t code;                  /* notice code 1..5, 0 = nothing new */
+  uint32_t code_unix;            /* when it arrived (local time shown) */
+  bool code_time_valid;
+  uint8_t drawn_cpu, drawn_ram;
+  bool drawn_stale;
+  uint32_t drawn_ms;
+} hs;
+
+static bool host_fresh_for(ui_screen_t s, uint32_t now);
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -75,6 +100,7 @@ ui_screen_t ui_current(void) { return u.screen; }
 
 static void update_leds(void)
 {
+  display_set_full_mode(u.set.full_refresh);          /* applied together with every settings change */
   bool unlocked = (vault_state() == VAULT_UNLOCKED);
   leds_set(LED_BLUE, !u.set.leds ? LED_OFF : unlocked ? LED_ON : LED_HEARTBEAT);
   /* the red typing warning blinks even with the LEDs switched off */
@@ -83,6 +109,7 @@ static void update_leds(void)
 
 void ui_go(ui_screen_t s, bool full)
 {
+  if (full) console_printf("[ui] FULL asked: %s -> %s\n", screen_names[u.screen], screen_names[s]);
   u.screen = s;
   u.entered_ms = HAL_GetTick();
   if (full) u.full_pending = true;
@@ -91,9 +118,27 @@ void ui_go(ui_screen_t s, bool full)
   display_request(false);
 }
 
+/* Same as ui_go, but with the fast B/W cleanup (~1.6 s): used where a secret may have been on the
+ * screen. The ~21 s three-colour FULL is kept for boot, lock and sleep. */
+void ui_go_clean(ui_screen_t s)
+{
+  ui_go(s, false);
+  display_request_clean();
+}
+
 void ui_redraw(void)
 {
   display_request(false);
+}
+
+void ui_set_agent(uint8_t level)
+{
+  static int8_t last = -1;
+  ui_draw_set_agent(level);
+  if (last != (int8_t)level) {
+    last = (int8_t)level;
+    ui_redraw();
+  }
 }
 
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
@@ -123,7 +168,10 @@ static void local_time(uint32_t unix_s, rtc_datetime_t *dt)
 static void make_fingerprint(void)
 {
   uint8_t h[32];
-  (void)crypto_sha256((const void *)UID_BASE, 12, h);
+  /* The UID area allows 32-bit reads only (errata IV-ERR-013): copy it word by word first. */
+  const volatile uint32_t *src = (const volatile uint32_t *)UID_BASE;
+  uint32_t uid[3] = { src[0], src[1], src[2] };
+  (void)crypto_sha256(uid, sizeof(uid), h);
   snprintf(u.fingerprint, sizeof(u.fingerprint), "%02X%02X-%02X%02X", h[0], h[1], h[2], h[3]);
 }
 
@@ -140,13 +188,14 @@ static void render_boot(bool full)
   bool tvalid;
   uint32_t t = ui_now_unix(&tvalid);
 
-  ui_status_bar("inkvault boot", "v" FW_VERSION_SHORT, false);
+  ui_status_bar("boot", "v" FW_VERSION_SHORT, false);
   int y = UI_TOP + 2;
   ui_text(UI_MARGIN, y, "STM32C5A3", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 12, "M33 @144MHz", UF_12, GFX_BLACK);
   snprintf(line, sizeof(line), "uid %08lX..", (unsigned long)uid[2]);
   ui_text(UI_MARGIN, y + 24, line, UF_12, GFX_BLACK);
-  ui_asset(u.set.geek ? IVG_VIX_HEAD : IVG_LOGO_DROP_SMALL, IVG_VIX_HEAD_HAPPY, u.set.geek ? 84 : 98, y, full, false);
+  if (u.set.geek) ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_HAPPY, 84, y, full, false);
+  else ui_logo(IVG_LOGO_DROP_SMALL, 98, y, full);      /* boot self-test list, ink drop top right */
 
   y += 44;
   const char *ok = "[ ok ]", *bad = "[FAIL]", *na = "[ -- ]";
@@ -220,14 +269,28 @@ static void render_lock(bool full)
     ui_text_center(193, "is it yours?", UF_12, GFX_BLACK);
     y = 212;
   } else {
-    ui_asset(IVG_FOX_MINI, 0, 14, y + 8, full, false);
-    ui_text(46, y, "device", UF_12, GFX_BLACK);
-    ui_text(46, y + 12, u.fingerprint, UF_12, GFX_BLACK);
-    ui_text(46, y + 24, "is it yours?", UF_12, GFX_BLACK);
-    y += 44;
+    ui_logo(IVG_LOGO_DROP, 49, y, full);                 /* lock (strict mode), ink drop */
+    snprintf(s, sizeof(s), "device %s", u.fingerprint);
+    ui_text_center(y + 48, s, UF_12, GFX_BLACK);
+    ui_text_center(y + 61, "is it yours?", UF_12, GFX_BLACK);
+    y += 80;
   }
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  ui_text_center(y + 8, "offline " UI_SYM_MIDDOT " sealed", UF_12, GFX_BLACK);
+  if (u.set.host_info && hs.have) {                   /* framed, fixed labels, numbers only */
+    bool fresh = host_fresh_for(UI_LOCK, HAL_GetTick());
+    char c[4] = "--", r[4] = "--", s2[24];
+    if (fresh && hs.cpu <= 100u) snprintf(c, sizeof(c), "%u", hs.cpu);
+    if (fresh && hs.ram <= 100u) snprintf(r, sizeof(r), "%u", hs.ram);
+    snprintf(s2, sizeof(s2), "cpu %s%%  ram %s%%", c, r);
+    gfx_rect(UI_MARGIN - 2, y + 5, UI_W - 2 * UI_MARGIN + 4, 17, GFX_BLACK);
+    ui_text_center(y + 8, s2, UF_12, GFX_BLACK);
+    hs.drawn_cpu = hs.cpu;
+    hs.drawn_ram = hs.ram;
+    hs.drawn_stale = !fresh;
+    hs.drawn_ms = HAL_GetTick();
+  } else {
+    ui_text_center(y + 8, "offline " UI_SYM_MIDDOT " sealed", UF_12, GFX_BLACK);
+  }
 
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "TOTP", UK_NORMAL, -1 }, { "UNLOCK", UK_NORMAL, -1 } };
   ui_softkeys(k);
@@ -241,7 +304,7 @@ static void render_setup(void)
   ui_text(UI_MARGIN, 75, "6-symbol PIN", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, 88, "(hex 0-9 A-F).", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, 108, "you enter it twice;", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, 121, "3 wrong PINs later", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, 121, "3 wrong PINs will", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, 134, "wipe the vault.", UF_12, GFX_BLACK);
   ui_hline_dotted(UI_MARGIN, 156, UI_W - 2 * UI_MARGIN);
   ui_text(UI_MARGIN, 164, "keep a backup!", UF_12, GFX_BLACK);
@@ -316,13 +379,144 @@ static void render_sleep(void)
     ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, y, false, false);
     y += 44;
   } else {
-    ui_asset(IVG_LOGO_DROP, 0, 49, y, false, false);
+    ui_logo(IVG_LOGO_DROP, 49, y, false);                /* sleep, ink drop (drawn without red) */
     y += 52;
   }
   ui_text_center(y, "InkVault", UF_20B, GFX_BLACK);
   ui_text_center(y + 28, "asleep. screen", UF_12, GFX_BLACK);
   ui_text_center(y + 41, "holds no secrets", UF_12, GFX_BLACK);
   ui_text_center(y + 76, "press B4 to wake", UF_12, GFX_BLACK);
+}
+
+/* Idle screen: the vault is still unlocked, but nothing on the panel tells what was open
+ * (no entry, no request, no secret). Host CPU/RAM bars and the newest notice code from the
+ * app (fixed texts, never an entry or a site). Any key goes back to the entry list, B3 locks. */
+static const char *const host_titles[6] = { "nothing new", "fill done", "fill blocked", "clock synced",
+                                            "entry expires", "backup due" };
+static const char *const host_hints[6] = { "", "see history", "see history", "from host", "open the app",
+                                           "back up now" };
+
+static void host_bar(int y, const char *label, uint8_t pct, bool stale)
+{
+  char s[8];
+  ui_text(4, y, label, UF_12, GFX_BLACK);
+  gfx_rect(28, y + 2, 64, 8, GFX_BLACK);
+  if (!stale && pct <= 100u) {
+    gfx_fill_rect(30, y + 4, (pct * 60 + 50) / 100, 4, GFX_BLACK);
+    snprintf(s, sizeof(s), "%u%%", pct);
+  } else {
+    snprintf(s, sizeof(s), "--");
+  }
+  ui_text(125 - ui_text_w(s, UF_12), y, s, UF_12, GFX_BLACK);
+}
+
+static void render_idle(bool full)
+{
+  (void)full;
+  bool valid;
+  uint32_t t = ui_now_unix(&valid);
+  char s[32];
+  ui_status_bar("inkvault", "idle", false);
+  if (valid) {
+    rtc_datetime_t dt;
+    local_time(t, &dt);
+    snprintf(s, sizeof(s), "%02u:%02u", dt.hour, dt.min);
+    ui_text_center(22, s, UF_32B, GFX_BLACK);
+    u.drawn_minute = (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u;
+  }
+  if (u.set.geek) ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, 60, false, false);
+  else ui_logo(IVG_LOGO_DROP_SMALL, 54, 62, false);
+  ui_text_center(98, "screen idle", UF_14B, GFX_BLACK);
+  ui_text_center(114, "vault still open", UF_12, GFX_BLACK);
+  char a[12];
+  settings_seconds_str(settings_autolock_s[u.set.autolock], a, sizeof(a));
+  snprintf(s, sizeof(s), "auto-lock: %s", a);
+  ui_text_center(126, s, UF_12, GFX_BLACK);
+
+  if (u.set.host_info) {
+    bool stale = !hs.have || (HAL_GetTick() - hs.t_ms) > HOST_STALE_MS;
+    (void)ui_field(140, "host");
+    host_bar(154, "cpu", hs.cpu, stale || hs.cpu > 100u);
+    host_bar(168, "ram", hs.ram, stale || hs.ram > 100u);
+    hs.drawn_cpu = hs.cpu;
+    hs.drawn_ram = hs.ram;
+    hs.drawn_stale = stale;
+    hs.drawn_ms = HAL_GetTick();
+    (void)ui_field(184, "notice");
+    uint8_t c = hs.code <= 5u ? hs.code : 0u;
+    if (c == 0u) {
+      ui_text(4, 198, host_titles[0], UF_12, GFX_BLACK);
+    } else {
+      bool warn = (c == 2u || c == 4u || c == 5u);
+      if (warn) {
+        gfx_fill_rect(4, 198, 9, 12, GFX_BLACK);
+        ui_text(6, 198, "!", UF_12, GFX_WHITE);
+      }
+      ui_text(warn ? 16 : 4, 198, host_titles[c], UF_12, GFX_BLACK);
+      if (hs.code_time_valid) {
+        rtc_datetime_t dt;
+        local_time(hs.code_unix, &dt);
+        snprintf(s, sizeof(s), "%02u:%02u " UI_SYM_MIDDOT " %s", dt.hour, dt.min, host_hints[c]);
+      } else {
+        snprintf(s, sizeof(s), "%s", host_hints[c]);
+      }
+      ui_text(4, 211, s, UF_12, GFX_BLACK);
+    }
+  }
+  ui_text_center(228, "other keys: continue", UF_12, GFX_BLACK);
+  ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
+  ui_softkeys(k);
+}
+
+/* Fresh numbers for a screen: idle / list 30 s; lock screen 2 min and only while USB is up. */
+static bool host_fresh_for(ui_screen_t s, uint32_t now)
+{
+  if (!u.set.host_info || !hs.have) return false;
+  if (s == UI_LOCK) return usb_is_configured() && (now - hs.t_ms) <= HOST_LOCK_STALE_MS;
+  return (now - hs.t_ms) <= HOST_STALE_MS;
+}
+
+/* Host status (link_vault.c checked it: unlocked, setting on, values in range, rate limit). Never touches
+ * last_input_ms / entered_ms: a status packet is not activity. Redraws only the idle screen. */
+void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code)
+{
+  uint32_t now = HAL_GetTick();
+  hs.have = true;
+  hs.cpu = cpu;
+  hs.ram = ram;
+  hs.t_ms = now;
+  if (code != 0u) {
+    hs.code = code;
+    hs.code_unix = ui_now_unix(&hs.code_time_valid);
+  }
+  if ((u.screen != UI_IDLE && u.screen != UI_LIST && u.screen != UI_LOCK) || !u.set.host_info || display_busy()) return;
+  int dc = (int)cpu - (int)hs.drawn_cpu, dr = (int)ram - (int)hs.drawn_ram;
+  bool moved = dc >= 5 || dc <= -5 || dr >= 5 || dr <= -5 || hs.drawn_stale;
+  uint32_t gap = (u.screen == UI_LOCK) ? HOST_LOCK_REDRAW_MS : HOST_REDRAW_MS;
+  if ((code != 0u && u.screen == UI_IDLE) || (moved && (now - hs.drawn_ms) >= gap)) ui_redraw();
+}
+
+/* The list screen's status bar shows the latest numbers too (no notices there).
+ * false = host info off, nothing received or older than 30 s. Marks them as drawn. */
+bool ui_host_numbers(uint8_t *cpu, uint8_t *ram)
+{
+  bool fresh = u.set.host_info && hs.have && (HAL_GetTick() - hs.t_ms) <= HOST_STALE_MS;
+  hs.drawn_stale = !fresh;
+  if (!fresh) return false;
+  hs.drawn_cpu = hs.cpu;
+  hs.drawn_ram = hs.ram;
+  hs.drawn_ms = HAL_GetTick();
+  *cpu = hs.cpu;
+  *ram = hs.ram;
+  return true;
+}
+
+static void host_idle_tick(uint32_t now)
+{
+  if ((u.screen != UI_IDLE && u.screen != UI_LIST && u.screen != UI_LOCK) || !u.set.host_info || display_busy()) return;
+  if (u.screen == UI_LOCK && !hs.have) return;               /* nothing shown yet: no redraw */
+  bool stale = !host_fresh_for(u.screen, now);
+  if (stale != hs.drawn_stale) ui_redraw();
 }
 
 static void render_message(void)
@@ -355,9 +549,15 @@ static void ui_render(bool full)
     case UI_WIPED:   render_wiped(full);  break;
     case UI_MESSAGE: render_message();    break;
     case UI_SLEEP:   render_sleep();      break;
+    case UI_IDLE:    render_idle(full);   break;
+    case UI_QR:      ui_qr_render(full);  break;
+#if INKVAULT_GAMES
+    case UI_GAME:    tetris_render(full); break;
+#endif
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
+    case UI_HISTORY: ui_history_render(full); break;
     case UI_LINK:    ui_link_render(full); break;
     case UI_BACKUP:  ui_backup_render(full); break;
     case UI_GEN:
@@ -383,8 +583,16 @@ static ui_screen_t home(void)
 
 void ui_lock(void)
 {
+  hs.code = 0;                 /* notices end with the session */
+  hs.have = false;
+  ui_qr_wipe();
+#if INKVAULT_GAMES
+  tetris_stop();
+#endif
   ui_settings_commit(true);  /* pending changes from the settings screen */
   vault_lock();
+  usb_kbd_abort();           /* nothing more is typed after a lock ... */
+  link_fill_cancel();        /* ... and an active fill ends now (its value is wiped), not at the next poll */
   ui_vault_on_lock();
   ui_gen_wipe();
   ui_backup_wipe();
@@ -406,6 +614,7 @@ static void unlock_flow(ui_screen_t after)
 void ui_event(const button_evt_t *e)
 {
   u.last_input_ms = HAL_GetTick();
+  hs.code = 0;                               /* a notice is cleared by any key */
   power_note_activity();
   if (u.screen == UI_SLEEP) {                /* a button before Standby: stay awake */
     u.sleep_now = false;
@@ -439,6 +648,18 @@ void ui_event(const button_evt_t *e)
     case UI_MESSAGE:
       if (shortp && e->button == 4) ui_go(u.msg_next, false);
       break;
+    case UI_QR:
+      ui_qr_event(e);
+      break;
+#if INKVAULT_GAMES
+    case UI_GAME:
+      tetris_event(e);
+      break;
+#endif
+    case UI_IDLE:                              /* any key continues; B3 locks */
+      if (shortp && e->button == 3) ui_lock();
+      else if (shortp) unlock_flow(UI_LIST);
+      break;
     case UI_PIN:
       ui_pin_event(e);
       break;
@@ -450,6 +671,9 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_ABOUT:
       ui_about_event(e);
+      break;
+    case UI_HISTORY:
+      ui_history_event(e);
       break;
     case UI_LINK:
       ui_link_event(e);
@@ -479,6 +703,88 @@ static bool may_sleep(void)
   if (vault_state() == VAULT_UNLOCKED || !screen_ok) return false;
   if (!u.sleep_now && (sleep_s == 0u || power_idle_ms() < sleep_s * 1000u)) return false;
   return !display_busy() && !display_restoring() && !usb_kbd_busy();
+}
+
+/* Idle screen: after the idle timeout without a button and without a new screen (a request
+ * from the computer opens its own screen and restarts the count), on any screen that may show
+ * something about the vault. Never while typing, during a fill or on a request screen (those
+ * end by their own 60 s timeout). Separate from the auto-lock, which keeps running. */
+static bool may_idle(uint32_t now)
+{
+  uint32_t idle_s = settings_idle_s[u.set.idle];
+  switch (u.screen) {
+    case UI_BOOT: case UI_LOCK: case UI_NOVAULT: case UI_DENIED: case UI_WIPED:
+    case UI_SLEEP: case UI_IDLE: case UI_LINK:
+      u.idle_now = false;
+      return false;
+    default: break;
+  }
+  if (!u.idle_now) {
+    uint32_t last = u.last_input_ms;
+    if ((int32_t)(u.entered_ms - last) > 0) last = u.entered_ms;
+    if (idle_s == 0u || (now - last) < idle_s * 1000u) return false;
+  }
+  return !display_busy() && !usb_kbd_busy() && !link_fill_active();
+}
+
+static void go_idle(void)
+{
+  console_printf("[ui] idle screen (%s, after %u s)\n", screen_names[u.screen], settings_idle_s[u.set.idle]);
+  u.idle_now = false;
+  if (u.screen == UI_SETTINGS) (void)ui_settings_commit(true);
+  if (u.screen == UI_GEN || u.screen == UI_GENOPT) ui_gen_wipe();
+  if (u.screen == UI_BACKUP) ui_backup_wipe();
+  ui_vault_hide_secrets();
+  ui_pin_cancel();
+  if (vault_state() == VAULT_UNLOCKED) ui_go_clean(UI_IDLE);
+  else ui_go_clean(home());
+}
+
+/* Lock when the USB host goes away (unplugged, unconfigured or suspended for USB_LOST_LOCK_MS),
+ * through the same path as the manual lock (ui_lock: vault key, link session, pending request,
+ * drive). Armed only after USB was configured while the vault was unlocked, so a device unlocked on
+ * a power bank (no host) still works on its own. */
+static void usb_loss_check(uint32_t now)
+{
+  static bool armed;
+  static uint32_t lost_ms;
+  if (vault_state() != VAULT_UNLOCKED) {
+    armed = false;
+    lost_ms = 0;
+    return;
+  }
+  if (usb_is_configured()) {
+    armed = true;
+    lost_ms = 0;
+    return;
+  }
+  if (!armed || !u.set.usb_lock) return;
+  if (lost_ms == 0u) {
+    lost_ms = now | 1u;
+  } else if ((now - lost_ms) > USB_LOST_LOCK_MS) {
+    console_printf("[ui] USB host gone for %lu ms: lock\n", (unsigned long)(now - lost_ms));
+    armed = false;
+    lost_ms = 0;
+    ui_lock();
+  }
+}
+
+void ui_set_usb_lock(bool on) { u.set.usb_lock = on; ui_settings_mark(); (void)ui_settings_commit(true); }
+bool ui_usb_lock(void) { return u.set.usb_lock; }
+void ui_set_host_info(bool on) { u.set.host_info = on; ui_settings_mark(); (void)ui_settings_commit(true); }
+bool ui_host_info(void) { return u.set.host_info; }
+
+void ui_idle_now(void) { u.idle_now = true; }
+uint16_t ui_idle_timeout(void) { return settings_idle_s[u.set.idle]; }
+void ui_set_idle(uint16_t seconds)
+{
+  uint8_t i = 0;
+  for (uint8_t k = 0; k < SETTINGS_IDLE_COUNT; k++) {
+    if (settings_idle_s[k] <= seconds) i = k;
+  }
+  u.set.idle = i;
+  ui_settings_mark();
+  (void)ui_settings_commit(true);
 }
 
 static void enter_standby(void)
@@ -530,7 +836,7 @@ void ui_tick(void)
   if (u.screen == UI_MESSAGE && u.msg_ms != 0u && (now - u.entered_ms) > u.msg_ms) {
     ui_go(u.msg_next, false);
   }
-  if (u.screen == UI_LOCK) {
+  if (u.screen == UI_LOCK || u.screen == UI_IDLE) {
     bool valid;
     uint32_t t = ui_now_unix(&valid);
     bool minute = valid && (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u != u.drawn_minute;
@@ -538,12 +844,20 @@ void ui_tick(void)
       ui_redraw();
     }
   }
+  usb_loss_check(now);
+  if (may_idle(now)) go_idle();
+  host_idle_tick(now);
+  ui_qr_tick();
+#if INKVAULT_GAMES
+  tetris_tick();
+#endif
   uint32_t autolock_s = settings_autolock_s[u.set.autolock];
   if (vault_state() == VAULT_UNLOCKED && autolock_s != 0u &&
       (now - u.last_input_ms) > autolock_s * 1000u && !usb_kbd_busy()) {
     ui_lock();
   }
   ui_vault_tick(u.screen);
+  ui_link_tick();
   ui_backup_tick();
   ui_anim_poll();
 }
@@ -576,6 +890,7 @@ settings_t *ui_settings(void) { return &u.set; }
 void ui_settings_load(void)
 {
   (void)settings_unpack(vault_settings(), &u.set);
+  settings_unpack_ext(vault_settings_ext(), &u.set);
   u.set_dirty = false;
   ui_gen_reload_options();
   update_leds();
@@ -592,7 +907,7 @@ bool ui_settings_commit(bool store)
   update_leds();
   if (!store || !u.set_dirty) return true;
   if (vault_state() == VAULT_NONE) return true;       /* kept in RAM until a vault exists */
-  if (vault_save_settings(settings_pack(&u.set)) != VAULT_OK) return false;
+  if (vault_save_settings2(settings_pack(&u.set), settings_pack_ext(&u.set)) != VAULT_OK) return false;
   u.set_dirty = false;
   return true;
 }
@@ -623,8 +938,23 @@ void ui_set_autolock(uint16_t seconds)
 }
 uint16_t ui_autolock(void) { return settings_autolock_s[u.set.autolock]; }
 void ui_set_leds(bool on) { u.set.leds = on; ui_settings_mark(); (void)ui_settings_commit(true); }
+bool ui_set_full_refresh(uint8_t mode)
+{
+  if (mode >= SETTINGS_FULL_COUNT) return false;
+  u.set.full_refresh = mode;
+  ui_settings_mark();
+  (void)ui_settings_commit(true);
+  return true;
+}
+uint8_t ui_full_refresh(void) { return u.set.full_refresh; }
 bool ui_leds(void) { return u.set.leds; }
 const char *ui_screen_name(void) { return screen_names[u.screen]; }
+bool ui_show_qr(uint16_t id)
+{
+  if (vault_state() != VAULT_UNLOCKED) return false;
+  return ui_vault_qr(id);
+}
+
 bool ui_open_entry(uint16_t id)
 {
   if (vault_state() != VAULT_UNLOCKED) return false;

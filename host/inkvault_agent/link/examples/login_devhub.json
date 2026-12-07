@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "app": { "kind": "browser", "name": "Firefox", "url": "https://devhub.localhost/login", "domain": "devhub.localhost" },
+  "page": { "kind": "login", "looks_like": "DevHub", "phishing": { "risk": "low" } },
+  "profile": null,
+  "fields": [
+    { "id": "user", "type": "username", "label": "Username", "after": "tab" },
+    { "id": "pass", "type": "password", "label": "Password", "after": "enter" }
+  ]
+}

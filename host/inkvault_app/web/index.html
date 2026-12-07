@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkVault</title>
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+<aside class="side">
+  <div class="brand">
+    <picture>
+      <source srcset="mark-dark.svg" media="(prefers-color-scheme: dark)">
+      <img src="mark.svg" alt="" width="24" height="32">
+    </picture>
+    <span class="wordmark">Ink<span class="accent">Vault</span></span>
+  </div>
+  <nav class="nav" aria-label="Sections">
+    <button type="button" class="nav-item" data-view="device" aria-current="page">Device</button>
+    <button type="button" class="nav-item" data-view="vault">Vault</button>
+    <button type="button" class="nav-item" data-view="history">Fill history</button>
+    <button type="button" class="nav-item" data-view="backup">Backup</button>
+    <button type="button" class="nav-item" data-view="settings">Settings</button>
+  </nav>
+  <div class="side-foot">
+    <div class="dotline"><span class="dot" id="sf-dev-dot"></span><span id="sf-dev">device</span></div>
+    <div class="dotline"><span class="dot" id="sf-llm-dot"></span><span id="sf-llm">model</span></div>
+    <div class="dotline"><span class="dot" id="sf-conn-dot"></span><span id="sf-conn">connecting…</span></div>
+    <div class="hotkey mono"><span>fill</span><span>Ctrl+Alt+P</span></div>
+    <div class="hotkey mono"><span>open</span><span>Ctrl+Shift+P</span></div>
+    <button type="button" class="link small" data-goto="setup">Setup guide →</button>
+  </div>
+</aside>
+
+<div class="main">
+  <header class="head">
+    <h1 id="view-title">Device</h1>
+    <div class="head-tags">
+      <span class="tag outline" id="tag-mock" hidden>mock</span>
+      <span class="tag outline" id="tag-lock">—</span>
+      <span class="tag" id="tag-link">—</span>
+    </div>
+  </header>
+  <div class="banner" id="banner" hidden></div>
+  <div class="debug-strip mono" id="pin-off" hidden role="status">debug: PIN off — <span id="pin-off-t">anyone holding
+    the device can use the vault. Set a PIN on the device before real use.</span></div>
+
+  <!-- ===== App gate: the owner's InkVault, connected and unlocked ===== -->
+  <article class="card gate-card" id="gate-card" hidden aria-live="polite">
+    <span class="gate-icon" aria-hidden="true"></span>
+    <div class="gate-body">
+      <h2 id="gate-h">InkVault needed</h2>
+      <p id="gate-t">—</p>
+      <ul class="kv small" id="gate-ids" hidden>
+        <li><span>Set up in this app</span><span class="mono" id="gate-mine">—</span></li>
+        <li><span>Connected now</span><span class="mono" id="gate-now">—</span></li>
+        <li><span>Checked by</span><span id="gate-by">—</span></li>
+      </ul>
+      <p class="note" id="gate-note" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="gate-mine-btn" hidden>This is my InkVault</button>
+        <button type="button" class="btn" id="gate-replace" hidden>Use this device instead</button>
+        <button type="button" class="btn" id="gate-connect" hidden>Connect</button>
+        <button type="button" class="link small" data-goto="setup" id="gate-setup" hidden>Setup guide →</button>
+      </div>
+    </div>
+  </article>
+
+  <!-- ===== Device ===== -->
+  <section class="view" id="view-device">
+    <div class="cols">
+      <div class="col">
+        <article class="card flow-card" id="flow-card" hidden>
+          <div class="card-head2">
+            <h2>Sign-in <span class="mono site" id="fl-site"></span></h2>
+            <span class="tag" id="fl-tag">…</span>
+          </div>
+          <p class="flow-now" id="fl-now">—</p>
+          <ol class="flow-steps" id="fl-steps"></ol>
+          <p class="small muted" id="fl-holds"></p>
+          <p class="note" id="fl-msg" hidden></p>
+          <div class="actions">
+            <button type="button" class="btn danger" id="fl-stop">Stop</button>
+            <button type="button" class="btn primary" id="fl-resume">Resume</button>
+            <button type="button" class="btn ghost" id="fl-dismiss">Dismiss</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <h2>InkVault device</h2>
+          <p class="sub mono" id="dev-sub">—</p>
+          <ul class="status">
+            <li><span class="dot" id="st-conn-dot"></span><b id="st-conn">Not connected</b><span id="st-conn-d"></span></li>
+            <li><span class="dot" id="st-mine-dot"></span><b id="st-mine">This app's device</b><span id="st-mine-d"></span></li>
+            <li><span class="dot" id="st-lock-dot"></span><b id="st-lock">Vault</b><span id="st-lock-d"></span></li>
+            <li><span class="dot" id="st-sess-dot"></span><b id="st-sess">This computer</b><span id="st-sess-d"></span></li>
+            <li><span class="dot" id="st-link-dot"></span><b id="st-link">Secure link</b><span id="st-link-d"></span></li>
+            <li><span class="dot" id="st-fill-dot"></span><b>Fill</b><span id="st-fill-d"></span></li>
+            <li><span class="dot" id="st-clock-dot"></span><b id="st-clock">Clock</b><span><span id="st-clock-d"></span>
+              <button type="button" class="link small" id="clock-sync" hidden>Sync now</button></span></li>
+          </ul>
+          <div class="actions">
+            <button type="button" class="btn" id="btn-session">Allow this computer</button>
+            <button type="button" class="btn" id="btn-pair">Pair</button>
+            <button type="button" class="btn" id="btn-lock">Lock device</button>
+            <button type="button" class="btn" id="btn-conn">Disconnect</button>
+          </div>
+          <div class="confirm" id="dev-confirm" hidden>
+            <span class="confirm-icon" aria-hidden="true"></span>
+            <div><b>Confirm on the device…</b><span id="dev-confirm-t">hold B4 to allow, B1 to cancel</span></div>
+          </div>
+          <p class="note" id="dev-note" hidden></p>
+        </article>
+
+        <article class="card">
+          <h2>Last fill</h2>
+          <div id="last-fill"><p class="muted">No fills since the app started.</p></div>
+          <button type="button" class="link" data-goto="history">Open fill history →</button>
+        </article>
+
+        <article class="card">
+          <h2>How to fill</h2>
+          <p>Focus a sign-in page or a form and press <b>Ctrl+Alt+P</b> (or Super+P).</p>
+          <p class="muted">The device shows what the computer asks for. Hold B4 on the device to allow, B1 to
+            deny. The app never sees a secret.</p>
+          <p class="device-hint" id="fill-wait" hidden>Look at the device: hold <b>B4</b> to allow, <b>B1</b> to deny.</p>
+          <div class="actions">
+            <button type="button" class="btn primary" id="btn-fill">Fill after 3 s</button>
+            <span class="muted small">then switch to the window to fill</span>
+          </div>
+          <p class="small muted" id="fill-gate" hidden></p>
+          <p class="small muted" id="fill-unavailable" hidden>The assistant is not installed on this computer.</p>
+        </article>
+      </div>
+
+      <div class="col narrow">
+        <div class="device-frame" id="mock-box" hidden>
+          <pre id="mock-screen"></pre>
+        </div>
+        <p class="small muted" id="mock-caption" hidden>mock device: emulate the buttons with
+          <code>inkvault_app ctl press b4</code> / <code>press b1</code></p>
+        <article class="card">
+          <h2>Activity</h2>
+          <ol class="log mono" id="log"></ol>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Vault ===== -->
+  <section class="view" id="view-vault" hidden>
+    <div class="cols">
+      <article class="card col list-card">
+        <div class="list-tools">
+          <input type="search" id="v-search" placeholder="search title or site" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn primary" id="v-add">+ Add</button>
+        </div>
+        <div id="v-locked" class="empty-state" hidden>
+          <p><b id="v-locked-h">No access yet</b></p>
+          <p class="muted" id="v-locked-t">The device shows entry titles to this computer only after you allow it there.</p>
+          <button type="button" class="btn primary" id="v-allow">Allow this computer</button>
+        </div>
+        <table class="vlist" id="v-table">
+          <thead><tr><th>Title</th><th>Site</th><th></th></tr></thead>
+          <tbody id="v-rows"></tbody>
+        </table>
+        <p class="small muted foot" id="v-count"></p>
+      </article>
+
+      <article class="card col editor" id="v-editor" hidden>
+        <h2 id="e-head">New entry</h2>
+        <form id="e-form" autocomplete="off" novalidate>
+          <div class="seg" id="e-type-row">
+            <label><input type="radio" name="etype" value="password" checked> Sign-in</label>
+            <label><input type="radio" name="etype" value="identity"> Identity profile</label>
+            <label id="e-type-card"><input type="radio" name="etype" value="card"> Payment card</label>
+          </div>
+          <label class="field">Title<input id="e-title" maxlength="64" spellcheck="false"></label>
+
+          <div id="e-login">
+            <label class="field">User name<input id="e-user" maxlength="64" spellcheck="false"></label>
+            <label class="field">Site<input id="e-site" class="mono" maxlength="100" spellcheck="false"
+              placeholder="northwind-bank.localhost"></label>
+            <p class="hint">fills only on this exact site · *.site for its subdomains · app:name for an app</p>
+            <div class="field">Password
+              <p class="plain" id="e-pw-state">stored on the device — never shown here</p>
+              <label class="check"><input type="checkbox" id="e-gen"> Generate a new one on the device</label>
+            </div>
+            <div class="field">2FA codes
+              <p class="plain" id="e-totp-state">not set up</p>
+              <label class="check" id="e-totp-rm-row" hidden><input type="checkbox" id="e-totp-rm"> Remove 2FA</label>
+              <div class="inline">
+                <input id="e-otp" class="mono" placeholder="otpauth://totp/…" autocomplete="off" spellcheck="false">
+                <button type="button" class="btn" id="e-otp-btn">Import</button>
+              </div>
+              <p class="hint">goes straight to the device, then is cleared here</p>
+            </div>
+          </div>
+
+          <div id="e-card" hidden>
+            <label class="field">Name on the card<input id="e-card-holder" maxlength="64" spellcheck="false" autocomplete="off"></label>
+            <label class="field">Card number<input id="e-card-number" type="password" class="mono" inputmode="numeric" maxlength="23"
+              autocomplete="off" spellcheck="false" placeholder="digits, spaces allowed"></label>
+            <p class="hint" id="e-card-number-hint">goes straight to the device, then is cleared here · only the last 4 digits come back</p>
+            <label class="field">Expiry (MM/YY)<input id="e-card-expiry" class="mono" maxlength="7" autocomplete="off"
+              spellcheck="false" placeholder="12/29"></label>
+            <p class="hint">no security code (CVV) here: you type it yourself at checkout · the device asks before every use</p>
+          </div>
+
+          <div id="e-identity" hidden>
+            <div class="seg">
+              <label><input type="radio" name="eprof" value="personal" checked> Personal</label>
+              <label><input type="radio" name="eprof" value="work"> Work</label>
+            </div>
+            <div class="grid2">
+              <label class="field">Given name<input data-id="given_name" maxlength="64"></label>
+              <label class="field">Family name<input data-id="family_name" maxlength="64"></label>
+              <label class="field wide">Street<input data-id="street" maxlength="64"></label>
+              <label class="field">City<input data-id="city" maxlength="64"></label>
+              <label class="field">Postal code<input data-id="postal_code" maxlength="64"></label>
+              <label class="field">Country<input data-id="country" maxlength="64"></label>
+              <label class="field">Phone<input data-id="phone" maxlength="64"></label>
+              <label class="field wide">E-mail<input data-id="email" maxlength="64"></label>
+            </div>
+            <p class="hint">date of birth and ID numbers stay on the device: the app never reads or shows them</p>
+          </div>
+
+          <div class="field" id="e-exp-row" hidden>Expiry date
+            <div class="inline">
+              <input type="date" id="e-exp-date" min="2020-01-01" max="2099-12-31">
+              <input type="time" id="e-exp-time" step="60" title="optional: without a time, the end of that day">
+              <button type="button" class="btn ghost" id="e-exp-clear">No date</button>
+            </div>
+            <p class="hint" id="e-exp-hint">optional · the device marks the entry when the date comes close</p>
+          </div>
+
+          <div class="confirm" id="e-confirm" hidden>
+            <span class="confirm-icon" aria-hidden="true"></span>
+            <div><b>Confirm on the device…</b><span>hold B4 to save the change, B1 to cancel</span></div>
+          </div>
+          <p class="note" id="e-note" hidden></p>
+          <div class="actions spread">
+            <div>
+              <button type="submit" class="btn primary" id="e-save">Save</button>
+              <button type="button" class="btn" id="e-cancel">Cancel</button>
+            </div>
+            <button type="button" class="btn danger" id="e-delete" hidden>Delete</button>
+          </div>
+        </form>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===== History ===== -->
+  <section class="view" id="view-history" hidden>
+    <div class="cols">
+      <article class="card col">
+        <div class="card-head2"><h2>On the device</h2>
+          <button type="button" class="btn" id="au-read">Read the device log</button></div>
+        <p class="small muted">The device's own record of every fill: when, where, which entry, which fields, and what
+          happened. It keeps the newest 64 and writes nothing while locked. Never a secret.</p>
+        <div class="confirm" id="au-confirm" hidden>
+          <span class="confirm-icon" aria-hidden="true"></span>
+          <div><b>Confirm on the device…</b><span>hold B4 to let this computer read the log</span></div>
+        </div>
+        <p class="note" id="au-note" hidden></p>
+        <ol class="fills audit" id="au-list"></ol>
+        <p class="muted" id="au-empty">Not read yet.</p>
+      </article>
+      <article class="card col">
+        <h2>Since the app started</h2>
+        <ol class="fills" id="fills"></ol>
+        <p class="muted" id="fills-empty">No fills yet.</p>
+      </article>
+    </div>
+  </section>
+
+
+  <!-- ===== Backup ===== -->
+  <section class="view" id="view-backup" hidden>
+    <div class="cols">
+      <article class="card col">
+        <h2>Make a backup</h2>
+        <p>The device encrypts every entry with a key from its six backup words and gives this computer only
+          the encrypted file. The words are shown and entered on the device only — never here.</p>
+        <p class="small muted">Saved in <span class="mono" id="bk-dir">—</span></p>
+        <div class="confirm" id="bk-confirm" hidden>
+          <span class="confirm-icon" aria-hidden="true"></span>
+          <div><b>Confirm on the device…</b><span id="bk-confirm-t">hold B4 to export the encrypted backup</span></div>
+        </div>
+        <p class="note" id="bk-note" hidden></p>
+        <div class="actions"><button type="button" class="btn primary" id="bk-make">Back up now</button></div>
+      </article>
+      <article class="card col">
+        <h2>Restore</h2>
+        <p class="small muted">Restoring replaces <b>all</b> entries on the device with the backup's. The device shows
+          the date and the number of entries first; on another device it asks for the six words on its screen.</p>
+        <ol class="fills" id="bk-list"></ol>
+        <p class="muted" id="bk-empty">No backups yet.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===== Settings ===== -->
+  <section class="view" id="view-settings" hidden>
+    <div class="cols">
+    <div class="col">
+    <article class="card">
+      <h2>Local model</h2>
+      <p class="muted small">Reads labels the rules cannot. Runs on this computer only; it never sees a secret.</p>
+      <div class="radios" id="set-model">
+        <label><input type="radio" name="model" value="1.7b"> <b>Qwen3 1.7B</b> <span class="muted">better, slower</span></label>
+        <label><input type="radio" name="model" value="0.6b"> <b>Qwen3 0.6B</b> <span class="muted">faster</span></label>
+        <label><input type="radio" name="model" value="off"> <b>Off</b> <span class="muted">rules only</span></label>
+      </div>
+      <label class="check plainc"><input type="checkbox" id="set-autostart"> Start the model together with the app</label>
+      <p class="small muted" id="set-file"></p>
+    </article>
+    <article class="card">
+      <h2>Hotkeys and start</h2>
+      <ul class="kv" id="set-keys"></ul>
+      <ul class="kv"><li><span>Start at login</span><span id="set-auto">—</span></li></ul>
+      <label class="check plainc"><input type="checkbox" id="set-open-on-connect"> Open the app when InkVault is plugged in</label>
+      <p class="small muted">Changed outside the app (desktop shortcuts and start at login: see the README).</p>
+    </article>
+    <article class="card">
+      <h2>Idle screen on the device</h2>
+      <p class="muted small">What this computer may show on InkVault's idle screen. Only numbers and fixed messages
+        from a list the device knows — never text from a page or a file.</p>
+      <div class="radios" id="hs-set">
+        <label class="check plainc"><input type="checkbox" data-hs="host_stats"> Computer load (CPU, RAM)</label>
+        <label class="check plainc"><input type="checkbox" data-hs="notify_fill"> Fill done / blocked</label>
+        <label class="check plainc"><input type="checkbox" data-hs="notify_clock"> Clock synced</label>
+        <label class="check plainc"><input type="checkbox" data-hs="notify_expiry"> An entry expires soon</label>
+        <label class="check plainc"><input type="checkbox" data-hs="notify_backup"> Backup reminder</label>
+      </div>
+      <p class="small muted" id="hs-state">—</p>
+    </article>
+    <article class="card">
+      <h2>Device</h2>
+      <p class="small muted">Kept on the device. Every change is shown there and needs a hold of B4. The PIN and
+        "auto-lock off" are set on the device only; 3 wrong PINs wipe the vault.</p>
+      <p class="note" id="ds-gate" hidden></p>
+      <form id="ds-form" class="dset" autocomplete="off" novalidate>
+        <label>Auto-lock <select id="ds-autolock_s" data-name="autolock_s" data-num="1">
+          <option value="0" disabled>off (set on the device)</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option>
+          <option value="300">5 min</option><option value="600">10 min</option></select></label>
+        <label>Screen sleep <select id="ds-sleep_s" data-name="sleep_s" data-num="1">
+          <option value="0">never</option><option value="60">1 min</option><option value="120">2 min</option>
+          <option value="300">5 min</option><option value="600">10 min</option></select></label>
+        <label id="ds-idle-row">Idle screen <select id="ds-idle_s" data-name="idle_s" data-num="1">
+          <option value="0">off</option><option value="60">1 min</option><option value="120">2 min</option>
+          <option value="300">5 min</option><option value="600">10 min</option></select></label>
+        <label>E-paper full refresh <select id="ds-full_refresh" data-name="full_refresh">
+          <option value="rare">rare</option><option value="normal">normal</option><option value="off">off</option></select></label>
+        <label>LEDs <select id="ds-leds" data-name="leds" data-bool="1">
+          <option value="1">on</option><option value="0">off</option></select></label>
+        <label id="ds-host_info-row">Host info on the idle screen <select id="ds-host_info" data-name="host_info" data-bool="1">
+          <option value="1">on</option><option value="0">off</option></select></label>
+        <label id="ds-usb_lock-row">Lock when USB is lost <select id="ds-usb_lock" data-name="usb_lock" data-bool="1">
+          <option value="1">on</option><option value="0" disabled>off (set on the device)</option></select></label>
+        <label>Time zone <select id="ds-tz_min" data-name="tz_min" data-num="1"></select></label>
+        <label>Mode <select id="ds-mode" data-name="mode">
+          <option value="strict">strict</option><option value="geek">geek</option></select></label>
+      </form>
+      <div class="actions">
+        <button type="button" class="btn" id="ds-tz-host">Use this computer's time zone</button>
+        <span class="small muted" id="ds-tz-host-t"></span>
+      </div>
+      <label class="check plainc"><input type="checkbox" id="set-tz-follow"> Follow the computer's time zone (summer
+        time, travel): the device asks once, hold B4</label>
+      <ul class="kv"><li><span>Secure link required</span><span id="ds-secure">—</span></li>
+        <li><span>This app's device</span><span class="mono" id="ds-mine">—</span></li>
+        <li><span>Device clock</span><span><span id="ds-clock">—</span>
+          <button type="button" class="link small" id="ds-clock-sync">Sync now</button></span></li></ul>
+      <div class="confirm" id="ds-confirm" hidden>
+        <span class="confirm-icon" aria-hidden="true"></span>
+        <div><b>Confirm on the device…</b><span id="ds-confirm-t">hold B4 to change the setting</span></div>
+      </div>
+      <p class="note" id="ds-note" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn" id="ds-read">Read from the device</button>
+        <span class="small muted">a changed value is sent when you leave the field</span>
+      </div>
+    </article>
+    </div>
+    <div class="col">
+    <article class="card">
+      <h2>Assistant</h2>
+      <ul class="kv">
+        <li><span>Reads windows with</span><span id="ag-perception">—</span></li>
+        <li><span>Planner</span><span id="ag-planner">—</span></li>
+        <li><span>Local model</span><span id="ag-llm">—</span></li>
+      </ul>
+      <p class="small muted" id="ag-note" hidden></p>
+      <h3 class="minor" id="ag-checks-h" hidden>What works on this computer</h3>
+      <ul class="checks" id="ag-checks"></ul>
+      <div class="actions">
+        <button type="button" class="btn" id="btn-llm-17">Start model 1.7B</button>
+        <button type="button" class="btn" id="btn-llm-06">Start 0.6B</button>
+        <button type="button" class="btn" id="btn-llm-stop">Stop model</button>
+        <button type="button" class="btn ghost" id="btn-doctor">Check again</button>
+      </div>
+    </article>
+    </div>
+    </div>
+  </section>
+
+  <!-- ===== First run ===== -->
+  <section class="view" id="view-setup" hidden>
+    <div class="setup">
+      <ol class="steps" id="steps">
+        <li data-step="1"><span class="num">1</span>Find the device</li>
+        <li data-step="2"><span class="num">2</span>Pair</li>
+        <li data-step="3"><span class="num">3</span>Demo vault (optional)</li>
+        <li data-step="4"><span class="num">4</span>Test fill</li>
+      </ol>
+      <article class="card step-card">
+        <div class="step" id="step-1">
+          <h2>1&nbsp; Find the device</h2>
+          <p class="sub mono" id="s1-sub">—</p>
+          <p id="s1-text">Plug the InkVault device into this computer (connect the panel first, then the USB cable).</p>
+          <p class="muted" id="s1-hint"></p>
+          <p class="note" id="s1-note" hidden></p>
+          <div class="actions spread">
+            <div><button type="button" class="btn" id="s1-replace" hidden>Use this device instead</button></div>
+            <button type="button" class="btn primary" id="s1-next">Next</button>
+          </div>
+        </div>
+        <div class="step" id="step-2" hidden>
+          <h2>2&nbsp; Pair with the device</h2>
+          <p class="sub mono" id="s2-sub">—</p>
+          <p class="small muted">code on this computer</p>
+          <p class="sas mono" id="s2-sas">··· ···</p>
+          <div class="sas-bar"></div>
+          <p>Compare it with the device screen.<br>Same → hold B4 on the device.<br>Different → press B1.</p>
+          <div class="confirm" id="s2-wait" hidden>
+            <span class="confirm-icon" aria-hidden="true"></span>
+            <div><b>Waiting for the device…</b><span>hold B4 there if the codes match</span></div>
+          </div>
+          <p class="note" id="s2-note" hidden></p>
+          <div class="actions spread">
+            <div>
+              <button type="button" class="btn" data-back="1">Back</button>
+              <button type="button" class="btn" id="s2-skip">Skip (unencrypted link)</button>
+            </div>
+            <button type="button" class="btn primary" id="s2-next" hidden>Next</button>
+          </div>
+        </div>
+        <div class="step" id="step-3" hidden>
+          <h2>3&nbsp; Demo vault <span class="muted">(optional)</span></h2>
+          <p>Put the synthetic demo entries on the device: sign-ins for the demo sites (Northwind Bank, DevHub, …)
+            and identity profiles. Fictional data only. The device asks you to confirm each new entry; entries
+            that are already there are skipped.</p>
+          <div class="confirm" id="s3-wait" hidden>
+            <span class="confirm-icon" aria-hidden="true"></span>
+            <div><b id="s3-wait-t">Confirm on the device…</b><span>hold B4 to allow, B1 to skip</span></div>
+          </div>
+          <p class="note" id="s3-note" hidden></p>
+          <div class="actions spread">
+            <div>
+              <button type="button" class="btn" data-back="2">Back</button>
+              <button type="button" class="btn" id="s3-skip">Skip</button>
+            </div>
+            <button type="button" class="btn primary" id="s3-load">Load demo entries</button>
+          </div>
+        </div>
+        <div class="step" id="step-4" hidden>
+          <h2>4&nbsp; Test fill</h2>
+          <ol class="howto">
+            <li>Open the demo sign-in page.</li>
+            <li>Click into the <b>User name</b> field.</li>
+            <li>Press <b>Ctrl+Alt+P</b> (or Super+P).</li>
+            <li>Look at the device and hold <b>B4</b>.</li>
+          </ol>
+          <p class="note" id="s4-note" hidden></p>
+          <div class="done-box" id="s4-done" hidden><span class="tag fill">ok</span> <span id="s4-done-t"></span></div>
+          <div class="actions spread">
+            <div>
+              <button type="button" class="btn" data-back="3">Back</button>
+              <button type="button" class="btn" id="s4-open">Open the demo sign-in page</button>
+            </div>
+            <button type="button" class="btn primary" id="s4-finish">Finish</button>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+</div>
+</div>
+
+<dialog id="pair-dlg" aria-labelledby="pair-h">
+  <h2 id="pair-h">Pair with the device</h2>
+  <p class="muted">Set up an encrypted link. Compare the code once.</p>
+  <p class="small muted">code on this computer</p>
+  <p class="sas mono" id="pair-sas">··· ···</p>
+  <div class="sas-bar"></div>
+  <p id="pair-text">The device shows a code too.<br>Same code → hold B4 on the device.<br>Different code →
+    press B1: someone may be in between. Do not pair.</p>
+  <div class="confirm" id="pair-wait">
+    <span class="confirm-icon" aria-hidden="true"></span>
+    <div><b>Waiting for the device…</b><span>hold B4 there if the codes match</span></div>
+  </div>
+  <p class="note" id="pair-note" hidden></p>
+  <div class="actions">
+    <button type="button" class="btn" id="pair-close">Cancel</button>
+    <span class="small muted">no “pair” button here: the device decides</span>
+  </div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "app": { "kind": "browser", "name": "Firefox", "url": "https://northwind-bank.example/login", "domain": "northwind-bank.example" },
+  "page": { "kind": "login", "looks_like": "Northwind Bank", "phishing": { "risk": "medium", "reasons": ["brand does not match domain"] } },
+  "profile": null,
+  "fields": [
+    { "id": "user", "type": "username", "after": "tab" },
+    { "id": "pass", "type": "password", "after": "enter" }
+  ]
+}

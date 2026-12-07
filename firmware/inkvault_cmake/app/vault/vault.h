@@ -1,5 +1,5 @@
 /* Vault key management: creation, PIN unlock with a persistent attempt
- * counter, lock, wipe. Design: firmware/VAULT_DESIGN.md §2–4.
+ * counter, lock, wipe.
  *
  *   K_pin = SAES-ECB[DHUK]( SHA-256(salt || PIN || "InkVault PIN v1") )
  *   state = AES-256-GCM(K_pin, VK), AAD = "IVS1" || version || salt
@@ -54,6 +54,9 @@ const uint8_t *vault_key(void);
 uint32_t vault_settings(void);
 /* Store a new settings word (vault locked or unlocked; one state record). */
 vault_result_t vault_save_settings(uint32_t settings);
+/* Second settings byte (settings_pack_ext), 0 = defaults; save both in one state record. */
+uint8_t vault_settings_ext(void);
+vault_result_t vault_save_settings2(uint32_t settings, uint8_t ext);
 
 const char *vault_result_name(vault_result_t r);
 const char *vault_state_name(vault_state_t s);

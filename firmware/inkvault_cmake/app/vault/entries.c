@@ -57,7 +57,10 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
 
   if (*id != 0u) {
     r = vlog_get(*id, &old_type, plain, sizeof(plain), &old);
-    if (r != VLOG_OK) return r;
+    if (r != VLOG_OK) {
+      crypto_wipe(plain, sizeof(plain));                     /* nothing left behind */
+      return r;
+    }
     /* keep the stored fields that are not given */
     for (uint32_t i = 0; i + 3u <= old;) {
       uint8_t t = plain[i];
@@ -133,6 +136,23 @@ vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t ma
   return r;
 }
 
+bool entry_expires(uint16_t id, uint32_t *unix_s)
+{
+  uint8_t b[4];
+  uint16_t l = 0;
+  if (entry_field(id, FIELD_EXPIRES, b, sizeof(b), &l) != VLOG_OK || l != 4u) return false;
+  uint32_t t = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+  if (t < ENTRY_EXPIRES_MIN || t > ENTRY_EXPIRES_MAX) return false;
+  *unix_s = t;
+  return true;
+}
+
+int32_t entry_expiry_days(uint32_t expires, uint32_t now)
+{
+  if (expires > now) return (int32_t)((expires - now + 86399u) / 86400u);
+  return -1 - (int32_t)((now - expires) / 86400u);
+}
+
 const char *entry_type_name(uint8_t type)
 {
   switch (type) {
@@ -140,6 +160,8 @@ const char *entry_type_name(uint8_t type)
     case ENTRY_TOTP:     return "totp";
     case ENTRY_NOTE:     return "note";
     case ENTRY_KEY:      return "key";
+    case ENTRY_IDENTITY: return "identity";
+    case ENTRY_CARD:     return "card";
     default:             return "?";
   }
 }

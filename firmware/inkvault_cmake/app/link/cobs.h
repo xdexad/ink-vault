@@ -15,6 +15,9 @@ size_t cobs_encode(const uint8_t *in, size_t len, uint8_t *out);
 /* Decode len bytes (without the delimiter) into out (>= len bytes).
  * Returns the decoded length, or (size_t)-1 if the input is malformed. */
 size_t cobs_decode(const uint8_t *in, size_t len, uint8_t *out);
+/* Same, but never writes more than max bytes: (size_t)-1 if the decoded
+ * data would not fit (decode received frames with this one). */
+size_t cobs_decode_max(const uint8_t *in, size_t len, uint8_t *out, size_t max);
 
 /* CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no xorout.
  * Check value for "123456789" is 0x29B1. */

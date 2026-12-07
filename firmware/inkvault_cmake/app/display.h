@@ -3,6 +3,7 @@
 #define DISPLAY_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Draw the current UI screen into the gfx buffers; full = the frame will be
  * shown with a FULL refresh (red visible), else PARTIAL (dither red). */
@@ -14,6 +15,10 @@ void display_init(void);
 void display_set_renderer(display_render_fn render_fn, display_full_fn wants_full);
 /* Ask for a redraw; full forces a FULL refresh. */
 void display_request(bool full);
+/* Fast B/W cleanup instead of a FULL (~1.6 s): clears the ghost of a secret without red. */
+void display_request_clean(void);
+/* Ghosting cleanup policy: 0 rare (200 partials / 10 min idle), 1 normal (50 / 2 min), 2 off. */
+void display_set_full_mode(uint8_t mode);
 /* Call from the main loop. */
 void display_poll(void);
 /* A button was used (activity timer, stops the restore cycle). */

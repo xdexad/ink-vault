@@ -7,6 +7,9 @@ OUT="${TMPDIR:-/tmp}/inkvault_host_tests"
 mkdir -p "$OUT"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub" -I"$APP/usb" \
   "$HERE/test_usb.c" "$APP/usb/usb_keymap.c" "$APP/usb/usb_desc.c" -o "$OUT/test_usb"
+gcc -std=c11 -Wall -Wextra -Werror -DINKVAULT_CCID=1 -I"$HERE/stub" -I"$APP/usb" -I"$APP/ccid" \
+  "$HERE/test_usb.c" "$APP/usb/usb_keymap.c" "$APP/usb/usb_desc.c" -o "$OUT/test_usb_ccid"
+"$OUT/test_usb_ccid"
 "$OUT/test_usb"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_link.c" "$APP/link/cobs.c" -o "$OUT/test_link"
@@ -22,3 +25,20 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP" -I"$APP/gen" \
   "$HERE/test_settings.c" "$APP/settings.c" "$APP/gen/pwgen.c" "$APP/gen/wordlist.c" "$APP/gen/wordlist_eff.c" \
   -lm -o "$OUT/test_settings"
 "$OUT/test_settings"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
+  "$HERE/test_fill_policy.c" "$APP/link/fill_policy.c" -o "$OUT/test_fill_policy"
+"$OUT/test_fill_policy"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
+  "$HERE/test_tetris.c" "$APP/games/tetris_logic.c" -o "$OUT/test_tetris"
+"$OUT/test_tetris"
+# smart-card mode (CCID + PIV): needs libssl-dev for the test platform's crypto
+if [ -f /usr/include/openssl/ec.h ]; then "$HERE/run_ccid.sh"; else echo "test_ccid: skipped (no libssl-dev)"; fi
+# Device state: PIN counter / wipe, USB drive gate, HOTP/TOTP, manual typing
+"$HERE/run_vault_ramdisk.sh"
+"$HERE/run_otp_autotype.sh"
+# SET_TIME trust rules: the real link_vault_time_check() cut out of link_vault.c
+awk '/^bool link_vault_time_check\(/{f=1} f{print} f&&/^}/{exit}' "$APP/link/link_vault.c" > "$OUT/time_check_extract.inc"
+[ -s "$OUT/time_check_extract.inc" ] || { echo "FAIL: link_vault_time_check() not found in link_vault.c"; exit 1; }
+gcc -std=c11 -Wall -Wextra -Werror -I"$OUT" -I"$APP/link" -I"$APP" -I"$APP/vault" \
+  "$HERE/test_time_budget.c" -o "$OUT/test_time_budget"
+"$OUT/test_time_budget"

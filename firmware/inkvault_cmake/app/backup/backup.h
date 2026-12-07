@@ -1,4 +1,4 @@
-/* Portable encrypted backup (firmware/BACKUP_FORMAT.md).
+/* Portable encrypted backup.
  *
  * The backup key comes from six words of the EFF large list that the device
  * generates and shows once (the owner writes them on paper):
@@ -60,7 +60,8 @@ void backup_kdf_abort(void);
 /* ---- export ------------------------------------------------------------ */
 
 /* Count of entries a backup would hold now. */
-uint16_t backup_entry_count(void);
+uint16_t backup_entry_count(void);          /* entries a backup would hold (no ENTRY_KEY) */
+bool backup_device_has_key(void);           /* an ENTRY_KEY record exists (a restore deletes it) */
 /* Begin an export (vault unlocked, key present): header out. */
 backup_result_t backup_export_begin(uint32_t created_unix, uint8_t hdr[BACKUP_HDR_LEN]);
 /* Record number index (0, 1, ... in order; the last one may be asked

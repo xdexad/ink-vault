@@ -41,6 +41,15 @@ int main(void)
   const uint8_t bad[] = { 0x05, 0x11, 0x22 };   /* code says 4 data bytes, only 2 */
   CHECK(cobs_decode(bad, sizeof(bad), out) == (size_t)-1, "malformed input accepted");
 
+  {
+    /* frame overflow: 262 x code 1 + code 2 + data decodes to 263 bytes: must not fit 262 */
+    static uint8_t enc[265], dec[263];
+    memset(enc, 1, 262);
+    enc[262] = 2;
+    enc[263] = 0x41;
+    CHECK(cobs_decode_max(enc, 264, dec, 262) == (size_t)-1, "decode limit exceeded");
+    CHECK(cobs_decode_max(enc, 264, dec, 263) == 263 && dec[262] == 0x41, "decode within limit");
+  }
   printf("%s (%d failures)\n", fails ? "FAILED" : "OK", fails);
   return fails ? 1 : 0;
 }

@@ -1,7 +1,7 @@
 # CubeMX2 setup: USB device, crypto peripherals, SPI1 DMA
 
 Instructions for the user (hardware configuration is done in STM32CubeMX2, `firmware/inkvault.ioc2`).
-Written 2026-11-22 for CubeMX2 1.2.0 / HAL2 2.1.0. Menu names in CubeMX2 may differ slightly; the
+Written for CubeMX2 1.2.0 / HAL2 2.1.0. Menu names in CubeMX2 may differ slightly; the
 required *result* is what matters, and the agent checks the generated code afterwards.
 
 > **Do not touch** anything in the security / option-byte area: RDP, option bytes, BOOT_LOCK,
@@ -68,7 +68,7 @@ Expected in `stm32c5xx_hal_conf.h`: `USE_HAL_RNG_MODULE`, `USE_HAL_HASH_MODULE`,
 `USE_HAL_AES_MODULE`, `USE_HAL_PKA_MODULE`, `USE_HAL_CCB_MODULE` = 1, plus the algorithm switches
 (`USE_HAL_AES_GCM_GMAC_ALGO`, `USE_HAL_AES_CTR_ALGO`, `USE_HAL_AES_ECB_CBC_ALGO`, HASH HMAC).
 
-## 5. Review of the first generation (2026-11-23)
+## 5. Review of the first generation
 
 Checked by the agent: CK48 = HSE ✓, USB device without middleware ✓ (handle
 `mx_usb_drd_fs_device_gethandle()`, IRQ handler generated), RNG/HASH/AES/SAES/PKA initialised ✓,

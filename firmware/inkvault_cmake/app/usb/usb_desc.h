@@ -21,7 +21,21 @@
  * requested from pid.codes (open-source projects) before publication. */
 #define USB_VID            0x1209u
 #define USB_PID            0x0001u
-#define USB_BCD_DEVICE     0x0051u   /* 0.5.1: + MSC, + console CDC */
+#ifndef INKVAULT_USB_CONSOLE
+#define INKVAULT_USB_CONSOLE 1      /* 0: demo build, no debug console interface */
+#endif
+#ifndef INKVAULT_CCID
+#define INKVAULT_CCID 0             /* 1: smart-card reader interface (app/ccid/) */
+#endif
+#if INKVAULT_USB_CONSOLE && INKVAULT_CCID
+#define USB_BCD_DEVICE     0x0053u   /* console + CCID (interfaces 0..6) */
+#elif INKVAULT_CCID
+#define USB_BCD_DEVICE     0x0054u   /* no console, CCID (interfaces 0..4) */
+#elif INKVAULT_USB_CONSOLE
+#define USB_BCD_DEVICE     0x0051u   /* bump when the interface layout changes */
+#else
+#define USB_BCD_DEVICE     0x0052u   /* layout without the console CDC (interfaces 0..3) */
+#endif
 
 /* Interfaces */
 #define USB_IF_KBD         0u
@@ -30,7 +44,13 @@
 #define USB_IF_MSC         3u
 #define USB_IF_CON_COMM    4u
 #define USB_IF_CON_DATA    5u
-#define USB_IF_COUNT       6u
+#if INKVAULT_USB_CONSOLE
+#define USB_IF_BASE_COUNT  6u
+#else
+#define USB_IF_BASE_COUNT  4u
+#endif
+#define USB_IF_CCID        USB_IF_BASE_COUNT   /* after the last CDC interface */
+#define USB_IF_COUNT       (USB_IF_BASE_COUNT + (INKVAULT_CCID ? 1u : 0u))
 
 /* Endpoints */
 #define USB_EP_KBD_IN      0x81u
@@ -58,6 +78,7 @@
 #define USB_STR_CDC        5u
 #define USB_STR_MSC        6u
 #define USB_STR_CON        7u
+#define USB_STR_CCID       8u
 
 const uint8_t *usb_desc_device(uint16_t *len);
 const uint8_t *usb_desc_config(uint16_t *len);

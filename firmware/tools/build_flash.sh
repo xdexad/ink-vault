@@ -7,13 +7,28 @@
 #                                   the running firmware is asked to enter DFU first
 #                                   (needs INKVAULT_DFU_ENTRY=1, see app/boot_dfu.h)
 #   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
+#   SECURE=ON tools/build_flash.sh ... with the encrypted link (default OFF)
+#   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
+#   NEWPW=ON tools/build_flash.sh ...  with the change-password flow (default OFF)
+#   CCID=ON tools/build_flash.sh ...   with the USB smart-card reader (CCID + PIV, default OFF)
+#   GAMES=ON tools/build_flash.sh ...  with the falling-blocks game in the main menu (default OFF)
+#   DEMO=1 tools/build_flash.sh ... demo build (no USB debug console, no development commands on
+#                                   the UART console) in build/demo_GCC_NUCLEO-C5A3ZG
 #
-# Never writes option bytes / RDP.
+# Never writes option bytes / RDP (RDP level 2 is irreversible and would lock the board for good).
+# flash / flash-usb / reset need the board lock: IV_LOCK_OWNER=<name> after
+# `firmware/tools/board_lock.sh acquire <name> <reason>`.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../inkvault_cmake"
-BUILD="${BUILD_DIR:-$SRC/build/debug_GCC_NUCLEO-C5A3ZG}"
+if [ "${DEMO:-0}" = "1" ]; then
+  BUILD="${BUILD_DIR:-$SRC/build/demo_GCC_NUCLEO-C5A3ZG}"
+  DEMO_OPT=ON
+else
+  BUILD="${BUILD_DIR:-$SRC/build/debug_GCC_NUCLEO-C5A3ZG}"
+  DEMO_OPT=OFF
+fi
 
 # Toolchain: prefer arm-none-eabi-gcc in PATH, else the one bundled with STM32CubeIDE.
 if ! command -v arm-none-eabi-gcc >/dev/null; then
@@ -22,25 +37,48 @@ if ! command -v arm-none-eabi-gcc >/dev/null; then
   export PATH="$GCC_BIN:$PATH"
 fi
 
-cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake >/dev/null
+cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
+  -DINKVAULT_SECURE_LINK="${SECURE:-OFF}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf"
 
 MODE="${1:-}"
 [ -z "$MODE" ] && exit 0
-PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1)
-[ -n "$PROG" ] || { echo "STM32_Programmer_CLI not found (cube bundle install programmer)" >&2; exit 1; }
+# A shared test board (several users or sessions) needs the lock (firmware/tools/board_lock.sh) held by $IV_LOCK_OWNER;
+# a single user without <repo>/.board_lock/ and without IV_LOCK_OWNER just flashes.
+"$HERE/board_lock.sh" check "${IV_LOCK_OWNER:-}" || exit 1
+PROG=$(command -v STM32_Programmer_CLI || true)
+[ -n "$PROG" ] || PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1 || true)
+# Without STM32CubeProgrammer (e.g. on an ARM64 test host): ST's OpenOCD fork with the stm32c5x target and the
+# stldr flash loaders (OPENOCD=<path>, default /opt/openocd-st/bin/openocd), board file tools/openocd/nucleo-c5a3.cfg.
+OCD=""
+if [ -z "$PROG" ]; then
+  OCD="${OPENOCD:-}"
+  [ -n "$OCD" ] || { [ -x /opt/openocd-st/bin/openocd ] && OCD=/opt/openocd-st/bin/openocd; }
+  [ -n "$OCD" ] || { echo "neither STM32_Programmer_CLI (PATH or the STM32Cube bundle) nor ST's OpenOCD (OPENOCD=…) found" >&2; exit 1; }
+fi
+ocd() { "$OCD" -f "$HERE/openocd/nucleo-c5a3.cfg" "$@" -c exit; }
 
 case "$MODE" in
   flash)
-    "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
+    if [ -n "$OCD" ]; then
+      # Flash memory only (the stldr driver refuses option bytes); erase only the sectors the image needs.
+      # FLASH_ACR.EMPTY (bit 16) is latched at power-on: set, the chip keeps booting the ROM bootloader after
+      # flashing an erased chip. It is a runtime register (not an option byte); clear it before the reset.
+      ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" \
+        -c "mww 0x40022000 [expr {[mrw 0x40022000] & ~0x10000}]" -c "reset run"
+    else
+      "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
+    fi
     ;;
   reset)
     # Hardware reset over ST-LINK, no programming (also wakes the chip from Standby).
-    "$PROG" -c port=SWD mode=UR -rst
+    if [ -n "$OCD" ]; then ocd -c init -c "reset run"; else "$PROG" -c port=SWD mode=UR -rst; fi
     ;;
   flash-usb)
+    [ -n "$PROG" ] || { echo "flash-usb needs STM32_Programmer_CLI" >&2; exit 1; }
     if ! lsusb -d 0483:df11 >/dev/null 2>&1; then
+      echo "confirm UPDATE FIRMWARE? on the device: hold B4" >&2
       python3 "$HERE/inkvault_link.py" dfu || { echo "device did not enter DFU" >&2; exit 1; }
       for _ in $(seq 1 50); do
         lsusb -d 0483:df11 >/dev/null 2>&1 && break

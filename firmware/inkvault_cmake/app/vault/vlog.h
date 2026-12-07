@@ -1,4 +1,4 @@
-/* Encrypted record log of the vault (firmware/VAULT_DESIGN.md §5).
+/* Encrypted record log of the vault.
  *
  * Bank-2 pages 2..63. A record is
  *
@@ -28,6 +28,7 @@
 
 #define VLOG_MAX_IDS      512u    /* ids 1..511 */
 #define VLOG_ID_SYSTEM    511u    /* device record (backup key): never an entry */
+#define VLOG_ID_ENTRY_END 447u    /* entries 1..446; 447..510 = audit ring (audit.h) */
 #define VLOG_TYPE_SYSTEM  0xB0u
 #define VLOG_MAX_DATA     4000u   /* plaintext bytes per record */
 
@@ -62,8 +63,8 @@ void vlog_scan(void);
 /* Forget everything (after vault wipe). */
 void vlog_reset(void);
 
-/* Entry ids are 1..VLOG_ID_SYSTEM-1: every function below except the
- * vlog_sys_* ones ignores the system record. */
+/* Entry ids are 1..VLOG_ID_ENTRY_END-1: every function below except the
+ * vlog_sys_* / vlog_audit_* ones ignores the audit ring and the system record. */
 
 /* Allocate the lowest unused id (0 if none). */
 uint16_t vlog_new_id(void);
@@ -76,6 +77,9 @@ vlog_result_t vlog_delete(uint16_t id);
 /* Iterate current records: returns the next id > after, 0 at the end. */
 uint16_t vlog_next(uint16_t after);
 /* The system record (VLOG_ID_SYSTEM), encrypted like an entry. */
+/* Audit ring records (ids VLOG_ID_ENTRY_END..VLOG_ID_SYSTEM-1), encrypted like an entry. */
+vlog_result_t vlog_audit_put(uint16_t id, uint8_t type, const void *data, uint16_t len);
+vlog_result_t vlog_audit_get(uint16_t id, uint8_t *type, void *buf, uint16_t max, uint16_t *len);
 vlog_result_t vlog_sys_put(const void *data, uint16_t len);
 vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len);
 bool vlog_sys_exists(void);

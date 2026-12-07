@@ -280,7 +280,7 @@ static void save(void)
     ui_message("gen", "save FAILED", vlog_result_name(r), "", UI_LIST, 0);
     return;
   }
-  ui_vault_open_entry(id);              /* FULL refresh: removes the password ghost */
+  ui_vault_open_entry(id);              /* fast B/W cleanup: removes the password ghost */
 }
 
 static void change_opt(void)
@@ -330,7 +330,7 @@ void ui_gen_event(ui_screen_t s, const button_evt_t *e)
   if (s == UI_GEN) {
     if (shortp && e->button == 1) { generate(); ui_redraw(); }
     if (shortp && e->button == 2) { g.opt = OPT_MODE; ui_go(UI_GENOPT, false); }   /* ghost cleaned on exit */
-    if (shortp && e->button == 3) { ui_gen_wipe(); ui_go(UI_MENU, true); }
+    if (shortp && e->button == 3) { ui_gen_wipe(); ui_go_clean(UI_MENU); }
     if (shortp && e->button == 4 && g.have) save();
     return;
   }
