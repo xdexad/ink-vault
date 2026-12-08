@@ -88,7 +88,9 @@ bool backup_restore_kdf_start(const uint16_t idx[BACKUP_WORDS]);
 bool backup_restore_check_key(void);
 bool backup_restore_has_key(void);
 /* pass 0 checks every record, pass 1 (only after a complete pass 0)
- * replaces all entries with the backup. Records in order from 0; the last
+ * replaces all entries with the backup: its entries are staged and switched
+ * on together by one commit record when the last record is in, so a power
+ * cut, a lock or an error before that leaves the old entries untouched. Records in order from 0; the last
  * one may be sent again. *done = pass finished; *count = entries so far. */
 backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_t *rec, uint16_t len,
                                       bool *done, uint16_t *count);

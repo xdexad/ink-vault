@@ -1,0 +1,296 @@
+/* Host tests of the encrypted record log (vlog.c) with a RAM flash bank and
+ * a fake cipher: index rebuild, garbage collection and the restore
+ * transaction (staged records + one commit record), including power cuts
+ * (a write that stops part-way, then a fresh scan as after a reset).
+ * All data is synthetic. */
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "crypto.h"
+#include "nvm.h"
+#include "vault.h"
+#include "vlog.h"
+
+static int failures, checks;
+
+#define CHECK(cond, msg) do { checks++; if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, msg); failures++; } } while (0)
+
+/* ---- fake flash (bank 2) ----------------------------------------------- */
+
+static uint8_t flash[NVM_SIZE];
+static jmp_buf cut_env;
+static long cut_budget = -1;         /* bytes the flash still accepts before the power fails; -1 = no cut */
+
+nvm_status_t nvm_erase_page(uint32_t page)
+{
+  if (page >= NVM_PAGES) return NVM_ERR_RANGE;
+  memset(flash + page * NVM_PAGE_SIZE, 0xFF, NVM_PAGE_SIZE);
+  return NVM_OK;
+}
+
+bool nvm_is_erased(uint32_t offset, size_t len)
+{
+  if (offset > NVM_SIZE || len > NVM_SIZE - offset) return false;
+  for (size_t i = 0; i < len; i++) {
+    if (flash[offset + i] != 0xFF) return false;
+  }
+  return true;
+}
+
+nvm_status_t nvm_program(uint32_t offset, const void *data, size_t len)
+{
+  if ((offset % NVM_UNIT) != 0 || (len % NVM_UNIT) != 0 || offset > NVM_SIZE || len > NVM_SIZE - offset) {
+    return NVM_ERR_RANGE;
+  }
+  if (!nvm_is_erased(offset, len)) return NVM_ERR_NOT_ERASED;
+  if (cut_budget >= 0 && (long)len > cut_budget) {          /* power fails inside this write */
+    size_t part = (size_t)cut_budget / NVM_UNIT * NVM_UNIT;
+    memcpy(flash + offset, data, part);
+    cut_budget = -1;
+    longjmp(cut_env, 1);
+  }
+  if (cut_budget >= 0) cut_budget -= (long)len;
+  memcpy(flash + offset, data, len);
+  return NVM_OK;
+}
+
+nvm_status_t nvm_read(uint32_t offset, void *buf, size_t len)
+{
+  if (offset > NVM_SIZE || len > NVM_SIZE - offset) return NVM_ERR_RANGE;
+  memcpy(buf, flash + offset, len);
+  return NVM_OK;
+}
+
+/* ---- fake crypto and vault key ---------------------------------------- */
+
+static uint8_t key[CRYPTO_KEY256];
+static bool unlocked;
+static uint32_t rnd;
+
+const uint8_t *vault_key(void) { return unlocked ? key : NULL; }
+
+bool crypto_random(void *buf, size_t len)
+{
+  uint8_t *p = buf;
+  for (size_t i = 0; i < len; i++) p[i] = (uint8_t)(rnd++ * 37u);
+  return true;
+}
+
+void crypto_wipe(void *p, size_t len) { memset(p, 0, len); }
+
+static void fake_tag(const uint8_t *k, const uint8_t *nonce, const uint8_t *aad, size_t aad_len, const uint8_t *ct,
+                     size_t len, uint8_t tag[CRYPTO_GCM_TAG])
+{
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < CRYPTO_KEY256; i++) h = (h ^ k[i]) * 16777619u;
+  for (size_t i = 0; i < CRYPTO_GCM_NONCE; i++) h = (h ^ nonce[i]) * 16777619u;
+  for (size_t i = 0; i < aad_len; i++) h = (h ^ aad[i]) * 16777619u;
+  for (size_t i = 0; i < len; i++) h = (h ^ ct[i]) * 16777619u;
+  for (size_t i = 0; i < CRYPTO_GCM_TAG; i++) tag[i] = (uint8_t)(h >> (8u * (i % 4u))) ^ (uint8_t)i;
+}
+
+bool crypto_gcm_encrypt(const uint8_t k[CRYPTO_KEY256], const uint8_t nonce[CRYPTO_GCM_NONCE], const void *aad,
+                        size_t aad_len, const void *in, void *out, size_t len, uint8_t tag[CRYPTO_GCM_TAG])
+{
+  const uint8_t *i8 = in;
+  uint8_t *o8 = out;
+  for (size_t i = 0; i < len; i++) o8[i] = i8[i] ^ k[i % CRYPTO_KEY256] ^ nonce[i % CRYPTO_GCM_NONCE];
+  fake_tag(k, nonce, aad, aad_len, o8, len, tag);
+  return true;
+}
+
+bool crypto_gcm_decrypt(const uint8_t k[CRYPTO_KEY256], const uint8_t nonce[CRYPTO_GCM_NONCE], const void *aad,
+                        size_t aad_len, const void *in, void *out, size_t len, const uint8_t tag[CRYPTO_GCM_TAG])
+{
+  uint8_t t[CRYPTO_GCM_TAG];
+  fake_tag(k, nonce, aad, aad_len, in, len, t);
+  if (memcmp(t, tag, sizeof(t)) != 0) return false;
+  const uint8_t *i8 = in;
+  uint8_t *o8 = out;
+  for (size_t i = 0; i < len; i++) o8[i] = i8[i] ^ k[i % CRYPTO_KEY256] ^ nonce[i % CRYPTO_GCM_NONCE];
+  return true;
+}
+
+/* ---- helpers ------------------------------------------------------------- */
+
+static uint8_t data[VLOG_MAX_DATA], back[VLOG_MAX_DATA];
+
+/* Content of entry id in "generation" gen (old vault, backup, ...). */
+static uint16_t make(uint16_t id, uint8_t gen, uint16_t len)
+{
+  for (uint16_t i = 0; i < len; i++) data[i] = (uint8_t)(id * 7u + gen * 31u + i);
+  return len;
+}
+
+static bool holds(uint16_t id, uint8_t gen, uint16_t len)
+{
+  uint16_t got = 0;
+  uint8_t type = 0;
+  make(id, gen, len);
+  return vlog_get(id, &type, back, sizeof(back), &got) == VLOG_OK && got == len && type == 1u &&
+         memcmp(back, data, len) == 0;
+}
+
+/* Exactly these entry ids exist (list ends with 0). */
+static bool ids_are(const uint16_t *want)
+{
+  uint16_t id = 0;
+  for (const uint16_t *w = want; *w != 0u; w++) {
+    id = vlog_next(id);
+    if (id != *w) return false;
+  }
+  return vlog_next(id) == 0u;
+}
+
+static void reboot(void)
+{
+  vlog_scan();
+  unlocked = true;
+}
+
+static void wipe_all(void)
+{
+  for (uint32_t p = 0; p < NVM_PAGES; p++) nvm_erase_page(p);
+  vlog_reset();
+}
+
+/* ---- tests ---------------------------------------------------------------- */
+
+int main(void)
+{
+  for (size_t i = 0; i < sizeof(key); i++) key[i] = (uint8_t)(0xA0u + i);
+  wipe_all();
+  unlocked = true;
+
+  /* Old vault: entries 1..4 (generation 1), the system record and an audit record. */
+  for (uint16_t id = 1; id <= 4; id++) CHECK(vlog_put(id, 1, data, make(id, 1, 100)) == VLOG_OK, "old put");
+  CHECK(vlog_sys_put(data, make(9, 9, 40)) == VLOG_OK, "system record");
+  CHECK(vlog_audit_put(VLOG_ID_ENTRY_END, 2, data, make(8, 8, 30)) == VLOG_OK, "audit record");
+  reboot();
+  static const uint16_t old_set[] = { 1, 2, 3, 4, 0 };
+  CHECK(ids_are(old_set) && holds(3, 1, 100), "old vault after reboot");
+
+  /* 1. Restore cut before its commit: the staged records do not count, now or after a reset. */
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin");
+  CHECK(vlog_txn_put(1, 1, data, make(1, 2, 120)) == VLOG_OK, "stage 1");
+  CHECK(vlog_txn_put(6, 1, data, make(6, 2, 120)) == VLOG_OK, "stage 6");
+  CHECK(vlog_txn_put(6, 1, data, make(6, 2, 120)) != VLOG_OK, "an id is staged once");
+  CHECK(ids_are(old_set) && holds(1, 1, 100), "during the restore the old entries are visible");
+  reboot();                                                    /* power cut */
+  CHECK(!vlog_txn_active(), "a reset forgets the transaction");
+  CHECK(ids_are(old_set) && holds(1, 1, 100), "cut before commit: old vault intact");
+
+  /* 2. Commit write torn by a power cut: still the old vault. */
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 2");
+  CHECK(vlog_txn_put(2, 1, data, make(2, 3, 80)) == VLOG_OK, "stage 2");
+  cut_budget = 16;                                             /* only the first unit of the commit lands */
+  if (setjmp(cut_env) == 0) {
+    (void)vlog_txn_commit();
+    CHECK(0, "the commit write should have been cut");
+  }
+  reboot();
+  vlog_stats_t st;
+  vlog_get_stats(&st);
+  CHECK(ids_are(old_set) && holds(2, 1, 100) && st.txn_seq == 0u, "torn commit: old vault intact");
+
+  /* 3. Test hook: the commit stops before writing, restore reports an error, nothing changes. */
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 3");
+  CHECK(vlog_txn_put(5, 1, data, make(5, 4, 60)) == VLOG_OK, "stage 5");
+  vlog_txn_test_cut(true);
+  CHECK(vlog_txn_commit() != VLOG_OK && vlog_txn_active(), "cut hook: commit fails, transaction still open");
+  vlog_txn_test_cut(false);
+  vlog_txn_abort();
+  CHECK(!vlog_txn_active() && ids_are(old_set), "abort: old vault");
+
+  /* 4. A committed restore replaces every entry at once; audit and system records stay. */
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 4");
+  CHECK(vlog_txn_put(2, 1, data, make(2, 5, 200)) == VLOG_OK, "stage 2");
+  CHECK(vlog_txn_put(7, 1, data, make(7, 5, 200)) == VLOG_OK, "stage 7");
+  CHECK(vlog_txn_put(9, 1, data, make(9, 5, 200)) == VLOG_OK, "stage 9");
+  CHECK(vlog_txn_commit() == VLOG_OK && !vlog_txn_active(), "commit");
+  static const uint16_t new_set[] = { 2, 7, 9, 0 };
+  CHECK(ids_are(new_set) && holds(2, 5, 200) && holds(9, 5, 200), "committed: new set");
+  CHECK(vlog_sys_exists(), "committed: system record kept");
+  uint16_t got = 0;
+  CHECK(vlog_audit_get(VLOG_ID_ENTRY_END, NULL, back, sizeof(back), &got) == VLOG_OK && got == 30u,
+        "committed: audit record kept");
+  reboot();
+  CHECK(ids_are(new_set) && holds(7, 5, 200), "committed: new set after reboot");
+  CHECK(vlog_new_id() == 1u, "freed ids are reused");
+
+  /* 5. Writes after the commit count; a later restore cut short changes nothing. */
+  CHECK(vlog_put(1, 1, data, make(1, 6, 50)) == VLOG_OK, "put after commit");
+  CHECK(vlog_delete(7) == VLOG_OK, "delete after commit");
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 5");
+  CHECK(vlog_txn_put(3, 1, data, make(3, 7, 50)) == VLOG_OK, "stage 3");
+  reboot();
+  static const uint16_t after_set[] = { 1, 2, 9, 0 };
+  CHECK(ids_are(after_set) && holds(1, 6, 50) && holds(2, 5, 200), "writes after commit kept, cut restore ignored");
+
+  /* 6. An empty backup: commit with nothing staged removes every entry (earlier staged records stay out). */
+  CHECK(vlog_txn_begin() == VLOG_OK && vlog_txn_commit() == VLOG_OK, "empty restore");
+  CHECK(vlog_next(0) == 0u, "empty restore: no entries");
+  reboot();
+  CHECK(vlog_next(0) == 0u && vlog_sys_exists(), "empty restore after reboot");
+
+  /* 7. Garbage collection while a large restore is staged, and many rounds after it. */
+  wipe_all();
+  unlocked = true;
+  for (uint16_t id = 1; id <= 40; id++) CHECK(vlog_put(id, 1, data, make(id, 1, 3000)) == VLOG_OK, "big old put");
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 7");
+  vlog_result_t r = VLOG_OK;
+  /* Staged records share pages with audit records that go stale at once, so GC picks pages holding
+   * staged records as victims and must move them. */
+  for (uint16_t id = 1; id <= 60 && r == VLOG_OK; id++) {
+    r = vlog_txn_put(id, 1, data, make(id, 2, 3000));
+    for (int i = 0; i < 4 && r == VLOG_OK; i++) {
+      r = vlog_audit_put((uint16_t)(VLOG_ID_ENTRY_END + i), 2, data, make(1, 9, 3000));
+    }
+  }
+  CHECK(r == VLOG_OK, "60 staged big records (old 40 still live)");
+  for (int i = 0; i < 300 && r == VLOG_OK; i++) {           /* more churn with staging open */
+    r = vlog_audit_put((uint16_t)(VLOG_ID_ENTRY_END + i % 8), 2, data, make(1, 9, 3000));
+  }
+  vlog_get_stats(&st);
+  CHECK(r == VLOG_OK && st.gc_runs > 0u, "GC ran during the open transaction");
+  CHECK(holds(40, 1, 3000) && vlog_next(40) == 0u, "old set still visible");
+  CHECK(vlog_txn_commit() == VLOG_OK, "commit 7");
+  bool all = true;
+  for (uint16_t id = 1; id <= 60; id++) all = all && holds(id, 2, 3000);
+  CHECK(all && vlog_next(60) == 0u, "all 60 staged records survived GC and count");
+  for (int i = 0; i < 400 && r == VLOG_OK; i++) {
+    r = vlog_audit_put((uint16_t)(VLOG_ID_ENTRY_END + i % 8), 2, data, make(1, 9, 3000));
+  }
+  CHECK(r == VLOG_OK, "churn after commit");
+  reboot();
+  all = true;
+  for (uint16_t id = 1; id <= 60; id++) all = all && holds(id, 2, 3000);
+  vlog_get_stats(&st);
+  CHECK(all && vlog_next(60) == 0u && st.txn_seq != 0u, "after GC rounds and reboot: commit kept, set intact");
+
+  /* 8. Not enough room for old + new: the restore fails, the old vault stays. */
+  wipe_all();
+  unlocked = true;
+  for (uint16_t id = 1; id <= 100 && r == VLOG_OK; id++) r = vlog_put(id, 1, data, make(id, 1, 3900));
+  CHECK(r == VLOG_OK, "fill 100 big entries");
+  CHECK(vlog_txn_begin() == VLOG_OK, "begin 8");
+  for (uint16_t id = 1; id <= 100 && r == VLOG_OK; id++) r = vlog_txn_put(id, 1, data, make(id, 2, 3900));
+  CHECK(r == VLOG_ERR_FULL, "no room for both sets: full");
+  vlog_txn_abort();
+  all = true;
+  for (uint16_t id = 1; id <= 100; id++) all = all && holds(id, 1, 3900);
+  CHECK(all, "failed restore: old vault intact");
+  reboot();
+  all = true;
+  for (uint16_t id = 1; id <= 100; id++) all = all && holds(id, 1, 3900);
+  CHECK(all, "failed restore: old vault intact after reboot");
+
+  /* 9. Locked: no transaction. */
+  unlocked = false;
+  CHECK(vlog_txn_begin() == VLOG_ERR_LOCKED, "locked: no begin");
+
+  printf("test_vlog: %d checks, %d failures\n", checks, failures);
+  return failures ? 1 : 0;
+}

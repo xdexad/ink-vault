@@ -432,7 +432,7 @@ static struct {
   uint8_t eh[5];
   uint16_t need, got;
   uint16_t count;
-  uint32_t seen[VLOG_MAX_IDS / 32u];
+  uint32_t seen[(VLOG_ID_ENTRY_END + 31u) / 32u];
 } rs;
 
 bool backup_restore_active(void) { return rs.active && !(rs.pass == 1u && rs.pass_done); }
@@ -510,14 +510,6 @@ static void parser_reset(void)
   crypto_wipe(ent, sizeof(ent));
 }
 
-static backup_result_t delete_all(void)
-{
-  for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) {
-    if (vlog_delete(id) != VLOG_OK) return BACKUP_ERR_VAULT;
-  }
-  return BACKUP_OK;
-}
-
 /* One complete entry in ent[0 .. need). */
 static backup_result_t entry_done(void)
 {
@@ -530,7 +522,7 @@ static backup_result_t entry_done(void)
   }
   rs.count++;
   if (rs.pass == 1u) {
-    vlog_result_t r = vlog_put(id, type, ent, rs.need);
+    vlog_result_t r = vlog_txn_put(id, type, ent, rs.need);   /* counts only after the commit */
     if (r != VLOG_OK) return r == VLOG_ERR_LOCKED ? BACKUP_ERR_LOCKED : BACKUP_ERR_VAULT;
   }
   crypto_wipe(ent, rs.need);
@@ -605,7 +597,7 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
     return BACKUP_ERR_AUTH;
   }
   backup_result_t r = BACKUP_OK;
-  if (pass == 1u && index == 0u) r = delete_all();
+  if (pass == 1u && index == 0u && vlog_txn_begin() != VLOG_OK) r = BACKUP_ERR_VAULT;
   if (r == BACKUP_OK) r = feed(chunk, n);
   crypto_wipe(chunk, sizeof(chunk));
   if (r == BACKUP_OK && (flags & BACKUP_REC_LAST)) {
@@ -614,7 +606,9 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
     } else {
       rs.pass_done = true;
       if (pass == 0u) rs.verified = true;
-      if (pass == 1u && rs.key_from_words) {             /* this device now uses the backup's words */
+      if (pass == 1u && vlog_txn_commit() != VLOG_OK) {  /* one record switches to the new entries */
+        r = BACKUP_ERR_VAULT;
+      } else if (pass == 1u && rs.key_from_words) {      /* this device now uses the backup's words */
         keyrec_t k;
         k.iters = rs.iters;
         memcpy(k.salt, &rs.hdr[12], BACKUP_SALT_LEN);
@@ -627,6 +621,7 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
   if (r != BACKUP_OK) {
     parser_reset();
     rs.pass_done = false;
+    if (pass == 1u) vlog_txn_abort();                    /* the old entries stay as they were */
     return r;
   }
   rs.next++;
@@ -640,6 +635,7 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
 
 void backup_abort(void)
 {
+  vlog_txn_abort();                                      /* an unfinished restore changes nothing */
   backup_kdf_abort();
   crypto_wipe(&setup, sizeof(setup));
   crypto_wipe(&ex, sizeof(ex));

@@ -17,6 +17,16 @@
  * page, then erases that page. One erased page is always kept in reserve.
  * Interrupted copies leave duplicates with the same seq, which are harmless.
  *
+ * Transactions (restore): records written with VLOG_FLAG_STAGED do not
+ * count until a commit record (id VLOG_ID_TXN, header field "reserved" = low
+ * 16 bits of the transaction's first seq) follows them. The newest commit
+ * record defines the entries: an entry record older than it counts only if
+ * it is staged and belongs to that transaction (first seq <= seq < commit
+ * seq); newer entry records count only if they are not staged. So a restore
+ * cut short by a power loss leaves the old vault intact (its staged records
+ * are ignored and later collected), and a committed restore replaces every
+ * entry at once. Audit and system records are never staged.
+ *
  * Plaintext metadata (id, type, length, seq) is visible in a flash dump;
  * titles, user names, passwords etc. are inside the ciphertext. */
 #ifndef VLOG_H
@@ -26,13 +36,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VLOG_MAX_IDS      512u    /* ids 1..511 */
+#define VLOG_MAX_IDS      513u    /* ids 1..512 */
+#define VLOG_ID_TXN       512u    /* transaction commit record (restore): never an entry */
 #define VLOG_ID_SYSTEM    511u    /* device record (backup key): never an entry */
 #define VLOG_ID_ENTRY_END 447u    /* entries 1..446; 447..510 = audit ring (audit.h) */
 #define VLOG_TYPE_SYSTEM  0xB0u
+#define VLOG_TYPE_TXN     0xB1u
 #define VLOG_MAX_DATA     4000u   /* plaintext bytes per record */
 
 #define VLOG_FLAG_DELETED 0x01u
+#define VLOG_FLAG_STAGED  0x02u   /* written inside a transaction */
 
 typedef enum {
   VLOG_OK = 0,
@@ -56,6 +69,8 @@ typedef struct {
   uint32_t gc_runs;
   uint32_t seq;            /* last record seq */
   uint32_t bad_records;    /* torn / corrupt records seen by the scan */
+  uint32_t txn_seq;        /* seq of the newest restore commit (0 = none) */
+  uint32_t staged;         /* staged records of the open transaction */
 } vlog_stats_t;
 
 /* Rebuild the RAM index from flash (boot, after create/wipe). */
@@ -84,6 +99,18 @@ vlog_result_t vlog_sys_put(const void *data, uint16_t len);
 vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len);
 bool vlog_sys_exists(void);
 vlog_result_t vlog_sys_delete(void);
+/* Transaction that replaces all entries (restore). Begin, put every entry
+ * of the new set (each id once), commit. Until the commit the old entries
+ * stay as they are on flash; abort (or a reset) drops the staged records.
+ * Needs room for the old and the new set at the same time. */
+vlog_result_t vlog_txn_begin(void);
+vlog_result_t vlog_txn_put(uint16_t id, uint8_t type, const void *data, uint16_t len);
+vlog_result_t vlog_txn_commit(void);
+void vlog_txn_abort(void);
+bool vlog_txn_active(void);
+/* Test: stop vlog_txn_commit() just before it writes the commit record, as a power cut would. */
+void vlog_txn_test_cut(bool on);
+
 /* Force one garbage collection round (test). */
 vlog_result_t vlog_gc(void);
 

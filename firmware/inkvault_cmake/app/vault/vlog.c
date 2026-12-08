@@ -57,6 +57,16 @@ static uint32_t gc_runs, bad_records;
 static uint8_t buf[REC_MAX];       /* one record (flash image) */
 static uint32_t dbg_last_off, dbg_last_seq, dbg_last_id;
 
+/* Newest restore commit found by the scan (see vlog.h). */
+static uint32_t txn_seq;           /* its seq, 0 = none */
+static uint32_t txn_start;         /* first seq of its transaction */
+/* Open transaction (RAM only: a reset forgets it, the scan ignores its records). */
+static bool txn_on;
+static bool txn_cut;               /* test: commit stops before writing */
+static uint32_t txn_first;         /* seq of its first record */
+static uint32_t txn_count;
+static uint32_t stg[VLOG_ID_ENTRY_END];   /* offset of each staged record, 0 = none */
+
 static uint32_t page_of(uint32_t off) { return off / NVM_PAGE_SIZE; }
 static uint32_t pidx(uint32_t page) { return page - FIRST_PAGE; }
 
@@ -99,12 +109,41 @@ static void walk_page(uint32_t page, rec_fn fn)
   }
 }
 
+/* First seq of the transaction committed at seq c: the largest value <= c
+ * whose low 16 bits are lo (a transaction is far shorter than 65536 seqs). */
+static uint32_t txn_start_of(uint32_t c, uint16_t lo)
+{
+  uint32_t s = (c & 0xFFFF0000u) | lo;
+  if (s > c) s = (s >= 0x10000u) ? s - 0x10000u : 0u;
+  return s;
+}
+
+static void find_commit(uint32_t page, uint32_t off, const rec_hdr_t *h, uint32_t size)
+{
+  (void)page; (void)off; (void)size;
+  if (h->id == VLOG_ID_TXN && h->seq > txn_seq) {
+    txn_seq = h->seq;
+    txn_start = txn_start_of(h->seq, h->reserved);
+  }
+}
+
+/* Does this record take part in the vault (rules in vlog.h)? */
+static bool counts(const rec_hdr_t *h)
+{
+  bool staged = (h->flags & VLOG_FLAG_STAGED) != 0u;
+  if (h->id >= VLOG_ID_ENTRY_END || txn_seq == 0u || h->seq > txn_seq) return !staged;
+  return staged && h->seq >= txn_start;
+}
+
 static void consider(uint32_t page, uint32_t off, const rec_hdr_t *h, uint32_t size)
 {
   index_t *e = &idx[h->id];
   if (h->seq > seq_max) {
     seq_max = h->seq;
     active = (int)page;
+  }
+  if (!counts(h)) {
+    return;                                   /* uncommitted, or replaced by a restore: stale */
   }
   if (e->off != 0u && h->seq <= e->seq) {
     return;                                   /* older version or GC duplicate: stale */
@@ -128,6 +167,11 @@ void vlog_reset(void)
   active = -1;
   seq_max = 0;
   bad_records = 0;
+  txn_seq = 0;
+  txn_start = 0;
+  txn_on = false;
+  txn_count = 0;
+  memset(stg, 0, sizeof(stg));
 }
 
 void vlog_scan(void)
@@ -142,6 +186,10 @@ void vlog_scan(void)
       }
     }
   }
+  for (uint32_t p = FIRST_PAGE; p <= LAST_PAGE; p++) {       /* the newest commit decides what counts */
+    if (used[pidx(p)] != 0u) walk_page(p, find_commit);
+  }
+  bad_records = 0;                                            /* counted again by the second walk */
   for (uint32_t p = FIRST_PAGE; p <= LAST_PAGE; p++) {
     if (used[pidx(p)] != 0u) walk_page(p, consider);
   }
@@ -170,10 +218,13 @@ static uint32_t gc_dest;    /* page receiving the copies of the current round */
 static void copy_live(uint32_t page, uint32_t off, const rec_hdr_t *h, uint32_t size)
 {
   index_t *e = &idx[h->id];
-  if (e->off != off) return;                               /* not the current version */
+  bool current = e->off == off;
+  bool staged = txn_on && h->id < VLOG_ID_ENTRY_END && stg[h->id] == off;   /* open transaction */
+  if (!current && !staged) return;                         /* not the current version */
   uint32_t dst = gc_dest * NVM_PAGE_SIZE + used[pidx(gc_dest)];
   if (nvm_program(dst, buf, size) != NVM_OK) return;       /* keep the old copy */
-  e->off = dst;
+  if (current) e->off = dst;
+  if (staged) stg[h->id] = dst;
   used[pidx(gc_dest)] = (uint16_t)(used[pidx(gc_dest)] + size);
   live[pidx(gc_dest)] = (uint16_t)(live[pidx(gc_dest)] + size);
   live[pidx(page)] = (uint16_t)(live[pidx(page)] - size);
@@ -222,7 +273,8 @@ static vlog_result_t ensure_space(uint32_t size)
 /* ------------------------------------------------------------------ */
 /* Writing                                                             */
 
-static vlog_result_t write_record(uint16_t id, uint8_t type, uint8_t flags, const void *data, uint16_t len)
+static vlog_result_t write_record(uint16_t id, uint8_t type, uint8_t flags, uint16_t reserved, const void *data,
+                                  uint16_t len)
 {
   const uint8_t *key = vault_key();
   if (key == NULL) return VLOG_ERR_LOCKED;
@@ -241,6 +293,7 @@ static vlog_result_t write_record(uint16_t id, uint8_t type, uint8_t flags, cons
   h->type = type;
   h->flags = flags;
   h->len = len;
+  h->reserved = reserved;
   uint8_t *nonce = buf + UNIT;
   uint8_t *ct = nonce + CRYPTO_GCM_NONCE;
   uint8_t *tag = ct + len;
@@ -263,7 +316,16 @@ static vlog_result_t write_record(uint16_t id, uint8_t type, uint8_t flags, cons
   dbg_last_off = off;
   dbg_last_seq = hdr.seq;
   dbg_last_id = hdr.id;
-  consider(page, off, &hdr, size);
+  if (flags & VLOG_FLAG_STAGED) {               /* counts only after the commit: keep it apart */
+    if (hdr.seq > seq_max) {
+      seq_max = hdr.seq;
+      active = (int)page;
+    }
+    stg[id] = off;
+    live[pidx(page)] = (uint16_t)(live[pidx(page)] + size);
+  } else {
+    consider(page, off, &hdr, size);
+  }
   return VLOG_OK;
 }
 
@@ -275,13 +337,13 @@ static bool present(uint16_t id)
 static vlog_result_t delete_any(uint16_t id)
 {
   if (!present(id)) return VLOG_ERR_NOT_FOUND;
-  return write_record(id, idx[id].type, VLOG_FLAG_DELETED, NULL, 0);
+  return write_record(id, idx[id].type, VLOG_FLAG_DELETED, 0, NULL, 0);
 }
 
 vlog_result_t vlog_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
 {
   if (id >= VLOG_ID_ENTRY_END) return VLOG_ERR_NOT_FOUND;
-  return write_record(id, type, 0, data, len);
+  return write_record(id, type, 0, 0, data, len);
 }
 
 vlog_result_t vlog_delete(uint16_t id)
@@ -332,7 +394,7 @@ vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint
 vlog_result_t vlog_audit_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
 {
   if (id < VLOG_ID_ENTRY_END || id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
-  return write_record(id, type, 0, data, len);
+  return write_record(id, type, 0, 0, data, len);
 }
 
 vlog_result_t vlog_audit_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint16_t *len)
@@ -343,7 +405,7 @@ vlog_result_t vlog_audit_get(uint16_t id, uint8_t *type, void *out, uint16_t max
 
 vlog_result_t vlog_sys_put(const void *data, uint16_t len)
 {
-  return write_record(VLOG_ID_SYSTEM, VLOG_TYPE_SYSTEM, 0, data, len);
+  return write_record(VLOG_ID_SYSTEM, VLOG_TYPE_SYSTEM, 0, 0, data, len);
 }
 
 vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len)
@@ -354,6 +416,55 @@ vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len)
 bool vlog_sys_exists(void) { return present(VLOG_ID_SYSTEM); }
 
 vlog_result_t vlog_sys_delete(void) { return delete_any(VLOG_ID_SYSTEM); }
+
+/* ------------------------------------------------------------------ */
+/* Transactions (restore)                                              */
+
+vlog_result_t vlog_txn_begin(void)
+{
+  if (vault_key() == NULL) return VLOG_ERR_LOCKED;
+  if (txn_on) vlog_txn_abort();
+  memset(stg, 0, sizeof(stg));
+  txn_first = seq_max + 1u;
+  txn_count = 0;
+  txn_on = true;
+  return VLOG_OK;
+}
+
+vlog_result_t vlog_txn_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
+{
+  if (!txn_on) return VLOG_ERR_NOT_FOUND;
+  if (id == 0u || id >= VLOG_ID_ENTRY_END || stg[id] != 0u) return VLOG_ERR_NOT_FOUND;
+  if (seq_max + 2u - txn_first >= 0xFFFFu) return VLOG_ERR_FULL;   /* keep the 16-bit start unambiguous */
+  vlog_result_t r = write_record(id, type, VLOG_FLAG_STAGED, 0, data, len);
+  if (r == VLOG_OK) txn_count++;
+  return r;
+}
+
+vlog_result_t vlog_txn_commit(void)
+{
+  if (!txn_on) return VLOG_ERR_NOT_FOUND;
+  if (txn_cut) return VLOG_ERR_FLASH;            /* test: as if the power failed here */
+  vlog_result_t r = write_record(VLOG_ID_TXN, VLOG_TYPE_TXN, 0, (uint16_t)(txn_first & 0xFFFFu), NULL, 0);
+  if (r != VLOG_OK) {
+    vlog_txn_abort();
+    return r;
+  }
+  txn_on = false;
+  vlog_scan();                                   /* the index follows the new set (same rules as at boot) */
+  return VLOG_OK;
+}
+
+void vlog_txn_abort(void)
+{
+  if (!txn_on) return;
+  txn_on = false;
+  vlog_scan();                                   /* the staged records become stale */
+}
+
+bool vlog_txn_active(void) { return txn_on; }
+
+void vlog_txn_test_cut(bool on) { txn_cut = on; }
 
 uint16_t vlog_new_id(void)
 {
@@ -391,7 +502,7 @@ void vlog_debug_dump(uint16_t id, void (*print)(const char *fmt, ...))
 void vlog_get_stats(vlog_stats_t *st)
 {
   memset(st, 0, sizeof(*st));
-  for (uint16_t id = 1; id < VLOG_MAX_IDS; id++) {
+  for (uint16_t id = 1; id < VLOG_ID_TXN; id++) {
     if (idx[id].off == 0u) continue;
     if (idx[id].flags & VLOG_FLAG_DELETED) st->tombstones++; else st->records++;
   }
@@ -404,6 +515,8 @@ void vlog_get_stats(vlog_stats_t *st)
   st->gc_runs = gc_runs;
   st->seq = seq_max;
   st->bad_records = bad_records;
+  st->txn_seq = txn_seq;
+  st->staged = txn_on ? txn_count : 0u;
 }
 
 const char *vlog_result_name(vlog_result_t r)

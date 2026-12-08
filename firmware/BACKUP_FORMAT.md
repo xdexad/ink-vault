@@ -95,10 +95,13 @@ On the device (`inkvault_link.py restore FILE`):
    with the key check; wrong words are asked again.
 3. The host sends all records for checking (pass 0): every tag, the record order, the end flag and
    the entry stream (ids unique and in range, sizes, field lists). Nothing changes yet.
-4. The host sends all records again (pass 1): the device deletes all its entries and writes the
-   backup's entries with their ids.
+4. The host sends all records again (pass 1): the device writes the backup's entries with their ids
+   as staged records next to the old ones. With the last record it writes one commit record, which
+   replaces all entries at once.
 
-A power loss during pass 1 can leave a partial vault; run the restore again.
+A power loss, a lock, a cancel or an error during pass 1 leaves the old vault exactly as it was (the
+staged records are ignored and collected later); run the restore again. The flash needs room for the
+old and the new entries at the same time; if it is too full, the restore fails and changes nothing.
 
 On a computer, emergency only (`inkvault_link.py decrypt FILE -o OUT.json`): the words are typed on
 that computer and the output holds every secret in clear text. Use it to move to another password

@@ -173,7 +173,7 @@ returns one (§6.1). The device reports its options to the computer, and the app
 - **USB drive only while unlocked**: the device's small USB drive has no medium while the vault is
   locked; on lock it is ejected before the key is wiped and its contents are erased. **[done]**
 - Recovery after a wipe or loss is the encrypted backup, restorable only with the six backup words.
-  **[done]**
+  A restore is all-or-nothing: the new entries count only after one final commit record. **[done]**
 - **Crash wipe**: any CPU fault (hard, memory, bus or usage fault, stack overflow), an unexpected NMI
   and any interrupt without a handler end in one trap. It moves to a private stack, stores a short
   record (fault type, program counter, fault status and address registers, never data or CPU general
@@ -364,7 +364,7 @@ Findings from our own reviews, fuzzing and board tests:
 | Firmware update and development console | full compromise from host malware | **fixed in the demo build**: no USB console; firmware update only after confirmation on the device |
 | Focus moved during typing (end-to-end test) | a page script moved the focus to a public search box while a password was typed | **fixed, leak bounded** to two characters (§7, point 6) |
 | Field order | the device types the confirmed set of fields, not in a fixed order | by design (§6.3) |
-| Restore is not transactional | the whole backup file is checked first, then the vault is replaced entry by entry; a power cut or unplugging during that second pass leaves a partial vault | **known, fix planned**: run the restore again with the same file and words; keep the backup file until the restore finished. Planned: the new entries are written first and switched on by one atomic record, so a cut leaves the old vault intact |
+| Restore was not transactional | the vault was replaced entry by entry; a power cut or unplugging during that pass left a partial vault | **fixed**: the new entries are staged next to the old ones and switched on by one commit record; a cut, lock or error before it leaves the old vault intact (host test with power cuts inside writes and garbage collection, board test with a reset while a restore is open) |
 | Crash with secrets in RAM (review) | a fault handler that only looped kept the vault key in RAM until power-off; a debugger or a warm reset could read it | **fixed**: faults wipe all SRAM in hardware and reset (§6.5) |
 | Plain lock in encrypted-link builds | a program that did not pair can lock the vault and end the session | **by design** (denial of service only, §6.4) |
 

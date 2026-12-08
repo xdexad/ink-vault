@@ -511,6 +511,50 @@ static void print_vlog_stats(void)
                  (unsigned long)v.records, (unsigned long)v.tombstones, (unsigned long)v.live_bytes,
                  (unsigned long)v.stale_bytes, (unsigned long)v.free_bytes, (unsigned long)v.erased_pages,
                  (unsigned long)v.gc_runs, (unsigned long)v.seq, (unsigned long)v.bad_records);
+  console_printf("restore  last commit seq %lu%s\n", (unsigned long)v.txn_seq,
+                 vlog_txn_active() ? ", a restore is being written" : "");
+}
+
+/* entry txntest stage|commit: a restore-style transaction that stages a copy
+ * of every entry under its own id (same content). "stage" also stages a copy
+ * of the first entry under a free id and leaves the transaction open: reset
+ * the board now, the vault must come back unchanged. "commit" switches to the
+ * copies: same entries, same content, new records. Nothing is printed but
+ * counts. Commits only if every entry was staged. */
+static void entry_txn_test(bool commit)
+{
+  static uint8_t b[VLOG_MAX_DATA];
+  uint16_t n = 0, first = vlog_next(0);
+  vlog_result_t r = vlog_txn_begin();
+  for (uint16_t id = first; id != 0u && r == VLOG_OK; id = vlog_next(id)) {
+    uint8_t type = 0;
+    uint16_t len = 0;
+    r = vlog_get(id, &type, b, sizeof(b), &len);
+    if (r == VLOG_OK) r = vlog_txn_put(id, type, b, len);
+    if (r == VLOG_OK) n++;
+  }
+  uint16_t extra = 0;
+  if (r == VLOG_OK && !commit && first != 0u) {
+    uint8_t type = 0;
+    uint16_t len = 0;
+    extra = vlog_new_id();
+    r = vlog_get(first, &type, b, sizeof(b), &len);
+    if (r == VLOG_OK) r = (extra != 0u) ? vlog_txn_put(extra, type, b, len) : VLOG_ERR_IDS;
+  }
+  crypto_wipe(b, sizeof(b));
+  if (r != VLOG_OK) {
+    vlog_txn_abort();
+    console_printf("txntest: %s after %u entries, aborted (vault unchanged)\n", vlog_result_name(r), n);
+    return;
+  }
+  if (!commit) {
+    console_printf("txntest: staged %u entries + a copy of #%u as #%u, transaction open: reset the board now\n",
+                   n, first, extra);
+    return;
+  }
+  r = vlog_txn_commit();
+  console_printf("txntest: staged %u entries, commit %s\n", n, vlog_result_name(r));
+  ui_refresh_entries();
 }
 
 /* entry stress <n>: n updates of 3 note entries with random sizes and
@@ -709,9 +753,14 @@ static void cmd_entry(int argc, char **argv)
     console_printf("gc: %s\n", vlog_result_name(vlog_gc()));
   } else if (strcmp(sub, "stress") == 0 && argc > 2) {
     entry_stress((uint32_t)atoi(argv[2]));
+  } else if (strcmp(sub, "txntest") == 0 && argc > 2) {
+    entry_txn_test(strcmp(argv[2], "commit") == 0);
+  } else if (strcmp(sub, "txncut") == 0 && argc > 2) {     /* test: the next restore stops before its commit */
+    vlog_txn_test_cut(strcmp(argv[2], "on") == 0);
+    console_printf("restore commit %s\n", strcmp(argv[2], "on") == 0 ? "will be cut (test)" : "normal");
   } else if (strcmp(sub, "stats") != 0) {
     console_puts("usage: entry [list | add <title> <user> <password> [url] | show <id> | type <id> [login|user|pass|code|name|address|<n>]"
-                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | del <id> | stats | gc | stress <n>]\n");
+                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | del <id> | stats | gc | stress <n> | txntest stage|commit | txncut on|off]\n");
     return;
   }
   crypto_wipe(a, sizeof(a));

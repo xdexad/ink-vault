@@ -201,9 +201,10 @@ Then the host sends every record twice with `RESTORE_WRITE`:
 
 - pass 0, index 0 … n−1: the device decrypts and checks each record and the entry stream; nothing
   changes. The last record answers `done = 1`.
-- pass 1, index 0 … n−1: accepted only after a complete pass 0. Index 0 deletes all entries, then
-  every entry of the backup is written with its id. The last record answers `done = 1` and the
-  number of entries; if the words were entered, this device now keeps the backup's key, so the
+- pass 1, index 0 … n−1: accepted only after a complete pass 0. Every entry of the backup is staged
+  with its id; the old entries stay until the last record, which commits the new set at once (see
+  [VAULT_DESIGN.md](VAULT_DESIGN.md) §5) and answers `done = 1` and the number of entries. Anything
+  that stops pass 1 earlier (power, lock, `CANCEL`, an error) leaves the old entries unchanged; if the words were entered, this device now keeps the backup's key, so the
   same words open its next backups.
 
 A damaged or foreign record answers 15, a record out of order 5. Sending the last index again

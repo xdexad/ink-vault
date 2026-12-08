@@ -69,13 +69,21 @@ an ECC error in that unit, so readers must tolerate (and skip) it.
 
 - A record counts only with a valid commit unit (power-loss safe).
 - Update = append a newer record with the same `id`; delete = append a tombstone. Newest `seq` wins.
+- Restore is one transaction: the backup's entries are written as *staged* records (flag 0x02) and
+  switched on together by a commit record (id 512, header `reserved` = low 16 bits of the
+  transaction's first `seq`). The newest commit decides: entry records older than it count only if
+  they are staged and belong to its transaction; newer ones count only if they are not staged. Staged
+  records without a commit (power cut, lock, error) never count and are collected later, so the old
+  vault stays intact until the very last write. Fill history and the system record are never staged.
+  A restore needs room for the old and the new entries at the same time; without it, it fails and
+  changes nothing.
 - Garbage collection copies the live records of the page with the most garbage to the erased reserve page,
   then erases the old page, which becomes the new reserve.
 - Types: 1 password (title, user, password, URL, notes, auto-type sequence, expiry), 2 TOTP (seed,
   digits, period, algorithm), 3 secure note, 4 smart-card key (made on the device, never exported),
   5 identity profile (name, address, phone, e-mail, …), 6 payment card (holder, number, expiry; never a
   CVV). Plaintext is a small TLV list inside the ciphertext.
-- Ids: entries 1–446, fill history ring 447–510, system record 511 (the backup key).
+- Ids: entries 1–446, fill history ring 447–510, system record 511 (the backup key), restore commit 512.
 
 ## 6. Crypto primitives (hardware)
 
@@ -111,7 +119,9 @@ never change once vaults exist.
    PIN change re-wraps VK. Console `vault create|unlock|lock|pin|wipe yes`. Tested on the board incl.
    reset between attempts and 120 records across the page switch.
 4. **Done:** record log `app/vault/vlog.c` (pages 2–63, header + nonce + GCM ciphertext with the
-   header as AAD + commit unit with CRC-32; RAM index of 512 ids; tombstones; lowest-id reuse; GC copies
+   header as AAD + commit unit with CRC-32; RAM index of 513 ids; tombstones; restore transactions
+   (staged records + one commit record, host unit test with power cuts and GC, board test with a reset
+   while a transaction is open); lowest-id reuse; GC copies
    current records verbatim to a reserve erased page, works while locked) and TLV entries
    `app/vault/entries.c` (title, user, password, URL, notes, auto-type, TOTP fields). Console
    `entry list|add|show|type|del|stats|gc|stress`; passwords are never printed, only typed via USB.
