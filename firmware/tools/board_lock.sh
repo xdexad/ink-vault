@@ -70,6 +70,7 @@ case "$cmd" in
       exit 1
     fi
     rm -rf "$DIR"
+    rmdir "$LOCKS" 2>/dev/null || true   # nothing held any more: back to single-user mode
     now="$(date '+%Y-%m-%d %H:%M %Z')"
     mirror "$RES" "-" "$now" ""
     echo "$RES released by $who at $now"

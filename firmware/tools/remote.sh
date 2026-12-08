@@ -11,7 +11,8 @@
 #   firmware/tools/remote.sh sh <command...>      any command in the working copy there
 #
 # Environment: IV_HOST (default xdexad@clockworkpi.local), IV_DIR (default inkvault, relative to the home
-# directory there). Tools there: arm-none-eabi-gcc, ninja, CMake >= 3.30 (a venv in ~/.venvs/inkvault is put
+# directory there), IV_SSH_OPTS (extra ssh options, e.g. "-o HostKeyAlias=clockworkpi.local" with IV_HOST set
+# to the direct-cable address when the .local name resolves to a Wi-Fi address that comes and goes). Tools there: arm-none-eabi-gcc, ninja, CMake >= 3.30 (a venv in ~/.venvs/inkvault is put
 # first in PATH), ST's OpenOCD (see openocd/nucleo-c5a3.cfg) or STM32_Programmer_CLI.
 # Files are copied without their times (the host's clock may differ); local-only files (.git/info/exclude)
 # and the vendor documents stay here.
@@ -22,6 +23,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 IV_HOST="${IV_HOST:-xdexad@clockworkpi.local}"
 IV_DIR="${IV_DIR:-inkvault}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=8)
+# shellcheck disable=SC2206
+[ -n "${IV_SSH_OPTS:-}" ] && SSH+=($IV_SSH_OPTS)
 
 remote() {
   "${SSH[@]}" "$IV_HOST" "export PATH=\$HOME/.venvs/inkvault/bin:\$PATH; cd \"$IV_DIR\" && $*"

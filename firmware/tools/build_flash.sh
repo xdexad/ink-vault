@@ -60,7 +60,13 @@ fi
 ocd() { "$OCD" -f "$HERE/openocd/nucleo-c5a3.cfg" "$@" -c exit; }
 # Pulse NRST from the ST-LINK. In Standby the core is powered down: a software reset (AIRCR) cannot reach it and
 # "reset halt" times out, a pin reset wakes it.
-wake() { ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run" >/dev/null 2>&1; sleep 1; }
+# If the debug port does not answer even then, connect while NRST is held low. Never fails by itself: the
+# programming step that follows reports a board it cannot reach.
+wake() {
+  ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run" >/dev/null 2>&1 ||
+    ocd -c "reset_config srst_only srst_nogate connect_assert_srst" -c init -c "reset run" >/dev/null 2>&1 || true
+  sleep 1
+}
 
 case "$MODE" in
   flash)
@@ -77,7 +83,12 @@ case "$MODE" in
     ;;
   reset)
     # Hardware reset over ST-LINK, no programming (also wakes the chip from Standby).
-    if [ -n "$OCD" ]; then ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run"; else "$PROG" -c port=SWD mode=UR -rst; fi
+    if [ -n "$OCD" ]; then
+      ocd -c "reset_config srst_only srst_nogate" -c init -c "reset run" ||
+        ocd -c "reset_config srst_only srst_nogate connect_assert_srst" -c init -c "reset run"
+    else
+      "$PROG" -c port=SWD mode=UR -rst
+    fi
     ;;
   flash-usb)
     [ -n "$PROG" ] || { echo "flash-usb needs STM32_Programmer_CLI" >&2; exit 1; }

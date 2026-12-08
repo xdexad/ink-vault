@@ -174,6 +174,13 @@ returns one (§6.1). The device reports its options to the computer, and the app
   locked; on lock it is ejected before the key is wiped and its contents are erased. **[done]**
 - Recovery after a wipe or loss is the encrypted backup, restorable only with the six backup words.
   **[done]**
+- **Crash wipe**: any CPU fault (hard, memory, bus or usage fault, stack overflow), an unexpected NMI
+  and any interrupt without a handler end in one trap. It moves to a private stack, stores a short
+  record (fault type, program counter, fault status and address registers, never data or CPU general
+  registers) in RTC-domain backup registers, erases all 256 KB of SRAM with the RAMCFG hardware erase
+  and resets. A firmware bug therefore cannot leave the vault key or a decrypted entry in RAM for a
+  debugger or a warm reset to find. The record is shown on the console at the next start (`fault`,
+  `info`). **[done]**
 
 ### 6.6 Untrusted AI (prompt injection)
 
@@ -358,6 +365,7 @@ Findings from our own reviews, fuzzing and board tests:
 | Focus moved during typing (end-to-end test) | a page script moved the focus to a public search box while a password was typed | **fixed, leak bounded** to two characters (§7, point 6) |
 | Field order | the device types the confirmed set of fields, not in a fixed order | by design (§6.3) |
 | Restore is not transactional | the whole backup file is checked first, then the vault is replaced entry by entry; a power cut or unplugging during that second pass leaves a partial vault | **known, fix planned**: run the restore again with the same file and words; keep the backup file until the restore finished. Planned: the new entries are written first and switched on by one atomic record, so a cut leaves the old vault intact |
+| Crash with secrets in RAM (review) | a fault handler that only looped kept the vault key in RAM until power-off; a debugger or a warm reset could read it | **fixed**: faults wipe all SRAM in hardware and reset (§6.5) |
 | Plain lock in encrypted-link builds | a program that did not pair can lock the vault and end the session | **by design** (denial of service only, §6.4) |
 
 ## 11. Cryptography summary

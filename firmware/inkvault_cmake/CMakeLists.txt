@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/otp/otp_entry.c
   app/ramdisk.c
   app/power.c
+  app/fault.c
   app/rtc_clock.c
   app/settings.c
   app/storage/crc32.c

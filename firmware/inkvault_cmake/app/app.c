@@ -33,6 +33,7 @@
 #include "crypto.h"
 #include "display.h"
 #include "epd_ssd1680.h"
+#include "fault.h"
 #include "leds.h"
 #include "link.h"
 #include "link_fill.h"
@@ -88,6 +89,12 @@ static void cmd_info(int argc, char **argv)
   console_printf("SYSCLK   %lu Hz\n", (unsigned long)HAL_RCC_GetSYSCLKFreq());
   console_printf("uptime   %lu ms\n", (unsigned long)HAL_GetTick());
   display_print_info();
+  console_printf("stack    %lu of %lu bytes used (high-water mark)\n", (unsigned long)fault_stack_used(),
+                 (unsigned long)fault_stack_size());
+  if (fault_last() != NULL) {
+    console_puts("fault    last reset: ");
+    fault_print(fault_last());
+  }
   console_printf("loop     max %lu us since last 'info' (blocking check)\n",
                  (unsigned long)(st.loop_max_cycles / (HAL_RCC_GetSYSCLKFreq() / 1000000u)));
   st.loop_reset = true;   /* after this iteration, so 'info' itself is not counted */
@@ -1208,6 +1215,8 @@ static const console_cmd_t commands[] = {
   { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
 #endif
   { "selftest", "crypto known-answer tests",                 cmd_selftest },
+  { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
+                                   : "[clear] last fault, stack use", fault_cmd },
 #if INKVAULT_DEV_COMMANDS   /* development only: emulate buttons, read/type secrets, change the vault; never in the demo build */
   { "press", "<1-4> emulate a click",                         cmd_press },
   { "long",  "<1-4> [ms] emulate a long press",               cmd_long },
@@ -1259,6 +1268,7 @@ static void handle_buttons(void)
 
 void app_run(void)
 {
+  fault_stack_paint();  /* first: measures the deepest stack use from here on */
   boot_clear_empty();   /* we run, so the flash is not empty (see boot_dfu.h) */
   power_init();         /* Standby flags, release the I/O retention */
   memset(&st, 0, sizeof(st));
@@ -1274,6 +1284,10 @@ void app_run(void)
                               : rs == RTC_CLOCK_STARTED ? "started, time not set ('time set')" : "INIT ERROR");
   if (rtc_clock_is_set()) {
     print_time();
+  }
+  if (fault_init()) {   /* after rtc_clock_init: the record is in TAMP backup registers */
+    console_puts("[fault] last reset: ");
+    fault_print(fault_last());
   }
 
   /* Crypto known-answer tests: a failure will block unlock. */

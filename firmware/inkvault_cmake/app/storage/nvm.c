@@ -1,6 +1,7 @@
 /* Bank-2 flash driver, see nvm.h. Register level through the LL driver:
  * never touches option bytes (no OPTCR/OPTKEYR access). */
 #include "nvm.h"
+#include "fault.h"
 
 #include <string.h>
 
@@ -27,7 +28,7 @@ void NMI_Handler(void)
     ecc_error = true;
     return;
   }
-  NVIC_SystemReset();                                /* unexpected NMI */
+  fault_trap();                                      /* unexpected NMI: record, wipe RAM, reset */
 }
 
 /* ------------------------------------------------------------------ */
