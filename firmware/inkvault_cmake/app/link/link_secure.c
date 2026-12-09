@@ -9,7 +9,16 @@
  * Keys: HKDF-SHA256(ECDH secret, salt = host_pub || dev_pub, info = "InkVault
  * link v4") -> 32 B host->device, 32 B device->host. The private scalar and the
  * shared secret are wiped right after HKDF; the session keys on lock, USB reset,
- * port close, a failed pairing or counter exhaustion. */
+ * port close, a failed pairing or counter exhaustion.
+ *
+ * v5, paired computers: the same ECDH secret also gives a 32-byte pair key
+ * (info "InkVault pair key v5"), stored in the vault once the owner confirms the
+ * pairing (link_pairs.c). PAIR_RESUME then opens a session without asking:
+ * host sends id (8) + nonce_h (16), the device answers nonce_d (16), and both
+ * derive the session keys with HKDF(pair key, salt = nonce_h || nonce_d,
+ * info = "InkVault link v5 resume"). Only a holder of the pair key can use that
+ * session; until its first authentic frame another PAIR_RESUME or PAIR_COMMIT
+ * may replace it (a stranger's resume cannot lock out the owner's computer). */
 #include "link_secure.h"
 
 #include <stdio.h>
@@ -18,8 +27,10 @@
 #include "crypto.h"
 #include "ecc_p256.h"
 #include "link.h"
+#include "link_pairs.h"
 #include "link_vault.h"
 #include "main.h"
+#include "rtc_clock.h"
 #include "ui.h"
 #include "usb_cdc.h"
 #include "usb_core.h"
@@ -36,9 +47,12 @@ static struct {
   uint32_t rx_ctr, tx_ctr;
   char sas[8];
   bool pair_poll_due;                  /* the outcome POLL may still come plain */
+  bool proven;                         /* the owner confirmed it, or an authentic frame came */
+  uint8_t pk[LINK_PAIR_KEY_LEN];       /* pair key of a pairing waiting for the owner */
 } x;
 
 static bool ever_paired;               /* since boot; survives wipe() on purpose */
+static bool refusal_poll_due;          /* a refused pairing: its outcome POLL (4) may still come plain */
 
 static void wipe(void)
 {
@@ -79,23 +93,36 @@ static bool sha_tagged(const char *tag, const uint8_t *a, size_t al, const uint8
   return ok;
 }
 
-/* RFC 5869 HKDF-SHA256, 64 bytes of output. */
-static bool hkdf64(const uint8_t *salt, size_t sl, const uint8_t ikm[32], uint8_t okm[64])
+/* RFC 5869 HKDF-SHA256 with a 32-byte input key, 32 or 64 bytes of output. */
+static bool hkdf(const uint8_t *salt, size_t sl, const uint8_t ikm[32], const char *info, uint8_t *okm, size_t n)
 {
-  static const char info[] = "InkVault link v4";
-  uint8_t prk[32], buf[32 + sizeof(info)];
-  size_t il = sizeof(info) - 1u;
+  uint8_t prk[32], buf[32 + 32];
+  size_t il = strlen(info);
+  if (il + 1u > 32u || (n != 32u && n != 64u)) return false;
   bool ok = crypto_hmac_sha256(salt, sl, ikm, 32, prk);
   memcpy(buf, info, il);                                  /* T1 = HMAC(PRK, info || 0x01) */
   buf[il] = 1u;
   ok = ok && crypto_hmac_sha256(prk, 32, buf, il + 1u, okm);
-  memcpy(buf, okm, 32);                                   /* T2 = HMAC(PRK, T1 || info || 0x02) */
-  memcpy(buf + 32, info, il);
-  buf[32 + il] = 2u;
-  ok = ok && crypto_hmac_sha256(prk, 32, buf, 32 + il + 1u, okm + 32);
+  if (n == 64u) {
+    memcpy(buf, okm, 32);                                 /* T2 = HMAC(PRK, T1 || info || 0x02) */
+    memcpy(buf + 32, info, il);
+    buf[32 + il] = 2u;
+    ok = ok && crypto_hmac_sha256(prk, 32, buf, 32 + il + 1u, okm + 32);
+  }
   crypto_wipe(prk, sizeof(prk));
   crypto_wipe(buf, sizeof(buf));
   return ok;
+}
+
+static bool hkdf64(const uint8_t *salt, size_t sl, const uint8_t ikm[32], uint8_t okm[64])
+{
+  return hkdf(salt, sl, ikm, "InkVault link v4", okm, 64);
+}
+
+/* A session that may be replaced: none, or one nobody has used or confirmed yet. */
+static bool replaceable(void)
+{
+  return x.st == S_NONE || x.st == S_COMMITTED || (x.st == S_PAIRED && !x.proven);
 }
 
 uint8_t link_secure_commit(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
@@ -103,8 +130,9 @@ uint8_t link_secure_commit(const uint8_t *p, uint16_t len, uint8_t *out, uint16_
   *olen = 0;
   if (len != 32u) return LINK_ERR_LENGTH;
   if (vault_key() == NULL) return LINK_ERR_LOCKED;        /* pair only with an unlocked device */
-  if (x.st == S_ASK || x.st == S_PAIRED) return LINK_ERR_BUSY;   /* no teardown by a plain request */
+  if (!replaceable()) return LINK_ERR_BUSY;              /* no teardown by a plain request */
   wipe();
+  refusal_poll_due = false;
   if (!ecc_p256_keygen(x.d, x.dev_pub)) {
     wipe();
     return LINK_ERR_DEVICE;
@@ -130,6 +158,7 @@ uint8_t link_secure_reveal(const uint8_t *p, uint16_t len)
   memcpy(salt, p, ECC_P256_PUB);
   memcpy(salt + ECC_P256_PUB, x.dev_pub, ECC_P256_PUB);
   ok = ok && hkdf64(salt, sizeof(salt), secret, okm) && sha_tagged("IV-SAS", p, ECC_P256_PUB, x.dev_pub, ECC_P256_PUB, sas);
+  ok = ok && hkdf(salt, sizeof(salt), secret, "InkVault pair key v5", x.pk, sizeof(x.pk));
   crypto_wipe(secret, sizeof(secret));
   if (!ok) {
     crypto_wipe(okm, sizeof(okm));
@@ -169,6 +198,7 @@ uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *i
   }
   x.rx_ctr = c;
   x.pair_poll_due = false;
+  x.proven = true;
   *ctr = c;
   *icmd = plain[0];
   *ilen = (uint16_t)(n - 1u);
@@ -197,13 +227,51 @@ bool link_secure_seal(uint8_t seq, uint32_t req_ctr, uint8_t status, const uint8
 
 bool link_secure_paired(void) { return x.st == S_PAIRED; }
 
-bool link_secure_required(void) { return ever_paired || x.st == S_PAIRED; }
+bool link_secure_required(void) { return ever_paired || x.st == S_PAIRED || link_pairs_known(); }
+
+uint8_t link_secure_resume(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  *olen = 0;
+  if (len != LINK_PAIR_ID_LEN + 16u) return LINK_ERR_LENGTH;
+  if (vault_key() == NULL) return LINK_ERR_LOCKED;        /* the pair keys are in the vault */
+  if (!replaceable()) return LINK_ERR_BUSY;
+  uint8_t key[LINK_PAIR_KEY_LEN], salt[32], okm[64];
+  if (!link_pairs_find(p, key)) return LINK_ERR_NOT_FOUND;   /* unknown computer: pair with the code */
+  wipe();
+  refusal_poll_due = false;
+  memcpy(salt, p + LINK_PAIR_ID_LEN, 16);
+  bool ok = crypto_random(salt + 16, 16) && hkdf(salt, sizeof(salt), key, "InkVault link v5 resume", okm, 64);
+  crypto_wipe(key, sizeof(key));
+  if (!ok) {
+    crypto_wipe(okm, sizeof(okm));
+    return LINK_ERR_DEVICE;
+  }
+  memcpy(x.k_hd, okm, 32);
+  memcpy(x.k_dh, okm + 32, 32);
+  crypto_wipe(okm, sizeof(okm));
+  x.st = S_PAIRED;
+  x.rx_ctr = x.tx_ctr = 0;
+  x.proven = false;                                       /* until its first authentic frame */
+  ever_paired = true;
+  memcpy(out, salt + 16, 16);
+  *olen = 16;
+  return LINK_OK;
+}
+
+void link_secure_end(void)
+{
+  wipe();
+}
 
 bool link_secure_pairing(void) { return x.st == S_ASK; }
 
-bool link_secure_pair_poll_due(void) { return x.st == S_PAIRED && x.pair_poll_due; }
+bool link_secure_pair_poll_due(void) { return (x.st == S_PAIRED && x.pair_poll_due) || refusal_poll_due; }
 
-void link_secure_pair_poll_done(void) { x.pair_poll_due = false; }
+void link_secure_pair_poll_done(void)
+{
+  x.pair_poll_due = false;
+  refusal_poll_due = false;
+}
 
 void link_secure_poll(void)
 {
@@ -214,12 +282,18 @@ void link_secure_poll(void)
   }
   if (x.st == S_ASK) {
     if (link_vault_take_pair()) {
+      uint32_t now = 0;
+      if (!rtc_clock_get_unix(&now, NULL)) now = 0;
+      (void)link_pairs_add(x.pk, now);                    /* this computer may resume from now on */
+      crypto_wipe(x.pk, sizeof(x.pk));
       x.st = S_PAIRED;
       x.rx_ctr = x.tx_ctr = 0;
       x.pair_poll_due = true;
+      x.proven = true;                                    /* confirmed by the owner */
       ever_paired = true;
     } else if (!link_vault_waiting()) {
       wipe();                                             /* refused or timed out */
+      refusal_poll_due = true;                            /* the host learns "refused" (4), not 17 */
     }
   }
 }
@@ -227,5 +301,7 @@ void link_secure_poll(void)
 void link_secure_status(char *out, uint32_t max)
 {
   static const char *const names[] = { "plain", "committed", "waiting for the owner", "SECURE" };
-  snprintf(out, max, "link     %s, rx %lu, tx %lu", names[x.st], (unsigned long)x.rx_ctr, (unsigned long)x.tx_ctr);
+  snprintf(out, max, "link     %s%s, rx %lu, tx %lu, paired computers %s", names[x.st],
+           (x.st == S_PAIRED && !x.proven) ? " (resumed, not used yet)" : "", (unsigned long)x.rx_ctr,
+           (unsigned long)x.tx_ctr, link_pairs_known() ? "yes" : "none");
 }

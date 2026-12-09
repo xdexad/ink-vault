@@ -160,6 +160,7 @@ static void wipe_all(void)
 
 int main(void)
 {
+  uint16_t got = 0;
   for (size_t i = 0; i < sizeof(key); i++) key[i] = (uint8_t)(0xA0u + i);
   wipe_all();
   unlocked = true;
@@ -167,6 +168,8 @@ int main(void)
   /* Old vault: entries 1..4 (generation 1), the system record and an audit record. */
   for (uint16_t id = 1; id <= 4; id++) CHECK(vlog_put(id, 1, data, make(id, 1, 100)) == VLOG_OK, "old put");
   CHECK(vlog_sys_put(data, make(9, 9, 40)) == VLOG_OK, "system record");
+  CHECK(vlog_dev_put(VLOG_ID_PAIR, data, make(5, 9, 90)) == VLOG_OK, "pair record (device record 513)");
+  CHECK(vlog_dev_put(VLOG_ID_ENTRY_END, data, 4) != VLOG_OK, "device records: 511 / 513 only");
   CHECK(vlog_audit_put(VLOG_ID_ENTRY_END, 2, data, make(8, 8, 30)) == VLOG_OK, "audit record");
   reboot();
   static const uint16_t old_set[] = { 1, 2, 3, 4, 0 };
@@ -213,7 +216,9 @@ int main(void)
   static const uint16_t new_set[] = { 2, 7, 9, 0 };
   CHECK(ids_are(new_set) && holds(2, 5, 200) && holds(9, 5, 200), "committed: new set");
   CHECK(vlog_sys_exists(), "committed: system record kept");
-  uint16_t got = 0;
+  make(5, 9, 90);
+  CHECK(vlog_dev_exists(VLOG_ID_PAIR) && vlog_dev_get(VLOG_ID_PAIR, back, sizeof(back), &got) == VLOG_OK &&
+        got == 90u && memcmp(back, data, 90) == 0, "committed: pair record kept");
   CHECK(vlog_audit_get(VLOG_ID_ENTRY_END, NULL, back, sizeof(back), &got) == VLOG_OK && got == 30u,
         "committed: audit record kept");
   reboot();
@@ -234,6 +239,12 @@ int main(void)
   CHECK(vlog_next(0) == 0u, "empty restore: no entries");
   reboot();
   CHECK(vlog_next(0) == 0u && vlog_sys_exists(), "empty restore after reboot");
+  make(5, 9, 90);
+  CHECK(vlog_dev_get(VLOG_ID_PAIR, back, sizeof(back), &got) == VLOG_OK && got == 90u && memcmp(back, data, 90) == 0,
+        "empty restore: pair record kept, same content");
+  CHECK(vlog_dev_delete(VLOG_ID_PAIR) == VLOG_OK && !vlog_dev_exists(VLOG_ID_PAIR), "pair record forgotten");
+  reboot();
+  CHECK(!vlog_dev_exists(VLOG_ID_PAIR) && vlog_sys_exists(), "forgotten pair record stays gone after reboot");
 
   /* 7. Garbage collection while a large restore is staged, and many rounds after it. */
   wipe_all();

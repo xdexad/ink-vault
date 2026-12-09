@@ -10,8 +10,8 @@
 #include "link_fill.h"
 #include "link_secure.h"
 
-/* Encrypted link: 1 = pairing + SECURE active (CMake option INKVAULT_SECURE_LINK, default off
- * until it is board-tested). Off: the plain link without pairing. */
+/* Encrypted link: 1 = pairing + SECURE active (CMake option INKVAULT_SECURE_LINK, default on).
+ * Off: the plain link without pairing. */
 #ifndef INKVAULT_SECURE_LINK
 #define INKVAULT_SECURE_LINK 0
 #endif
@@ -127,7 +127,7 @@ static bool plain_allowed(uint8_t cmd)
 {
   switch (cmd) {
     case LINK_CMD_PING: case LINK_CMD_GET_INFO: case LINK_CMD_GET_TIME: case LINK_CMD_LOCK:
-    case LINK_CMD_PAIR_COMMIT: case LINK_CMD_PAIR_REVEAL: case LINK_CMD_SETTINGS_GET:
+    case LINK_CMD_PAIR_COMMIT: case LINK_CMD_PAIR_REVEAL: case LINK_CMD_PAIR_RESUME: case LINK_CMD_SETTINGS_GET:
     case LINK_CMD_HOST_STATUS:                           /* numbers and fixed codes only */
       return true;
     case LINK_CMD_POLL:
@@ -195,6 +195,8 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
     case LINK_CMD_PAIR_REVEAL:
       link_fill_release_poll();                          /* its POLL goes to link_vault */
       return link_secure_reveal(p, plen);
+    case LINK_CMD_PAIR_RESUME:
+      return link_secure_resume(p, plen, out, olen);
     case LINK_CMD_SECURE:
       return LINK_ERR_UNKNOWN;                           /* never nested */
 #endif
@@ -243,7 +245,7 @@ static void dispatch(const uint8_t *f, uint16_t plen)
     }
     /* inner response: status + data, sealed into counter + ciphertext + tag */
     uint16_t max = (uint16_t)(LINK_MAX_PAYLOAD - LINK_SECURE_OVERHEAD);
-    st = (icmd == LINK_CMD_PAIR_COMMIT || icmd == LINK_CMD_PAIR_REVEAL) ? LINK_ERR_UNKNOWN
+    st = (icmd == LINK_CMD_PAIR_COMMIT || icmd == LINK_CMD_PAIR_REVEAL || icmd == LINK_CMD_PAIR_RESUME) ? LINK_ERR_UNKNOWN
                                                                          : execute(icmd, inner, ilen, out, &olen, max);
     if (olen > max) { olen = 0; st = LINK_ERR_LENGTH; }
     if (link_secure_seal(seq, ctr, st, out, olen, sealed, &slen)) {

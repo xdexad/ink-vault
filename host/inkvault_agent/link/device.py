@@ -1,4 +1,4 @@
-"""InkVault device over the USB link (link protocol v4).
+"""InkVault device over the USB link (link protocol v5).
 
     dev = Device.open()                 # finds the "InkVault Companion" port
     fs = dev.fill_begin(plan)           # blocks until the owner decides; raises Refused
@@ -10,6 +10,7 @@ import struct
 import time
 
 from . import framing, otpauth, wire
+from .pairstore import PairStore, pair_id
 
 VID, PID = 0x1209, 0x0001
 LINK_INTERFACE = 1
@@ -152,21 +153,24 @@ class FillSession:
 
 
 class Device:
-    def __init__(self, ser):
+    def __init__(self, ser, pairs=None, auto_resume=True):
         self.ser = ser
         self.seq = 0
-        self._sec = None              # SECURE session after pair(): keys + counters (never logged)
+        self._sec = None              # SECURE session after pair() / resume(): keys + counters (never logged)
+        self.pairs = pairs if pairs is not None else PairStore()
+        self.auto_resume = auto_resume   # a refused plain request (17) resumes with the stored pair key
+        self._uid = None
 
     @property
     def paired(self):
         return self._sec is not None
 
     @classmethod
-    def open(cls, port=None, timeout=1.0):
+    def open(cls, port=None, timeout=1.0, pairs=None, auto_resume=True):
         import serial
         ser = serial.Serial(port or find_port(), 115200, timeout=timeout)
         ser.reset_input_buffer()
-        return cls(ser)
+        return cls(ser, pairs=pairs, auto_resume=auto_resume)
 
     def close(self):
         self._sec = None              # the device ends the session when the port closes, too
@@ -180,11 +184,30 @@ class Device:
 
     # -- transport ---------------------------------------------------------
 
+    _PLAIN = (wire.CMD_PAIR_COMMIT, wire.CMD_PAIR_REVEAL, wire.CMD_PAIR_RESUME, wire.CMD_SECURE)
+
     def exchange(self, cmd, payload=b""):
-        """One request -> (status, data). After pair() every request goes inside SECURE."""
-        if self._sec is not None and cmd not in (wire.CMD_PAIR_COMMIT, wire.CMD_PAIR_REVEAL, wire.CMD_SECURE):
+        """One request -> (status, data). After pair() / resume() every request goes inside SECURE.
+        A plain request the device refuses with 17 (a computer is paired), or a SECURE frame without a
+        session (9), resumes with this computer's stored pair key and is sent again: the device did not
+        execute it. Without a key the status comes back; vault locked comes back as 8."""
+        if cmd in self._PLAIN:
+            return self._raw_exchange(cmd, payload)
+        if self._sec is None:
+            st, data = self._raw_exchange(cmd, payload)
+            if st != wire.NOT_PAIRED or not self.auto_resume:
+                return st, data
+            rs = self._resume_status()
+            if rs == wire.LOCKED:
+                return wire.LOCKED, b""
+            if rs != wire.OK:
+                return st, data
+        try:
             return self._secure_exchange(cmd, payload)
-        return self._raw_exchange(cmd, payload)
+        except LinkError as e:
+            if e.status != wire.NO_SESSION or not self.auto_resume or self._resume_status() != wire.OK:
+                raise
+        return self._secure_exchange(cmd, payload)
 
     def _secure_exchange(self, cmd, payload):
         from cryptography.exceptions import InvalidTag
@@ -198,9 +221,9 @@ class Device:
         nonce = b"\x00" + bytes(7) + ctr.to_bytes(4, "big")
         ct = AESGCM(s["k_hd"]).encrypt(nonce, bytes([cmd]) + bytes(payload), bytes([wire.CMD_SECURE, seq]))
         st, data = self._raw_exchange(wire.CMD_SECURE, ctr.to_bytes(4, "little") + ct, seq=seq)
-        if st == 9:
+        if st == wire.NO_SESSION:
             self._sec = None
-            raise LinkError("encrypted session ended (device locked, replugged or port closed): pair again", st)
+            raise LinkError("encrypted session ended (device locked, replugged or port closed)", st)
         if st != wire.OK:
             raise LinkError("encrypted request refused: %s" % wire.STATUS.get(st, st), st)
         rctr = int.from_bytes(data[:4], "little")
@@ -332,17 +355,63 @@ class Device:
             raise LinkError(wire.STATUS.get(st, "status %d" % st), st)
         return {"offset_s": offset, "applied": True, "confirmed": confirmed}
 
-    def pair(self, show_sas=print, timeout=70.0):
-        """Pair with the device (link v4): commit-then-reveal, the owner compares the 6-digit code
+    def uid(self):
+        """The device uid (GET_INFO, works plain); cached for this connection."""
+        if self._uid is None:
+            self._uid = self.info()["uid"]
+        return self._uid
+
+    def _resume_status(self):
+        """PAIR_RESUME with the stored key -> link status (OK: session open). An unknown computer (10:
+        the owner forgot it on the device) drops the stored key; no key -> NOT_PAIRED."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        import os
+        try:
+            uid = self.uid()
+        except LinkError as e:
+            return e.status if e.status is not None else wire.NOT_PAIRED
+        key = self.pairs.get(uid)
+        if key is None:
+            return wire.NOT_PAIRED
+        nonce_h = os.urandom(16)
+        st, nonce_d = self._raw_exchange(wire.CMD_PAIR_RESUME, pair_id(key) + nonce_h)
+        if st == wire.NOT_FOUND:
+            self.pairs.forget(uid)
+            return wire.NOT_PAIRED
+        if st != wire.OK or len(nonce_d) != 16:
+            return st if st != wire.OK else wire.FRAME
+        okm = HKDF(hashes.SHA256(), 64, salt=nonce_h + bytes(nonce_d), info=b"InkVault link v5 resume").derive(key)
+        self._sec = {"k_hd": okm[:32], "k_dh": okm[32:], "tx": 0, "rx": 0}
+        return wire.OK
+
+    def resume(self):
+        """Open the encrypted link with this computer's stored pair key (link v5), no confirmation on
+        the device. True: encrypted from now on. False: no stored key for this device, or the device
+        no longer knows this computer (pair() again). Raises LinkError: 8 vault locked, 6 a session
+        of another computer is in use, 1 firmware before v5."""
+        if self._sec is not None:
+            return True
+        st = self._resume_status()
+        if st == wire.OK:
+            return True
+        if st == wire.NOT_PAIRED:
+            return False
+        raise LinkError("resume: %s" % wire.STATUS.get(st, st), st)
+
+    def pair(self, show_sas=print, timeout=70.0, remember=True):
+        """Pair with the device (link v4/v5): commit-then-reveal, the owner compares the 6-digit code
         that show_sas(code) prints with the one on the e-paper and holds B4. Afterwards every request
         travels inside SECURE (no API change). Returns False if the firmware has no encrypted link;
-        raises LinkError if refused. The session ends on lock, re-plug or when the port closes. While a
-        session is active the device answers a new PAIR_COMMIT with 6 (busy): to pair again, close and
-        reopen the port (that ends the session), then call pair()."""
+        raises LinkError if refused. The session ends on lock, re-plug or when the port closes; with
+        remember (v5 firmware) the pair key is stored, so resume() reopens it after an unlock without
+        a code. While a used session is active the device answers a new PAIR_COMMIT with 6 (busy): to
+        pair again, close and reopen the port (that ends the session), then call pair()."""
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
         self._sec = None
+        info = self.info() if remember else None
         priv = ec.generate_private_key(ec.SECP256R1())
         host_pub = priv.public_key().public_bytes(serialization.Encoding.X962,
                                                   serialization.PublicFormat.UncompressedPoint)
@@ -377,8 +446,12 @@ class Device:
         if st != wire.OK:
             raise LinkError("pairing refused on the device (or timed out)", st)
         secret = priv.exchange(ec.ECDH(), peer)
-        okm = HKDF(hashes.SHA256(), 64, salt=host_pub + bytes(dev_pub), info=b"InkVault link v4").derive(secret)
+        salt = host_pub + bytes(dev_pub)
+        okm = HKDF(hashes.SHA256(), 64, salt=salt, info=b"InkVault link v4").derive(secret)
         self._sec = {"k_hd": okm[:32], "k_dh": okm[32:], "tx": 0, "rx": 0}
+        if remember and info["protocol"] >= 5:               # the device stored the same key on B4
+            self._uid = info["uid"]
+            self.pairs.put(info["uid"], HKDF(hashes.SHA256(), 32, salt=salt, info=b"InkVault pair key v5").derive(secret))
         return True
 
     def fill_begin(self, plan, on_pending=None, flow=None):

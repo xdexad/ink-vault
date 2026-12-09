@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Security fuzzing, one command (host only, no board needed):
 #   firmware/tests/fuzz/run.sh [iterations]      default 200000 per C target
-#   FUZZ_SECURE=1 firmware/tests/fuzz/run.sh …    also fuzz the encrypted link: pairing + SECURE (INKVAULT_SECURE_LINK=1)
+#   FUZZ_SECURE=0 firmware/tests/fuzz/run.sh …    leave out the encrypted link (pairing, resume, SECURE; built in by default)
 #   FUZZ_FLOW=1 firmware/tests/fuzz/run.sh …      also fuzz the sign-in flow grant (INKVAULT_FLOW_GRANT=1)
 #   FUZZ_NEWPW=1 firmware/tests/fuzz/run.sh …     also fuzz change password (INKVAULT_NEW_PASSWORD=1)
 #   (the fill audit log is built in like the shipped firmware; FUZZ_AUDIT=0 leaves it out)
@@ -24,10 +24,10 @@ export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 
 gcc "${CFLAGS[@]}" -I"$APP/link" "$HERE/fuzz_cobs.c" "$HERE/driver.c" "$APP/link/cobs.c" -o "$OUT/fuzz_cobs"
 LINK_SRC=("$HERE/fuzz_link.c" "$HERE/driver.c" "$HERE/stub/fuzz_stubs.c" "$HERE/stub/fake_crypto.c" "$APP/link/cobs.c" "$APP/link/fill_policy.c")
-# The encrypted link (pairing + SECURE) is off in the shipped firmware; FUZZ_SECURE=1 builds it in and fuzzes its oracle
+# The encrypted link (pairing, paired computers, SECURE) is on in the shipped firmware (FUZZ_SECURE=0 to drop it)
 # Sign-in flow grant: FUZZ_FLOW=1 (default 0 = shipped firmware) builds it in and fuzzes the flow oracle
 # The audit log is ON in the shipped firmware (FUZZ_AUDIT=0 to drop it); change password is opt-in (FUZZ_NEWPW=1)
-gcc "${CFLAGS[@]}" -DINKVAULT_SECURE_LINK="${FUZZ_SECURE:-0}" -DINKVAULT_FLOW_GRANT="${FUZZ_FLOW:-0}" \
+gcc "${CFLAGS[@]}" -DINKVAULT_SECURE_LINK="${FUZZ_SECURE:-1}" -DINKVAULT_FLOW_GRANT="${FUZZ_FLOW:-0}" \
   -DINKVAULT_AUDIT="${FUZZ_AUDIT:-1}" -DINKVAULT_NEW_PASSWORD="${FUZZ_NEWPW:-0}" \
   -I"$HERE/stub" -I"$APP/link" "${LINK_SRC[@]}" -o "$OUT/fuzz_link"
 

@@ -7,7 +7,7 @@
 #                                   the running firmware is asked to enter DFU first
 #                                   (needs INKVAULT_DFU_ENTRY=1, see app/boot_dfu.h)
 #   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
-#   SECURE=ON tools/build_flash.sh ... with the encrypted link (default OFF)
+#   SECURE=OFF tools/build_flash.sh ... without the encrypted link (default ON)
 #   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
 #   NEWPW=ON tools/build_flash.sh ...  with the change-password flow (default OFF)
 #   CCID=ON tools/build_flash.sh ...   with the USB smart-card reader (CCID + PIV, default OFF)
@@ -38,7 +38,7 @@ if ! command -v arm-none-eabi-gcc >/dev/null; then
 fi
 
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
-  -DINKVAULT_SECURE_LINK="${SECURE:-OFF}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
+  -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf"
 

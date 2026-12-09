@@ -410,6 +410,7 @@ class MockVault:
     def __init__(self, demo_entries, confirm, screen):
         self.confirm, self.screen = confirm, screen
         self.unlocked, self.session_open, self.paired = True, False, False
+        self.pair_known = False           # the device keeps this computer's pair key (v5)
         self._mu = threading.Lock()
         self._next = 1
         self._items = {}
@@ -570,6 +571,7 @@ class MockVault:
     def lock(self):
         self.unlocked = False
         self.session_open = False
+        self.paired = False               # the encrypted session ends with the lock; the pair key stays
         self.screen(["LOCKED", "enter the PIN to unlock"])
 
     def backup(self, on_pending=None):
@@ -610,5 +612,16 @@ class MockVault:
         sas = "%06d" % secrets.randbelow(10 ** 6)
         show_sas(sas)
         self._ask(["PAIR", "compare the code", "with its screen:", "  %s %s" % (sas[:3], sas[3:])], None)
+        self.paired = self.pair_known = True
+        return True
+
+    def resume(self):
+        """Like Device.resume: the stored pair key reopens the encrypted link without a code."""
+        if self.paired:
+            return True
+        if not self.pair_known:
+            return False
+        if not self.unlocked:
+            raise LinkError(wire.STATUS[8], 8)
         self.paired = True
         return True

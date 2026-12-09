@@ -206,7 +206,8 @@ class MockDevice:
         self._active = None
         self._next_id = 1
         self._locked = False
-        self._paired = False
+        self._paired = False              # encrypted session open
+        self._pair_known = False          # the device keeps this computer's pair key (v5)
         self._audit = []                  # the same records the device keeps (newest 64)
         self.pin_off = None               # tests: True / False like GET_INFO bit 13; None = firmware does not say
         self.host_status_last = None     # the last HOST_STATUS (tests)
@@ -345,7 +346,8 @@ class MockDevice:
                 "uid": "MOCK", "rtc_set": True, "vault": True, "unlocked": not self._locked,
                 "drive_present": False, "drive_writable": False, "session": False,
                 "fill_active": self._active is not None and not self._active.ended,
-                "paired": self._paired, "secure_required": self._paired, "pin_off": self.pin_off,
+                "paired": self._paired, "secure_required": self._paired or self._pair_known,
+                "pin_off": self.pin_off,
                 "caps": {"secure_link": True, "flow_grant": True, "new_password": True, "audit": True,
                          "expiry": True, "host_status": True},
                 "mock": True}
@@ -396,7 +398,27 @@ class MockDevice:
         if not self._ask(["PAIR COMPUTER?", "code: %s %s" % (code[:3], code[3:])]):
             raise LinkError("pairing refused on the device (or timed out)", wire.DENIED)
         self._paired = True
+        self._pair_known = True
         return True
+
+    @property
+    def paired(self):
+        return self._paired
+
+    def resume(self):
+        """Like Device.resume: reopens the encrypted link after an unlock without a code."""
+        if self._paired:
+            return True
+        if not self._pair_known:
+            return False
+        if self._locked:
+            raise LinkError("resume: %s" % wire.STATUS[8], 8)
+        self._paired = True
+        return True
+
+    def forget_pairs(self):
+        """Mock only: the owner chose "forget computers" on the device."""
+        self._pair_known = self._paired = False
 
     def cancel(self):
         if self._active:

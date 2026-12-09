@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "fill_policy.h"
+#include "link_pairs.h"
 #include "link_vault.h"
 
 uint32_t fuzz_uid[3] = { 0x11111111u, 0x22222222u, 0x33333333u };
@@ -57,9 +58,11 @@ static const fake_entry_t vault[] = {
 static struct { char cur[80], pnew[80], old[80]; } mut[16];
 static uint32_t np_counter;
 
+static void pairs_reset(void);
 void fuzz_vault_reset(void)
 {
   memset(mut, 0, sizeof(mut));
+  pairs_reset();
 }
 
 static size_t vidx_of(const fake_entry_t *e) { return (size_t)(e - vault); }
@@ -216,7 +219,51 @@ bool otp_entry_code(uint16_t id, uint64_t t, uint32_t *code, otp_entry_info_t *i
 }
 
 bool rtc_clock_is_set(void) { return true; }
-bool rtc_clock_get_unix(uint32_t *unix_s, uint16_t *ms) { *unix_s = 1795000000u + fm.now_ms / 1000u; *ms = 0; return true; }
+bool rtc_clock_get_unix(uint32_t *unix_s, uint16_t *ms)
+{
+  *unix_s = 1795000000u + fm.now_ms / 1000u;
+  if (ms) *ms = 0;
+  return true;
+}
+
+/* Paired computers (link_pairs.c): an in-memory table, kept like the vault record (survives lock and re-plug). */
+static struct {
+  uint8_t n;
+  uint8_t id[LINK_PAIRS_MAX][LINK_PAIR_ID_LEN], key[LINK_PAIRS_MAX][LINK_PAIR_KEY_LEN];
+} pt;
+
+bool link_pairs_id(const uint8_t key[LINK_PAIR_KEY_LEN], uint8_t id[LINK_PAIR_ID_LEN])
+{
+  uint8_t buf[10 + LINK_PAIR_KEY_LEN], h[32];
+  memcpy(buf, "IV-PAIR-ID", 10);
+  memcpy(buf + 10, key, LINK_PAIR_KEY_LEN);
+  crypto_sha256(buf, sizeof(buf), h);
+  memcpy(id, h, LINK_PAIR_ID_LEN);
+  return true;
+}
+bool link_pairs_known(void) { return pt.n != 0u; }
+uint8_t link_pairs_list(link_pair_info_t out[LINK_PAIRS_MAX])
+{
+  for (uint8_t i = 0; i < pt.n; i++) { memcpy(out[i].id, pt.id[i], LINK_PAIR_ID_LEN); out[i].created = 0; }
+  return pt.n;
+}
+bool link_pairs_add(const uint8_t key[LINK_PAIR_KEY_LEN], uint32_t now)
+{
+  (void)now;
+  if (!vault_key()) fuzz_fail("pair key stored while locked");
+  uint8_t i = pt.n < LINK_PAIRS_MAX ? pt.n++ : (uint8_t)(LINK_PAIRS_MAX - 1u);
+  memcpy(pt.key[i], key, LINK_PAIR_KEY_LEN);
+  return link_pairs_id(key, pt.id[i]);
+}
+bool link_pairs_find(const uint8_t id[LINK_PAIR_ID_LEN], uint8_t key[LINK_PAIR_KEY_LEN])
+{
+  if (!vault_key()) fuzz_fail("pair keys read while locked");
+  for (uint8_t i = 0; i < pt.n; i++)
+    if (memcmp(pt.id[i], id, LINK_PAIR_ID_LEN) == 0) { memcpy(key, pt.key[i], LINK_PAIR_KEY_LEN); return true; }
+  return false;
+}
+bool link_pairs_forget(void) { memset(&pt, 0, sizeof(pt)); return true; }
+static void pairs_reset(void) { memset(&pt, 0, sizeof(pt)); }
 bool rtc_clock_set_unix(uint32_t unix_s) { (void)unix_s; return true; }
 
 /* ---- USB ----------------------------------------------------------------- */

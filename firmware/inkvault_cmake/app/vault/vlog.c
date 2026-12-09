@@ -417,6 +417,24 @@ bool vlog_sys_exists(void) { return present(VLOG_ID_SYSTEM); }
 
 vlog_result_t vlog_sys_delete(void) { return delete_any(VLOG_ID_SYSTEM); }
 
+static bool dev_id(uint16_t id) { return id == VLOG_ID_SYSTEM || id == VLOG_ID_PAIR; }
+
+vlog_result_t vlog_dev_put(uint16_t id, const void *data, uint16_t len)
+{
+  if (!dev_id(id)) return VLOG_ERR_NOT_FOUND;
+  return write_record(id, id == VLOG_ID_SYSTEM ? VLOG_TYPE_SYSTEM : VLOG_TYPE_PAIR, 0, 0, data, len);
+}
+
+vlog_result_t vlog_dev_get(uint16_t id, void *out, uint16_t max, uint16_t *len)
+{
+  if (!dev_id(id)) return VLOG_ERR_NOT_FOUND;
+  return get_any(id, NULL, out, max, len);
+}
+
+bool vlog_dev_exists(uint16_t id) { return dev_id(id) && present(id); }
+
+vlog_result_t vlog_dev_delete(uint16_t id) { return dev_id(id) ? delete_any(id) : VLOG_ERR_NOT_FOUND; }
+
 /* ------------------------------------------------------------------ */
 /* Transactions (restore)                                              */
 
@@ -502,8 +520,8 @@ void vlog_debug_dump(uint16_t id, void (*print)(const char *fmt, ...))
 void vlog_get_stats(vlog_stats_t *st)
 {
   memset(st, 0, sizeof(*st));
-  for (uint16_t id = 1; id < VLOG_ID_TXN; id++) {
-    if (idx[id].off == 0u) continue;
+  for (uint16_t id = 1; id < VLOG_MAX_IDS; id++) {
+    if (idx[id].off == 0u || id == VLOG_ID_TXN) continue;
     if (idx[id].flags & VLOG_FLAG_DELETED) st->tombstones++; else st->records++;
   }
   for (uint32_t i = 0; i < NPAGES; i++) {

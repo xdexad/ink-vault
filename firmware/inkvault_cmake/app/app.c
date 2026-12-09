@@ -37,6 +37,7 @@
 #include "leds.h"
 #include "link.h"
 #include "link_fill.h"
+#include "link_pairs.h"
 #include "link_secure.h"
 #include "ecc_p256.h"
 #include "main.h"
@@ -1164,6 +1165,19 @@ static void cmd_pair(int argc, char **argv)
     console_printf("p256     self-test %s (%lu ms: G check, point check, 2 key pairs, 2 ECDH)\n", ok ? "passed" : "FAILED",
                    (unsigned long)(HAL_GetTick() - t0));
   }
+#if INKVAULT_SECURE_LINK
+  if (argc > 1 && strcmp(argv[1], "forget") == 0) {
+    bool ok = link_pairs_forget();
+    if (ok) link_secure_end();
+    console_printf("paired computers: %s\n", ok ? "forgotten" : "ERROR");
+  }
+  link_pair_info_t l[LINK_PAIRS_MAX];
+  uint8_t n = link_pairs_list(l);
+  for (uint8_t i = 0; i < n; i++) {
+    console_printf("pair %u   id %02X%02X%02X%02X.. created %lu\n", (unsigned)(i + 1u), l[i].id[0], l[i].id[1],
+                   l[i].id[2], l[i].id[3], (unsigned long)l[i].created);
+  }
+#endif
   link_secure_status(line, sizeof(line));
   console_printf("%s\n", line);
 }
@@ -1277,7 +1291,7 @@ static const console_cmd_t commands[] = {
   { "usb",   "[start|stop] USB device status",               cmd_usb },
   { "type",  "<text> type on the host via USB keyboard (US)",  cmd_type },
   { "fill",  "[stop] companion fill state (link v4 FILL)",     cmd_fill },
-  { "pair",  "[test] encrypted link state / P-256 self-test",  cmd_pair },
+  { "pair",  "[test|forget] encrypted link, paired computers / P-256 self-test / forget all", cmd_pair },
   { "identity", "identity profiles (fields set, no values)",     cmd_identity },
   { "msc",   "[ro|rw|eject|insert] USB drive (RAM disk)",     cmd_msc },
   { "kbd",   "[delay|gap|settle <ms>|abort] keyboard typing",   cmd_kbd },

@@ -443,7 +443,7 @@ class Mock(unittest.TestCase):
 
     def test_info(self):
         i = self.dev.info()
-        self.assertEqual((i["protocol"], i["mock"], i["unlocked"], i["pin_off"]), (4, True, True, None))
+        self.assertEqual((i["protocol"], i["mock"], i["unlocked"], i["pin_off"]), (wire.PROTO, True, True, None))
         self.dev.pin_off = True
         self.assertTrue(self.dev.info()["pin_off"])
 
@@ -569,6 +569,9 @@ class FakeSerial:
         self.out = bytearray()
         self.st = "none"
         self.rx_ctr = self.tx_ctr = 0
+        self.locked = False
+        self.pairs = {}                 # v5: id -> pair key, kept by the "vault"
+        self.uid = (0x11111111, 0x22222222, 0x33333333)
 
     def reset_input_buffer(self):
         pass
@@ -583,6 +586,10 @@ class FakeSerial:
         body = st.pack("<BBH", cmd | 0x80, seq, 1 + len(data)) + bytes([status]) + data
         self.out += framing.cobs_encode(body + st.pack("<H", framing.crc16_ccitt(body))) + b"\x00"
 
+    def info(self):
+        flags = (0 if self.locked else 4) | (128 if self.st == "paired" else 0) | (256 if self.pairs else 0)
+        return st_pack("<BBBBH", 5, 0, 14, 0, flags) + st_pack("<III", *self.uid) + b"fake"
+
     def write(self, raw):
         import hashlib
         from cryptography.hazmat.primitives import hashes, serialization
@@ -591,6 +598,23 @@ class FakeSerial:
         f = framing.cobs_decode(raw[:-1])
         cmd, seq, n = f[0], f[1], f[2] | f[3] << 8
         p = f[4:4 + n]
+        if cmd == wire.CMD_GET_INFO:
+            return self.reply(cmd, seq, 0, self.info())
+        if cmd == wire.CMD_PAIR_RESUME:
+            if self.locked:
+                return self.reply(cmd, seq, 8)
+            if self.st == "paired" and self.proven:
+                return self.reply(cmd, seq, 6)
+            key = self.pairs.get(bytes(p[:8]))
+            if key is None:
+                return self.reply(cmd, seq, 10)
+            import os as _os
+            nd = _os.urandom(16)
+            okm = HKDF(hashes.SHA256(), 64, salt=bytes(p[8:24]) + nd, info=b"InkVault link v5 resume").derive(key)
+            self.k_hd, self.k_dh = okm[:32], okm[32:]
+            self.st, self.proven, self.rx_ctr, self.tx_ctr = "paired", False, 0, 0
+            self.resumes = getattr(self, "resumes", 0) + 1
+            return self.reply(cmd, seq, 0, nd)
         if cmd == wire.CMD_PAIR_COMMIT:
             self.h = bytes(p)
             self.priv = self.ec.generate_private_key(self.ec.SECP256R1())
@@ -604,12 +628,16 @@ class FakeSerial:
             okm = HKDF(hashes.SHA256(), 64, salt=bytes(p) + self.dev_pub, info=b"InkVault link v4").derive(
                 self.priv.exchange(self.ec.ECDH(), peer))
             self.k_hd, self.k_dh = okm[:32], okm[32:]
+            self.pk = HKDF(hashes.SHA256(), 32, salt=bytes(p) + self.dev_pub, info=b"InkVault pair key v5").derive(
+                self.priv.exchange(self.ec.ECDH(), peer))
             self.sas = "%06d" % (int.from_bytes(hashlib.sha256(b"IV-SAS" + bytes(p) + self.dev_pub).digest()[:4],
                                                 "big") % 1000000)
             self.st = "ask"
             self.reply(cmd, seq, 7)
         elif cmd == wire.CMD_POLL and self.st == "ask":
-            self.st = "paired"
+            self.st, self.proven = "paired", True
+            self.pairs[hashlib.sha256(b"IV-PAIR-ID" + self.pk).digest()[:8]] = self.pk
+            self.rx_ctr = self.tx_ctr = 0
             self.reply(cmd, seq, 0)
         elif cmd == wire.CMD_SECURE:
             c = int.from_bytes(p[:4], "little")
@@ -620,22 +648,41 @@ class FakeSerial:
             inner = AESGCM(self.k_hd).decrypt(b"\x00" + bytes(7) + c.to_bytes(4, "big"), bytes(p[4:]),
                                               bytes([cmd, seq]))
             self.rx_ctr = c
+            self.proven = True
             icmd, ip = inner[0], inner[1:]
-            ist, idata = (0, bytes(ip)) if icmd == wire.CMD_PING else (1, b"")
+            ist, idata = ((0, bytes(ip)) if icmd == wire.CMD_PING else (0, b"secret list") if icmd == wire.CMD_LIST
+                          else (0, self.info()) if icmd == wire.CMD_GET_INFO else (1, b""))
             self.tx_ctr += 1
             ct = AESGCM(self.k_dh).encrypt(b"\x01" + bytes(7) + self.tx_ctr.to_bytes(4, "big"), bytes([ist]) + idata,
                                            bytes([cmd | 0x80, seq]) + c.to_bytes(4, "little"))
             self.reply(cmd, seq, 0, self.tx_ctr.to_bytes(4, "little") + ct)
+        elif cmd == wire.CMD_PING:
+            self.reply(cmd, seq, 0, bytes(p))
         else:
-            self.reply(cmd, seq, 17 if self.st == "paired" else 1)
+            self.reply(cmd, seq, 17 if (self.st == "paired" or self.pairs) else 1)
+
+
+def st_pack(fmt, *v):
+    import struct as st
+    return st.pack(fmt, *v)
 
 
 class SecureLink(unittest.TestCase):
-    def test_pair_and_secure_ping(self):
+    def setUp(self):
+        import tempfile
+        from inkvault_agent.link.pairstore import PairStore
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store_path = os.path.join(self.tmp.name, "cfg", "inkvault", "pairs.json")
+        self.store = PairStore(self.store_path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _paired(self, fake=None):
         from inkvault_agent.link import Device
         import inkvault_agent.link.device as devmod
-        fake = FakeSerial()
-        dev = Device(fake)
+        fake = fake or FakeSerial()
+        dev = Device(fake, pairs=self.store)
         codes = []
         orig = devmod.time.sleep
         devmod.time.sleep = lambda s: None
@@ -644,14 +691,94 @@ class SecureLink(unittest.TestCase):
         finally:
             devmod.time.sleep = orig
         self.assertEqual(codes, [fake.sas])                       # the host shows the device's code
+        return fake, dev
+
+    def test_pair_and_secure_ping(self):
+        fake, dev = self._paired()
         self.assertTrue(dev.paired)
         for msg in (b"hello", b"", bytes(range(200))):
             self.assertEqual(dev.exchange(wire.CMD_PING, msg), (0, msg))
         self.assertEqual(fake.rx_ctr, 3)
-        fake.st = "none"                                           # device locked: session gone
-        with self.assertRaises(LinkError):
+        fake.st, fake.locked = "none", True                        # device locked: session gone
+        with self.assertRaises(LinkError) as cm:
             dev.exchange(wire.CMD_PING, b"x")
+        self.assertEqual(cm.exception.status, wire.NO_SESSION)
         self.assertFalse(dev.paired)
+
+    def test_pair_key_stored_private_and_matches_device(self):
+        from inkvault_agent.link.pairstore import pair_id
+        fake, dev = self._paired()
+        uid = dev.info()["uid"]
+        key = self.store.get(uid)
+        self.assertEqual(key, fake.pk)                             # both sides derived the same pair key
+        self.assertIn(pair_id(key), fake.pairs)
+        self.assertEqual(os.stat(self.store_path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.dirname(self.store_path)).st_mode & 0o777, 0o700)
+
+    def test_resume_after_unlock_without_code(self):
+        from inkvault_agent.link import Device
+        fake, dev = self._paired()
+        fake.st, fake.locked = "none", True                        # lock: the session ends, the pair stays
+        dev2 = Device(fake, pairs=self.store)                      # a new connection (app restart)
+        self.assertEqual(dev2.exchange(wire.CMD_LIST), (wire.LOCKED, b""))   # locked: says so, no 17
+        fake.locked = False                                        # owner unlocked with the PIN
+        self.assertEqual(dev2.exchange(wire.CMD_LIST), (0, b"secret list"))  # resumed + sent inside SECURE
+        self.assertTrue(dev2.paired)
+        self.assertEqual(fake.resumes, 1)
+        fake.st = "none"                                           # e.g. USB re-plug ended the session
+        self.assertEqual(dev2.exchange(wire.CMD_LIST), (0, b"secret list"))  # 9 -> resumed once more
+        self.assertEqual(fake.resumes, 2)
+
+    def test_resume_without_key_or_forgotten(self):
+        from inkvault_agent.link import Device
+        from inkvault_agent.link.pairstore import PairStore
+        fake, dev = self._paired()
+        fake.st = "none"
+        other = Device(fake, pairs=PairStore(os.path.join(self.tmp.name, "other.json")))
+        self.assertFalse(other.resume())                           # another computer: no key
+        self.assertEqual(other.exchange(wire.CMD_LIST)[0], wire.NOT_PAIRED)
+        fake.pairs.clear()                                         # "forget computers" on the device
+        fake.pairs[b"\x00" * 8] = bytes(32)                       # ... and some other computer paired since
+        dev2 = Device(fake, pairs=self.store)
+        self.assertFalse(dev2.resume())
+        self.assertIsNone(self.store.get(dev2.uid()))              # the useless key is dropped
+
+    def test_used_session_not_replaced_by_resume(self):
+        from inkvault_agent.link import Device
+        fake, dev = self._paired()
+        self.assertEqual(dev.exchange(wire.CMD_PING, b"a"), (0, b"a"))     # session in use
+        dev2 = Device(fake, pairs=self.store)
+        with self.assertRaises(LinkError) as cm:
+            dev2.resume()
+        self.assertEqual(cm.exception.status, wire.BUSY)
+
+    def test_store_survives_garbage(self):
+        from inkvault_agent.link.pairstore import PairStore
+        os.makedirs(os.path.dirname(self.store_path), exist_ok=True)
+        with open(self.store_path, "w") as f:
+            f.write("{not json")
+        st = PairStore(self.store_path)
+        self.assertIsNone(st.get("X"))
+        st.put("X", bytes(range(32)))
+        self.assertEqual(st.get("X"), bytes(range(32)))
+        with self.assertRaises(ValueError):
+            st.put("Y", b"short")
+        st.forget("X")
+        self.assertEqual(st.devices(), [])
+
+    def test_mock_resume(self):
+        m = MockDevice(approve=True, out=lambda *a: None)
+        self.assertFalse(m.resume())
+        self.assertTrue(m.pair(show_sas=lambda c: None))
+        m.lock()
+        self.assertFalse(m.info()["paired"])
+        self.assertTrue(m.info()["secure_required"])
+        with self.assertRaises(LinkError):
+            m.resume()
+        m.unlock()
+        self.assertTrue(m.resume())
+        m.forget_pairs()
+        self.assertFalse(m.info()["secure_required"])
 
 
 if __name__ == "__main__":

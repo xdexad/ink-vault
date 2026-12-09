@@ -43,7 +43,8 @@ static struct { unsigned long asks, typed, dfu, agent_gone, dfu_asked, chunks, s
                 unsigned long pairs, secure_ok, secure_rejected, replays, forged, downgrades, plain17;
                 unsigned long stale_pair, poll17_after_pair, poll_after_pair, flow_steps, flow_refused, moved;
                 unsigned long audits, np_generated, np_saved, np_kept;
-                unsigned long card_asks, card_typed, card_refused, lock_races; } tot;
+                unsigned long card_asks, card_typed, card_refused, lock_races;
+                unsigned long resumes, resume_takeovers; } tot;
 
 /* ---- the host side of the encrypted link: an honest agent and an attacker ---- */
 bool fuzz_link_paired(void) { return x.st == S_PAIRED; }
@@ -63,6 +64,10 @@ static struct {
   int expect_reject;                  /* the next 0xB1 answer must be an error (replay / forged) */
   uint8_t expect_inner;               /* 0: any; 1: the inner answer must be "unknown command" */
   bool unauth_teardown;               /* an attacker frame ended the session */
+  bool pk_known;                      /* v5: the honest agent stored its pair key */
+  uint8_t pk[32];
+  uint8_t resume_nonce[16];
+  uint8_t resume_st;                  /* status of the last PAIR_RESUME answer (0xFF none) */
   uint8_t req_seq;                    /* seq of the last SECURE frame sent; expectations apply to it only */
 } hs;
 
@@ -127,6 +132,13 @@ void fuzz_on_device_output(const uint8_t *buf, size_t len)
       hs.have_dev = true;
     }
     if (dec[0] == (LINK_CMD_SECURE | 0x80u)) check_secure_answer(dec, plen);
+    if (dec[0] == (LINK_CMD_PAIR_RESUME | 0x80u)) {
+      hs.resume_st = dec[4];
+      if (dec[4] == LINK_OK) {
+        if (plen != 1u + 16u) fuzz_fail("PAIR_RESUME answer is not 16 bytes of nonce");
+        memcpy(hs.resume_nonce, dec + 5, 16);
+      }
+    }
     if (dec[0] == (LINK_CMD_POLL | 0x80u)) last_poll_status = dec[4];
     /* flow grant: a FILL_STEP accepted sets the page's fields; a refused one ends the grant */
     if (dec[0] == (LINK_CMD_FILL_STEP | 0x80u)) {
@@ -208,6 +220,7 @@ static void reset_all(void)
   memset(&f, 0, sizeof(f));
   memset(&x, 0, sizeof(x));
   ever_paired = false;
+  refusal_poll_due = false;
   memset(&hs, 0, sizeof(hs));
   rx_len = 0;
   rx_overflow = false;
@@ -259,6 +272,59 @@ static void host_keys(void)
   hkdf64(salt, sizeof(salt), secret, okm);
   memcpy(hs.k_hd, okm, 32);
   memcpy(hs.k_dh, okm + 32, 32);
+  hkdf(salt, sizeof(salt), secret, "InkVault pair key v5", hs.pk, 32);   /* kept by the agent (v5) */
+  hs.pk_known = true;
+}
+
+/* v5 PAIR_RESUME: who 0 = the honest agent (its stored key), 1 = attacker with a random id,
+ * 2 = attacker replaying the honest agent's id (sent in plain) without the key. */
+static void resume_op(rd_t *r, uint8_t who, uint8_t *seq)
+{
+  uint8_t p[24], kh[32], kd[32];
+  if (who == 0u && hs.pk_known && x.st == S_PAIRED && (next(r) & 1u)) {
+    fm.port_open = false;                                 /* the app reconnects: the session ends */
+    run();
+    fm.port_open = true;
+    run();
+    if (x.st == S_PAIRED) fuzz_fail("closing the port did not end the session");
+    hs.paired = false;
+  }
+  bool was = x.st == S_PAIRED, was_proven = was && x.proven;
+  memcpy(kh, x.k_hd, 32);
+  memcpy(kd, x.k_dh, 32);
+  for (int k = 0; k < 24; k++) p[k] = next(r);
+  if (who != 1u) {
+    if (!hs.pk_known) return;
+    link_pairs_id(hs.pk, p);
+  }
+  hs.resume_st = 0xFFu;
+  send_frame(LINK_CMD_PAIR_RESUME, ++*seq, p, sizeof(p));
+  run();
+  if (hs.resume_st == 0xFFu) return;                       /* no answer (port closed, overflow, ...) */
+  if (was_proven && (x.st != S_PAIRED || memcmp(kh, x.k_hd, 32) != 0 || memcmp(kd, x.k_dh, 32) != 0))
+    fuzz_fail("PAIR_RESUME replaced or ended a session already in use");
+  if (was_proven && hs.resume_st != LINK_ERR_BUSY && fm.unlocked) fuzz_fail("PAIR_RESUME over a used session not busy");
+  if (hs.resume_st == LINK_OK && !fm.unlocked) fuzz_fail("PAIR_RESUME accepted while locked");
+  if (who == 1u && hs.resume_st == LINK_OK) fuzz_fail("PAIR_RESUME with an unknown computer id opened a session");
+  if (hs.resume_st != LINK_OK) return;
+  if (x.proven) fuzz_fail("a resumed session counts as used before its first authentic frame");
+  if (who == 0u) {
+    uint8_t salt[32], okm[64];
+    memcpy(salt, p + 8, 16);
+    memcpy(salt + 16, hs.resume_nonce, 16);
+    hkdf(salt, sizeof(salt), hs.pk, "InkVault link v5 resume", okm, 64);
+    if (memcmp(okm, x.k_hd, 32) != 0 || memcmp(okm + 32, x.k_dh, 32) != 0)
+      fuzz_fail("host and device derived different resume keys");
+    memcpy(hs.k_hd, okm, 32);
+    memcpy(hs.k_dh, okm + 32, 32);
+    hs.paired = true;
+    hs.tx = hs.accepted = hs.last_rsp_ctr = 0;
+    hs.unauth_teardown = false;
+    tot.resumes++;
+  } else {
+    hs.paired = false;                                    /* an unused session was taken over: by design */
+    tot.resume_takeovers++;
+  }
 }
 
 /* Encrypted-link operations: v selects pairing, encrypted commands, or an attacker's frame. */
@@ -594,20 +660,25 @@ static void secure_op(rd_t *r, uint8_t v, uint8_t *seq)
       break;
     }
     case 6: {                                             /* attacker: plain PAIR_COMMIT while paired */
-      bool was = x.st == S_PAIRED;
+      bool was = x.st == S_PAIRED, was_proven = was && x.proven;
       uint8_t h[32];
       for (int k = 0; k < 32; k++) h[k] = next(r);
       bool had = hs.have_dev;
       send_frame(LINK_CMD_PAIR_COMMIT, ++*seq, h, sizeof(h));
       run();
       hs.have_dev = had;
-      if (was && x.st != S_PAIRED && fm.usb_configured && fm.unlocked && fm.port_open)
+      if (was_proven && x.st != S_PAIRED && fm.usb_configured && fm.unlocked && fm.port_open)
         fuzz_fail("a plain PAIR_COMMIT ended the paired session");
       if (was && x.st != S_PAIRED) { hs.unauth_teardown = true; hs.paired = false; }
       break;
     }
-    default:                                              /* attacker: plain FILL_BEGIN (must be 17 while paired) */
-      send_frame(LINK_CMD_FILL_BEGIN, ++*seq, devhub_login, sizeof(devhub_login));
+    default:
+      if (v == 15u) {                                     /* v5: resume (honest agent or attacker) */
+        if (b % 3u == 0u && !hs.pk_known) secure_op(r, 0u, seq);   /* pair first (the owner may refuse) */
+        resume_op(r, (uint8_t)(b % 3u), seq);
+        break;
+      }
+      send_frame(LINK_CMD_FILL_BEGIN, ++*seq, devhub_login, sizeof(devhub_login));   /* attacker: plain FILL_BEGIN */
       run();
       break;
   }
@@ -856,6 +927,8 @@ void fuzz_report(void)
           "%lu), plain FILL / vault / SET_TIME refused with 17 %lu\n", tot.pairs, tot.secure_ok, tot.secure_rejected, tot.replays,
           tot.forged, tot.plain17);
   (void)tot.downgrades;
+  fprintf(stderr, "fuzz_link: encrypted link v5 — resumes by the paired agent %lu, unused sessions taken over by a "
+          "keyless resume %lu\n", tot.resumes, tot.resume_takeovers);
   fprintf(stderr, "fuzz_link: encrypted link — late-approval checks and outcome POLLs after B4: %lu\n",
           tot.poll_after_pair);
   fprintf(stderr, "fuzz_link: flow grant — flow steps accepted %lu, refused (new confirmation) %lu, SIGN-IN MOVED %lu\n",

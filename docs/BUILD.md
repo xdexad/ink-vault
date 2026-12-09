@@ -26,7 +26,7 @@ CCID=ON GAMES=ON firmware/tools/build_flash.sh # with options
 
 | Option | Default | What it adds |
 |---|---|---|
-| `SECURE=ON` | off | Encrypted, paired link to the desktop app (ECDH P-256, six-digit code compared on the e-paper, AES-256-GCM) |
+| `SECURE=OFF` | on | Leaves out the encrypted, paired link to the desktop app (ECDH P-256, six-digit code compared once on the e-paper, AES-256-GCM; paired computers resume after every unlock) |
 | `FLOW=ON` | off | Multi-step sign-ins: one confirmation covers the next pages of the same sign-in |
 | `NEWPW=ON` | off | Change-password pages: the device generates the new password, types it, and keeps it once you confirm that the site accepted it |
 | `CCID=ON` | off | USB smart-card reader with a PIV P-256 key made on the device (SSH, signatures) |

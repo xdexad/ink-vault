@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 4
+PROTO = 5
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -94,17 +94,17 @@ def decode_settings(d):
             "full_refresh": FULL_REFRESH[full] if full < 3 else "?", "leds": bool(leds), "idle_s": idle,
             "usb_lock": usb_lock, "host_info": host_info}
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24
-CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL = 0x30, 0x31, 0x32
+CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32, 0x33
 
 # status byte
-OK, DENIED, VALUE, BUSY, PENDING = 0, 4, 5, 6, 7
+OK, FRAME, DENIED, VALUE, BUSY, PENDING, LOCKED, NO_SESSION, NOT_FOUND = 0, 3, 4, 5, 6, 7, 8, 9, 10
 NO_FILL, NOT_PAIRED = 16, 17
 STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "denied",
           5: "bad value", 6: "busy (another request or the device screen is busy)", 7: "pending",
           8: "vault locked: unlock it on the device", 9: "no session", 10: "no such entry",
           11: "vault full", 12: "no request", 13: "device error",
           14: "no backup words on the device", 15: "the backup does not match",
-          16: "no active fill (ended or expired)", 17: "not paired: use the encrypted link"}
+          16: "no active fill (ended or expired)", 17: "this device is paired with a computer: pair this one too (6-digit code on both screens)"}
 
 # FILL_BEGIN refusal reasons (status 4 + reason)
 REASON_USER, REASON_PHISHING, REASON_NO_ENTRY, REASON_TIMEOUT, REASON_CANCELLED = 1, 2, 3, 4, 5

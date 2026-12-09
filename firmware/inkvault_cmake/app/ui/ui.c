@@ -558,6 +558,9 @@ static void ui_render(bool full)
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
     case UI_HISTORY: ui_history_render(full); break;
+#if INKVAULT_SECURE_LINK
+    case UI_PAIRS:   ui_pairs_render(full); break;
+#endif
     case UI_LINK:    ui_link_render(full); break;
     case UI_BACKUP:  ui_backup_render(full); break;
     case UI_GEN:
@@ -675,6 +678,11 @@ void ui_event(const button_evt_t *e)
     case UI_HISTORY:
       ui_history_event(e);
       break;
+#if INKVAULT_SECURE_LINK
+    case UI_PAIRS:
+      ui_pairs_event(e);
+      break;
+#endif
     case UI_LINK:
       ui_link_event(e);
       break;

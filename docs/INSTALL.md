@@ -12,7 +12,7 @@ window and asks the device to type. Everything runs on your computer; nothing go
   - `python3-serial` — the device link;
   - `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core` — the assistant reads windows through AT-SPI (a full
     desktop session starts the accessibility bus);
-  - optional: `python3-cryptography` (the encrypted link to `SECURE=ON` firmware), `tesseract-ocr` (screen text),
+  - optional: `python3-cryptography` (the encrypted link; firmware has it unless built with `SECURE=OFF`), `tesseract-ocr` (screen text),
     `zbar-tools` (2FA set-up from a QR image), `grim` (screenshots on wlroots desktops such as labwc / sway),
     `libnotify-bin` (notifications);
   - a browser for the app window: Chromium, or Firefox (`firefox` on Ubuntu, `firefox-esr` on Debian).
@@ -47,8 +47,10 @@ Optional hotkeys: the installer prints the steps for your desktop. Suggested: **
 1. Plug in the InkVault device and unlock it on the device.
 2. Open the app: `inkvault`, or **InkVault** in the menu. The first InkVault the app sees becomes *its*
    device; another one is refused until you choose "Use this device instead".
-3. Follow the **Setup guide** in the app: with a firmware that has the encrypted link (`SECURE=ON` builds), pair
-   and compare the code on both screens; otherwise choose **Skip (unencrypted link)**. Optionally load the synthetic
+3. Follow the **Setup guide** in the app: pair and compare the code on both screens (once per computer: after
+   that the app reopens the encrypted link by itself after every unlock; the key is in
+   `~/.config/inkvault/pairs.json`, readable only by you). With firmware built `SECURE=OFF` choose
+   **Skip (unencrypted link)**. Optionally load the synthetic
    demo entries, then try a fill.
 
 No device yet? Try everything with the mock device and the synthetic demo vault:

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""InkVault companion: host side of the link protocol (v4).
+"""InkVault companion: host side of the link protocol (v5).
 
 Command-line companion for the device and a test client for the protocol.
 
   inkvault_link.py info               device information
+  inkvault_link.py pair               pair this computer (code on both screens, hold B4); kept for later
   inkvault_link.py ping [--count N]   round trips with random payloads, timing
   inkvault_link.py time [sync]        device clock vs host clock / set it from the host (UTC)
   inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (confirm on the device)
@@ -92,7 +93,7 @@ MAX_PAYLOAD = 256
 
 # Framing (COBS + CRC) lives in one place, shared with the host agent's link library.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "host"))
-from inkvault_agent.link.framing import cobs_decode, cobs_encode, crc16_ccitt  # noqa: E402
+from inkvault_agent.link.device import Device, LinkError as DeviceLinkError  # noqa: E402
 
 
 class LinkError(Exception):
@@ -106,7 +107,9 @@ class Link:
         self.port = port or find_port()
         self.ser = serial.Serial(self.port, 115200, timeout=timeout)
         self.ser.reset_input_buffer()
-        self.seq = 0
+        # transport of the host library: framing, and the encrypted link once this computer is
+        # paired (the stored pair key resumes it after every unlock, see `pair`)
+        self.dev = Device(self.ser)
 
     def close(self):
         self.ser.close()
@@ -115,29 +118,10 @@ class Link:
         """One request; returns (status, data)."""
         if len(payload) > MAX_PAYLOAD:
             raise LinkError("request too long (%d bytes, max %d)" % (len(payload), MAX_PAYLOAD))
-        self.seq = (self.seq + 1) & 0xFF
-        frame = struct.pack("<BBH", cmd, self.seq, len(payload)) + payload
-        frame += struct.pack("<H", crc16_ccitt(frame))
-        self.ser.write(cobs_encode(frame) + b"\x00")
-        while True:
-            raw = self.ser.read_until(b"\x00")
-            if not raw.endswith(b"\x00"):
-                raise LinkError("timeout")
-            f = cobs_decode(raw[:-1])
-            if len(f) < 7:
-                raise LinkError("short response")
-            rcmd, rseq, plen = struct.unpack("<BBH", f[:4])
-            if len(f) != 4 + plen + 2 or crc16_ccitt(f[:-2]) != struct.unpack("<H", f[-2:])[0]:
-                raise LinkError("bad response frame")
-            if rseq != self.seq and rcmd != 0xFF:
-                continue                     # late answer to an earlier request that timed out
-            break
-        status, data = f[4], f[5:4 + plen]
-        if rcmd == 0xFF:
-            raise LinkError("device rejected the frame: %s" % STATUS.get(status, status), status)
-        if rcmd != cmd | 0x80:
-            raise LinkError("unexpected response %02X/%d" % (rcmd, rseq))
-        return status, data
+        try:
+            return self.dev.exchange(cmd, payload)
+        except DeviceLinkError as e:
+            raise LinkError(str(e), e.status)
 
     def request(self, cmd, payload=b""):
         status, data = self.exchange(cmd, payload)
@@ -571,6 +555,7 @@ def main():
     ap.add_argument("--port")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info")
+    sub.add_parser("pair", help="pair this computer (6-digit code on both screens, hold B4 on the device)")
     p = sub.add_parser("ping")
     p.add_argument("--count", type=int, default=20)
     p = sub.add_parser("time")
@@ -652,6 +637,11 @@ def main():
             print("port      %s" % link.port)
             for k, v in link.info().items():
                 print("%-9s %s" % (k, v))
+        elif a.cmd == "pair":
+            ok = link.dev.pair(show_sas=lambda c: print("code %s %s: the same on the device? hold B4 there (B1 refuses)"
+                                                         % (c[:3], c[3:]), flush=True))
+            print("paired: the link is encrypted; this computer resumes it after every unlock" if ok
+                  else "this firmware has no encrypted link")
         elif a.cmd == "ping":
             sizes = [0, 1, 63, 64, 128, 200, 255, 256]
             t0 = time.time()

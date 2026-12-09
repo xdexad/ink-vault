@@ -1,12 +1,13 @@
-# InkVault companion link protocol — version 4
+# InkVault companion link protocol — version 5
 
 Binary request/response protocol between the host tool (companion app) and the device.
 Firmware: `firmware/inkvault_cmake/app/link/`. Reference host client: `firmware/tools/inkvault_link.py`.
-Status: **v4, development**. v1 had the device commands only; v2 adds
+Status: **v5, development**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
-link, the audit log, payment cards and the host status line. Each version is a superset of the previous one;
+link, the audit log, payment cards and the host status line; v5 adds paired computers (PAIR_RESUME: a paired
+computer reopens the encrypted link after an unlock without a new code). Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -96,10 +97,12 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x30 | PAIR_COMMIT | `H` 32 B = SHA-256("IV-COMMIT" ‖ host_pub) | `dev_pub` 65 B (v4, option SECURE) |
 | 0x32 | PAIR_REVEAL | `host_pub` 65 B | 7 (SAS on the e-paper) → POLL → — (v4, option SECURE) |
 | 0x31 | SECURE | `counter u32`, ciphertext, tag 16 B | the same, device → host (v4, option SECURE) |
+| 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
 
 `GET_INFO.flags`: bit 0 RTC set, bit 1 vault present, bit 2 unlocked, bit 3 USB drive medium
 present, bit 4 USB drive writable, bit 5 companion session open (v2), bit 6 a fill is active,
-bit 7 paired (encrypted link up), bit 8 secure link required (a pairing since boot: plain FILL / vault → 17) (v4).
+bit 7 paired (encrypted link up), bit 8 secure link required (a computer is paired, or was since boot: plain
+FILL / vault → 17) (v4; v5 also while a paired computer is stored, so it is set right after power-up).
 
 `SET_TIME` accepts 2000-01-01 … 2099-12-31. When a vault exists and the clock is set, a change of
 more than 300 s is shown on the device first (answer 7, poll with POLL). Small changes are free only
@@ -425,7 +428,7 @@ password / TOTP fields (title and notes only besides 32–43). GET returns 32–
 41 / 42 (treated as secrets). Console `identity` lists profiles and which fields are set (no values);
 CLI `inkvault_link.py identity add --profile personal --given … --email …`.
 
-## Pairing and encrypted link (v4, firmware option INKVAULT_SECURE_LINK, off by default)
+## Pairing and encrypted link (v4/v5, firmware option INKVAULT_SECURE_LINK, on by default)
 
 Commit-then-reveal, so an active man in the middle cannot grind keys until the 6-digit SAS matches:
 
@@ -447,14 +450,37 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
    `[status][data]`; inner payloads are at most 235 bytes each way (LIST pages get shorter).
    A counter that does not increase → status 3; counter 0xFFFFFFFF ends the session.
    SECURE before a completed pairing → status 9; the inner frame is never parsed as plain.
-5. Once a computer was paired since boot, everything except PING, GET_INFO, GET_TIME, LOCK, SETTINGS_GET,
-   HOST_STATUS and PAIR_COMMIT / PAIR_REVEAL is accepted only inside SECURE (else 17) — also after the session ended
-   (lock, re-plug, port closed), until the owner confirms a new pairing. POLL and
-   CANCEL may come plain only while a pairing waits for the owner. A plain PAIR_COMMIT while a
-   session is active answers 6 (no teardown without the key); counter 0xFFFFFFFF ends the
-   session only in an authentic frame. The session and its keys end (and are wiped) on lock, USB reset or a failed
+5. Once a computer is paired (v5: stored on the device) or was paired since boot, everything except PING,
+   GET_INFO, GET_TIME, LOCK, SETTINGS_GET, HOST_STATUS and PAIR_COMMIT / PAIR_REVEAL / PAIR_RESUME is accepted only
+   inside SECURE (else 17) — also after the session ended (lock, re-plug, port closed). POLL and
+   CANCEL may come plain only while a pairing waits for the owner, plus one POLL for its outcome (0 or 4). A plain PAIR_COMMIT or PAIR_RESUME while a
+   session is **in use** (confirmed by the owner, or at least one authentic SECURE frame) answers 6 (no teardown
+   without the key); counter 0xFFFFFFFF ends the session only in an authentic frame. The session and its keys end (and are wiped) on lock, USB reset or a failed
    pairing. Setting "secure link required": FILL only inside SECURE even before pairing;
    the FILL REQUEST screen shows `link: SECURE <first 2 SAS digits>` or `link: PLAIN`.
+
+### Paired computers (v5)
+
+6. **Pair key.** A confirmed pairing also gives a 32-byte pair key: HKDF-SHA256(ECDH secret, salt =
+   host_pub ‖ dev_pub, info = "InkVault pair key v5"). The device stores it when the owner holds B4, in one
+   encrypted device record of the vault (id 513: up to 4 computers, newest first, the oldest is replaced;
+   never in a backup or a restore, erased with the vault). The computer keeps it in a file only its user can
+   read (`~/.config/inkvault/pairs.json`, mode 0600, by device UID). Computer id = first 8 bytes of
+   SHA-256("IV-PAIR-ID" ‖ pair key).
+7. **PAIR_RESUME (0x33)** `id` (8 B) ‖ `nonce_h` (16 B, random), plain, vault unlocked. The device looks the
+   id up (constant-time compare), answers 0 + `nonce_d` (16 B, TRNG) and both sides derive the session keys
+   with HKDF-SHA256(pair key, salt = nonce_h ‖ nonce_d, info = "InkVault link v5 resume") → host→device
+   key, device→host key; counters start again at 1. Nothing is shown and nothing is confirmed: the owner
+   confirmed this computer when it was paired. Errors: 2 length, 8 locked, 10 unknown id (pair again with
+   the code), 6 a session in use. The id is not secret; a resume without the key only opens a session nobody
+   can use, and it is replaced by the next PAIR_RESUME or PAIR_COMMIT until its first authentic frame, so a
+   stranger cannot lock out the paired computer.
+8. **Forget.** The device menu "computers" lists the paired computers (short id and pairing date); holding
+   FORGET (B4) erases all of them and ends the current session. Console: `pair` (state and list),
+   `pair forget`. The host library drops a stored key the device answers 10 to.
+9. Host library (`Device`): `pair()` stores the key, `resume()` uses it; any request refused with 17, or a
+   SECURE frame answered 9 (session ended), resumes once with the stored key and is sent again (the device
+   did not execute it). The desktop app resumes on its own after every unlock. CLI: `inkvault_link.py pair`.
 
 ## Capabilities in GET_INFO (v4, build options)
 

@@ -9,8 +9,9 @@
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py gate        # app gate locked / ok, pin_off
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
-    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py secure [--shot sas.png]   # SECURE=ON build: pairing,
-                                         # encrypted vault + fill, plain refused after pairing, B1 refuses
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
+                                         # pairing, encrypted vault + fill, resume without a code (v5),
+                                         # plain refused, lock / unlock, B1 refuses, "pair forget"
 
 Needs the board AND uconsole locks (firmware/tools/board_lock.sh). B4 is pressed over the ST-LINK UART
 console (debug build only; the DEMO=1 build has no press/long). The PIN comes from the environment
@@ -396,6 +397,24 @@ r["fill"] = {"entry": fs.entry_title, "typed_ok": got == want, "typed_len": len(
 print("@@RESULT " + json.dumps(r))
 '''
 
+SECURE_RESUME = r'''
+r = {}
+i = dev.info()
+r["flags"] = [i.get("paired"), i.get("secure_required")]
+try:
+    r["resumed"] = dev.resume()                    # stored pair key: no code, nothing to confirm
+    i = dev.info()
+    r["after"] = [i.get("paired"), i.get("secure_required")]
+    if r["resumed"] and WITH_SESSION:
+        dev.session()
+        r["entries"] = len(dev.entries())
+except Exception as e:
+    r["resumed"] = [type(e).__name__, getattr(e, "status", None), str(e)]
+from inkvault_agent.link.pairstore import PairStore
+r["key_kept"] = PairStore().get(i["uid"]) is not None
+print("@@RESULT " + json.dumps(r))
+'''
+
 SECURE_PLAIN = r'''
 r = {}
 i = dev.info()
@@ -420,15 +439,22 @@ print("@@RESULT " + json.dumps(r))
 '''
 
 
-def check_secure(uart, shot=None):
-    """SECURE=ON build, vault unlocked on the entry list: pair (the code on the e-paper, B4), then
-    the vault and a fill inside the encrypted link (keys captured on this host, values never printed);
-    a new plain connection is refused (status 17) once the device was paired; B1 refuses a pairing."""
-    bad = []
+HW_STORE, HW_OTHER = "/tmp/inkvault_hw_pairs.json", "/tmp/inkvault_hw_other.json"
 
-    def run(body, approve=True):
-        code = PRELUDE + body + "\ndev.close()\n"
-        cmd = "cd $HOME/%s/host && python3 -u -c %s" % (PI, shlex.quote(code))
+
+def check_secure(uart, shot=None):
+    """Vault unlocked on the entry list, IV_PIN set: the device forgets its paired computers first.
+    Pair (the code on the e-paper, B4), then the vault and a fill inside the encrypted link (keys
+    captured on this host, values never printed). A new connection resumes with the stored pair key
+    without a code (v5); a computer without a key is refused (status 17); locked -> 8, after the
+    unlock it resumes again; B1 refuses a pairing; after "pair forget" the stored key is useless and
+    dropped. The pair keys of this check live in /tmp files, never in the user's store."""
+    bad = []
+    uart.cmd("pair forget", 1.5)
+
+    def run(body, approve=True, store=HW_STORE, session=False):
+        code = PRELUDE + ("WITH_SESSION = %r\n" % session) + body + "\ndev.close()\n"
+        cmd = "cd $HOME/%s/host && INKVAULT_PAIR_STORE=%s python3 -u -c %s" % (PI, store, shlex.quote(code))
         p = subprocess.Popen(SSH + [cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         lines = []
         for ln in p.stdout:
@@ -453,6 +479,7 @@ def check_secure(uart, shot=None):
             print("\n".join(lines[-8:]))
         return res or {}
 
+    subprocess.run(SSH + ["rm -f %s %s" % (HW_STORE, HW_OTHER)], timeout=30)
     r = run(SECURE_PAIR)
     print("pairing        %s" % json.dumps(r))
     if r.get("before") != [False, False]:
@@ -464,7 +491,14 @@ def check_secure(uart, shot=None):
     if not (r.get("fill") or {}).get("typed_ok"):
         bad.append("encrypted fill typed something else: %s" % r.get("fill"))
     time.sleep(2.0)
-    r = run(SECURE_PLAIN)
+    r = run(SECURE_RESUME, session=True)
+    print("resume         %s" % json.dumps(r))
+    if r.get("flags") != [False, True] or r.get("resumed") is not True or r.get("after") != [True, True]:
+        bad.append("resume with the stored key: %s" % r)
+    if not r.get("entries"):
+        bad.append("no entries after the resume")
+    time.sleep(2.0)
+    r = run(SECURE_PLAIN, store=HW_OTHER)
     print("plain after    %s" % json.dumps(r))
     if r.get("flags") != [False, True]:
         bad.append("new plain connection: paired/secure_required %s, expected [false, true]" % r.get("flags"))
@@ -472,10 +506,29 @@ def check_secure(uart, shot=None):
         if not (isinstance(r.get(k), list) and r[k][1] == 17):
             bad.append("plain %s after pairing: %s, expected status 17 (not paired)" % (k, r.get(k)))
     time.sleep(2.0)
-    r = run(SECURE_REFUSE, approve=False)
+    lock(uart)
+    r = run(SECURE_RESUME)
+    print("resume locked  %s" % json.dumps(r))
+    if not (isinstance(r.get("resumed"), list) and r["resumed"][1] == 8) or not r.get("key_kept"):
+        bad.append("resume while locked: %s, expected status 8 and the key kept" % r)
+    unlock(uart)
+    uart.cmd("ui open 1", 1.0)
+    r = run(SECURE_RESUME)
+    print("resume unlock  %s" % json.dumps(r))
+    if r.get("resumed") is not True:
+        bad.append("resume after the unlock: %s" % r)
+    time.sleep(2.0)
+    r = run(SECURE_REFUSE, approve=False, store=HW_OTHER)
     print("B1 refuses     %s" % json.dumps(r))
-    if not isinstance(r.get("pair"), list):
-        bad.append("pairing with B1 was not refused: %s" % r.get("pair"))
+    if not (isinstance(r.get("pair"), list) and r["pair"][1] == 4):
+        bad.append("pairing with B1: %s, expected refused (status 4)" % r.get("pair"))
+    time.sleep(2.0)
+    out = uart.cmd("pair forget", 1.5)
+    print("pair forget    %s" % " | ".join(x.strip() for x in out.splitlines() if x.strip())[:160])
+    r = run(SECURE_RESUME)
+    print("after forget   %s" % json.dumps(r))
+    if r.get("resumed") is not False or r.get("key_kept"):
+        bad.append("resume after forget: %s, expected false and the key dropped" % r)
     for b in bad:
         print("FAIL", b)
     print("encrypted link:", "ok" if not bad else "%d problem(s)" % len(bad))

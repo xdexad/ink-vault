@@ -86,7 +86,7 @@ class _MockConn:
     """Wraps a MockDevice: every call fails once the mock board is 'unplugged'; vault commands,
     lock and pairing go to the board's MockVault."""
 
-    STORE_CALLS = ("session", "entries", "get", "put", "delete", "lock", "pair", "backup", "restore")
+    STORE_CALLS = ("session", "entries", "get", "put", "delete", "lock", "pair", "resume", "backup", "restore")
 
     def __init__(self, board, dev):
         self._board, self._dev = board, dev
@@ -95,7 +95,8 @@ class _MockConn:
         self._check()
         i = self._dev.info()
         st = self._board.store
-        i.update(unlocked=st.unlocked, session=st.session_open, paired=st.paired)
+        i.update(unlocked=st.unlocked, session=st.session_open, paired=st.paired,
+                 secure_required=st.paired or st.pair_known)
         return i
 
     def fill_begin(self, plan, on_pending=None, flow=None):
@@ -255,7 +256,7 @@ class DeviceManager:
                         self._try_open()
                     else:
                         try:
-                            self._set_info(self.dev.info())
+                            self._set_info(self._resume(self.dev.info()))
                             misses = 0
                         except Exception as e:              # a bad answer must not end this thread
                             misses += 1
@@ -289,7 +290,21 @@ class DeviceManager:
             return
         self.dev, self.error = dev, None
         self.bus.publish("log", {"msg": "device connected (%s, firmware %s)" % (info.get("name"), info.get("firmware"))})
-        self._set_info(info, force=True)
+        self._set_info(self._resume(info), force=True)
+
+    def _resume(self, info):
+        """Unlocked, a computer is paired, no encrypted session yet: reopen it with this computer's
+        stored pair key (no code, nothing on the device screen). Without a key the app shows
+        "pair this computer"; a refusal (another computer's session) is retried on the next poll."""
+        if not (info.get("unlocked") and info.get("secure_required") and not info.get("paired")):
+            return info
+        try:
+            if not self.dev.resume():
+                return info
+        except LinkError:
+            return info
+        self.bus.publish("log", {"msg": "encrypted link resumed (paired computer)"})
+        return self.dev.info()
 
     def _drop(self, why):
         self._close()

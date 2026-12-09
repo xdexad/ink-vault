@@ -52,17 +52,17 @@ What a device enforces therefore depends on how it was built:
 | Feature | Default build | Demo build (`DEMO=1`) | Option |
 |---|---|---|---|
 | Development console: USB serial port + debugger serial port with test commands (button emulation, PIN entry, typing entries) | on | **off** (debugger serial port with diagnostics only; no command reads, types or changes a secret without a B4 hold on the device) | — |
-| Encrypted, paired link (§6.4) | off: the link is **plain** | **off** (built and tested, not in the demo) | `SECURE=ON` |
+| Encrypted, paired link (§6.4) | on (plain until the first pairing) | on | `SECURE=OFF` to leave it out |
 | Sign-in flow grant: one confirmation for several pages (§6.7) | off: one confirmation per page | on | `FLOW=ON` |
 | Change password with a device-generated password (§6.7) | off | on | `NEWPW=ON` |
 | Smart-card reader (USB CCID + PIV, §6.8) | off | on | `CCID=ON` |
 | Fill history on the device (audit log) | on | on | — |
 
 The demo column is the build used for demonstrations (`DEMO=1 FLOW=ON NEWPW=ON CCID=ON GAMES=ON`; the game adds no protection and changes none).
-**The default build enforces everything in §6 except §6.4, §6.7 (flow grant, change password) and
-§6.8; the demo build everything except §6.4.** Without `SECURE=ON` the plan and vault-management traffic are not encrypted: a USB observer
-(A4) sees which site asked for which kind of field, but never a stored secret, because no link command
-returns one (§6.1). The device reports its options to the computer, and the app shows them.
+**The default build enforces everything in §6 except §6.7 (flow grant, change password) and §6.8; the
+demo build all of §6.** Until a computer is paired (and in a `SECURE=OFF` build) the plan and vault-management
+traffic are not encrypted: a USB observer (A4) sees which site asked for which kind of field, but never a stored
+secret, because no link command returns one (§6.1). The device reports its options to the computer, and the app shows them.
 
 ## 4. Assets
 
@@ -73,7 +73,8 @@ returns one (§6.1). The device reports its options to the computer, and the app
 | PIN (6 symbols from 16, ≈ 16.7 million values) | entered on the device's buttons | 3 wrong attempts erase the vault **[done]**; never sent over the InkVault link — the development console (§8) can enter a PIN for automated tests |
 | Device hardware key (DHUK) | inside the chip's SAES engine, never readable | binds the PIN key to this chip **[done]** |
 | Backup key | derived from six device-generated words (≈ 77.5 bits) | PBKDF2-HMAC-SHA256, 100 000 iterations; words shown only on the e-paper **[done]** |
-| Link session keys | RAM of device and agent | ephemeral, erased on lock and USB reset **[option: SECURE]** |
+| Link session keys | RAM of device and agent | ephemeral, erased on lock and USB reset **[option: SECURE, on]** |
+| Pair keys of paired computers | device: encrypted vault record; computer: a file only its user can read | not in backups; erased with the vault or by "forget" on the device **[option: SECURE, on]** |
 | Smart-card key (PIV slot 9A) | vault record, generated on the device | never exported, not in backups **[option: CCID]** |
 | The owner's decision | the device screen and buttons | no link command can press a button or skip a screen (the development console can, §8) |
 
@@ -134,7 +135,7 @@ returns one (§6.1). The device reports its options to the computer, and the app
   enforce the *order* of the fields. **[done]**
 - Exception by design: with the flow grant (§6.7) one confirmation covers the pages of one sign-in.
 
-### 6.4 Encrypted, paired link **[option: SECURE — off in the default build]**
+### 6.4 Encrypted, paired link **[option: SECURE — on by default]**
 
 - Pairing: the agent first commits to its ephemeral P-256 key (it sends a hash of it), receives the
   device's ephemeral key (made on the PKA engine), and only then reveals its own. Neither side can pick
@@ -144,14 +145,20 @@ returns one (§6.1). The device reports its options to the computer, and the app
 - Session keys: HKDF-SHA256 over the ECDH secret, bound to both public keys, separate keys per
   direction. Frames are AES-256-GCM with a per-direction counter as nonce; a repeated or old counter is
   dropped (replay protection).
-- Once a computer was paired since the device started, fill and vault commands are accepted only inside
-  the encrypted session — also after that session ended (unplugged, locked, the program closed), until
-  the owner confirms a new pairing. A frame without the session key cannot end a session. Before the
-  first pairing after start-up the link is plain (fill screens say "PLAIN"), and the device remembers
-  that it was paired only until it is powered off.
+- Paired computers: a confirmed pairing also gives a pair key that both sides keep — the device in its
+  encrypted vault (up to four computers), the computer in a file only its user can read. After every unlock
+  that computer reopens the encrypted link with it and fresh random numbers from both sides, without a new
+  code. A program that only knows the computer's id (sent in plain) gets a session nobody can use and can
+  never take over a session in use. The device menu "computers" lists them and forgets them all.
+- Once a computer is paired, fill and vault commands are accepted only inside the encrypted session — also
+  after a restart, a lock or a re-plug. Before the first pairing the link is plain (fill screens say
+  "PLAIN"). A frame without the session key cannot end a session.
+- The pair key file is as sensitive as the computer account: a program running as the same user can read
+  it and open the encrypted link while the device is unlocked. It still cannot read a secret (no link
+  command returns one, §6.1) and every fill, change or backup is still confirmed on the device.
 - A few harmless commands stay allowed in plain: status, time, settings read, idle-screen status and
   **lock**. A program that did not pair can therefore lock the vault (which also ends the session) —
-  a nuisance, not a leak: fills and vault commands still need a new pairing confirmed by the owner.
+  a nuisance, not a leak: fills and vault commands still need the encrypted link.
 - What the link protects: the plan and vault-management traffic against USB observers (A4) and against
   other programs that did not pair. What it does not protect: the keystrokes themselves — see §7.
 
@@ -354,7 +361,8 @@ Findings from our own reviews, fuzzing and board tests:
 | Item | Risk | Status |
 |---|---|---|
 | Pairing: SAS computed from keys sent without a commitment | an active man in the middle could search for a key that gives the same six digits | **fixed**: commit-then-reveal |
-| Falling back to the plain link | malware could end the encrypted session and then talk plain | **fixed**: ending a session needs a valid frame or an owner action; after the first pairing since start-up plain fill and vault commands stay refused until the owner pairs again (fuzzed) |
+| Falling back to the plain link | malware could end the encrypted session and then talk plain | **fixed**: ending a session needs a valid frame or an owner action; once a computer is paired plain fill and vault commands stay refused, also after a restart (fuzzed) |
+| A pairing per session | the code had to be compared after every unlock, which trains owners to confirm without looking | **fixed**: paired computers keep a pair key and resume without a code; a resume without the key cannot take over a session in use (fuzzed, board-tested) |
 | Pairing approval given too late (board test) | a confirmation for an ended pairing was kept and accepted the next one | **fixed**: a pairing's screen closes when it ends; a new code always needs its own confirmation |
 | A hold started on the previous screen (review) | a computer that replaced a request while B4 was held got the new request approved | **fixed**: B4 must be pressed while that request is on the screen |
 | Clock changes without confirmation | repeated small changes could move the clock far ahead, so 2FA codes for the future could be harvested | **fixed**: at most 300 s of unconfirmed changes since start-up or the last confirmed change, also while locked |
@@ -379,6 +387,7 @@ Findings from our own reviews, fuzzing and board tests:
 | Backup key | PBKDF2-HMAC-SHA256, 100 000 iterations, 16-byte salt | HASH |
 | Link pairing **[option: SECURE]** | ECDH P-256, SAS = 6 digits from SHA-256 over both public keys | PKA, HASH |
 | Link session **[option: SECURE]** | HKDF-SHA256 → two AES-256-GCM keys, counter nonces | HASH, AES |
+| Paired computers **[option: SECURE]** | pair key from the pairing's ECDH secret (HKDF); resume: HKDF over the pair key and two 16-byte nonces | HASH, RNG |
 | Smart-card signatures **[option: CCID]** | ECDSA P-256 in the PKA's protected mode, random nonce, every signature verified before it is returned | PKA, RNG |
 
 Known-answer self-tests for AES-GCM, SHA-256, HMAC, TOTP (RFC test vectors) and the hardware key run
@@ -401,7 +410,7 @@ at every boot; a failure blocks unlocking.
   plus a differential test of the host's copy of the device policy against the firmware code.
 - **Encrypted link fuzzing**: the device's pairing and encrypted-channel code runs against a stand-in
   for the crypto engine, with an honest agent and an attacker without keys: forged and replayed frames,
-  pairing requests while paired, closed ports.
+  pairing requests while paired, closed ports, resumes with an unknown id or without the key.
 - **Attack test of the local app** (§9): hostile requests against the running app's API.
 - **Focus attacks on the real board**: pages that move the keyboard focus while a password is typed —
   at most 1 character reached the wrong field (the bound is 2).

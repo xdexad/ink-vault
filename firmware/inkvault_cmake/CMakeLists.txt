@@ -42,6 +42,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/fill_policy.c
   app/vault/autotype.c
   app/link/link_secure.c
+  app/link/link_pairs.c
   app/crypto/ecc_p256.c
   app/backup/backup.c
   app/otp/base32.c
@@ -64,6 +65,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_draw.c
   app/ui/ui_gen.c
   app/ui/ui_history.c
+  app/ui/ui_pairs.c
   app/ui/ui_link.c
   app/ui/ui_words.c
   app/ui/ui_backup.c
@@ -106,7 +108,7 @@ set_source_files_properties(app/third_party/qrcodegen/qrcodegen.c PROPERTIES COM
 # development commands on the ST-LINK UART console, GET_INFO name "InkVault demo".
 # tools/build_flash.sh: DEMO=1 builds it in build/demo_GCC_NUCLEO-C5A3ZG.
 option(INKVAULT_DEMO_BUILD "demo/release build without development consoles" OFF)
-# Pairing + encrypted link (PAIR_COMMIT / PAIR_REVEAL / SECURE); off by default (INKVAULT_SECURE_LINK below).
+# Pairing + encrypted link (PAIR_COMMIT / PAIR_REVEAL / PAIR_RESUME / SECURE); on by default (INKVAULT_SECURE_LINK below).
 # Build stamp for `info` / GET_INFO checks (tests, operator): git commit + "-dirty", configure time.
 # Written to the build dir only when it changes, so only app.c recompiles.
 execute_process(COMMAND git rev-parse --short=7 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -124,7 +126,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/build_info.h.tmp
      "#define INKVAULT_GIT \"${IV_GIT}\"\n#define INKVAULT_BUILD_TIME \"${IV_BUILD_TIME} UTC\"\n")
 configure_file(${CMAKE_BINARY_DIR}/build_info.h.tmp ${CMAKE_BINARY_DIR}/build_info.h COPYONLY)
 
-option(INKVAULT_SECURE_LINK "link v4 pairing and SECURE channel" OFF)
+option(INKVAULT_SECURE_LINK "link pairing (v4), paired computers (v5) and SECURE channel" ON)
 option(INKVAULT_FLOW_GRANT "sign-in flow grant (FILL_STEP)" OFF)
 option(INKVAULT_AUDIT "audit log of fills (AUDIT_READ, history screen)" ON)
 option(INKVAULT_NEW_PASSWORD "change password: generated new_password, confirmed on the device" OFF)

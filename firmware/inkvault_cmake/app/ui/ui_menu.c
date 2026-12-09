@@ -24,6 +24,9 @@ static const item_t items[] = {
   { "2FA codes",  NULL,   open_totp },
   { "backup words", NULL, ui_backup_open },
   { "history",    NULL,   ui_history_open },
+#if INKVAULT_SECURE_LINK
+  { "computers",  NULL,   ui_pairs_open },          /* value: count, filled in when drawn */
+#endif
 #if INKVAULT_GAMES
   { "tetris",     NULL,   tetris_open },
 #endif
@@ -47,7 +50,11 @@ void ui_menu_render(bool full)
   ui_status_bar("menu", NULL, ui_is_geek());
   int y = UI_TOP + 2;
   for (int i = 0; i < N_ITEMS; i++) {
-    ui_row(y + i * UI_ROW_PITCH, items[i].label, items[i].value, i == sel);
+    const char *v = items[i].value;
+#if INKVAULT_SECURE_LINK
+    if (items[i].action == ui_pairs_open) v = ui_pairs_count_str();
+#endif
+    ui_row(y + i * UI_ROW_PITCH, items[i].label, v, i == sel);
   }
   y += N_ITEMS * UI_ROW_PITCH + 6;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);

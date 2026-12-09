@@ -167,7 +167,9 @@ function renderDevice() {
   $("st-sess-d").textContent = !c ? "—" : (d.session ? "the app can list and change entries" : "fills still work; the vault list needs it");
   dot("st-link-dot", c && d.secure);
   $("st-link").textContent = "Secure link";
-  $("st-link-d").textContent = !c ? "—" : (d.secure ? "paired · encrypted" : "plain USB · not paired");
+  $("st-link-d").textContent = !c ? "—" : d.secure ? "paired · encrypted"
+    : d.secure_required ? (d.unlocked ? "paired device · pair this computer" : "encrypted after unlock")
+    : "plain USB · not paired";
   dot("st-fill-dot", c && (d.fill_active || d.busy === "fill"));
   $("st-fill-d").textContent = !c ? "—" : (d.fill_active ? "typing" : d.busy === "fill" ? "waiting for the device" : "idle");
 

@@ -36,12 +36,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VLOG_MAX_IDS      513u    /* ids 1..512 */
+#define VLOG_MAX_IDS      514u    /* ids 1..513 */
+#define VLOG_ID_PAIR      513u    /* device record: keys of paired computers (link_pairs.c) */
 #define VLOG_ID_TXN       512u    /* transaction commit record (restore): never an entry */
 #define VLOG_ID_SYSTEM    511u    /* device record (backup key): never an entry */
 #define VLOG_ID_ENTRY_END 447u    /* entries 1..446; 447..510 = audit ring (audit.h) */
 #define VLOG_TYPE_SYSTEM  0xB0u
 #define VLOG_TYPE_TXN     0xB1u
+#define VLOG_TYPE_PAIR    0xB2u
 #define VLOG_MAX_DATA     4000u   /* plaintext bytes per record */
 
 #define VLOG_FLAG_DELETED 0x01u
@@ -99,6 +101,12 @@ vlog_result_t vlog_sys_put(const void *data, uint16_t len);
 vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len);
 bool vlog_sys_exists(void);
 vlog_result_t vlog_sys_delete(void);
+/* Device records (VLOG_ID_SYSTEM, VLOG_ID_PAIR): never entries, never in a backup or a restore.
+ * exists() works while locked (metadata only). */
+vlog_result_t vlog_dev_put(uint16_t id, const void *data, uint16_t len);
+vlog_result_t vlog_dev_get(uint16_t id, void *buf, uint16_t max, uint16_t *len);
+bool vlog_dev_exists(uint16_t id);
+vlog_result_t vlog_dev_delete(uint16_t id);
 /* Transaction that replaces all entries (restore). Begin, put every entry
  * of the new set (each id once), commit. Until the commit the old entries
  * stay as they are on flash; abort (or a reset) drops the staged records.

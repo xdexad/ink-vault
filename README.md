@@ -75,7 +75,8 @@ second to load, then they loop. ↓
 - 🖥️ **Manages entries** from the app or a CLI. Every change is confirmed on the device.
 - 🪪 **Acts as a smart card for SSH**: a USB smart-card reader with a P-256 key generated on the device
   (build option `CCID=ON`). Every signature waits for a button hold.
-- 🔐 **Encrypted, paired link** to the app (`SECURE=ON`): a six-digit code is compared on the e-paper.
+- 🔐 **Encrypted, paired link** to the app: a six-digit code is compared on the e-paper once per computer;
+  after that the computer reopens the encrypted link by itself after every unlock.
 - 📜 **Fill history** on the device (64 records, never a secret), and a QR code of a site's address for
   your phone.
 - 📊 **Idle screen** with the computer's CPU and memory load while the app is connected.
@@ -196,7 +197,7 @@ Connect the display **before** powering the board.
 | [docs/INSTALL.md](docs/INSTALL.md) · [docs/DEMO.md](docs/DEMO.md) | Desktop app install, demo walkthrough |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model, guarantees and limits |
 | [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
-| [firmware/LINK_PROTOCOL.md](firmware/LINK_PROTOCOL.md) | USB link to the computer (protocol v4) |
+| [firmware/LINK_PROTOCOL.md](firmware/LINK_PROTOCOL.md) | USB link to the computer (protocol v5) |
 | [firmware/BACKUP_FORMAT.md](firmware/BACKUP_FORMAT.md) | Encrypted backup file and restore |
 | [st-errata.md](st-errata.md) | ST silicon and tool quirks found along the way |
 | [Elektor Labs](https://www.elektormagazine.com/labs/inkvault-offline-e-paper-password-vault-and-totp-keychain-on-stm32c5) | Project page for the STM32Cube Innovation Challenge |

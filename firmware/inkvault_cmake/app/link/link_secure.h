@@ -1,5 +1,6 @@
-/* Companion link v4: pairing (commit-then-reveal, SAS confirmed on the
- * device) and the encrypted SECURE channel. Called by link.c. */
+/* Companion link v4/v5: pairing (commit-then-reveal, SAS confirmed on the
+ * device), resuming a paired computer's session (v5) and the encrypted SECURE
+ * channel. Called by link.c. */
 #ifndef LINK_SECURE_H
 #define LINK_SECURE_H
 
@@ -22,9 +23,15 @@ uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *i
 bool link_secure_seal(uint8_t seq, uint32_t req_ctr, uint8_t status, const uint8_t *data, uint16_t dlen, uint8_t *out,
                       uint16_t *olen);
 
+/* PAIR_RESUME (0x33, v5): id (8) + nonce_h (16) of a paired computer -> nonce_d (16);
+ * 8 locked, 10 unknown computer, 6 a used session is active. */
+uint8_t link_secure_resume(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen);
+/* End the session now (the owner forgot the paired computers). */
+void link_secure_end(void);
+
 bool link_secure_paired(void);
-/* A computer was paired since boot — plain FILL / vault commands stay refused (17)
- * even after the session ended, until the owner confirms a new pairing. */
+/* A computer is paired (stored in the vault) or was paired since boot — plain FILL /
+ * vault commands are refused (17) even without a session. */
 bool link_secure_required(void);
 /* A pairing waits for the owner (its POLL / CANCEL may come plain). */
 bool link_secure_pairing(void);
