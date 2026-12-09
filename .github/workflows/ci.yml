@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host tests (firmware units, link library, app, mock e2e)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev
+          python -m pip install cryptography pyserial jsonschema pillow
+      - name: Regression suites
+        env:
+          INKVAULT_PAIR_STORE: ${{ runner.temp }}/pairs.json
+        run: host/e2e/regress.sh
+
+  fuzz:
+    name: Fuzzers (ASan + UBSan, short run)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev
+          python -m pip install cryptography pyserial jsonschema pillow
+      - name: Fuzz
+        env:
+          INKVAULT_PAIR_STORE: ${{ runner.temp }}/pairs.json
+        run: firmware/tests/fuzz/run.sh 20000
+
+  firmware:
+    name: Firmware build (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            opts: ""
+          - name: without encrypted link
+            opts: "SECURE=OFF"
+          - name: all options
+            opts: "CCID=ON FLOW=ON NEWPW=ON GAMES=ON"
+          - name: demo
+            opts: "DEMO=1"
+          - name: demo, all options
+            opts: "DEMO=1 CCID=ON FLOW=ON NEWPW=ON GAMES=ON"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: "14.2.Rel1"
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+      - name: Build (no warnings allowed)
+        run: |
+          env ${{ matrix.opts }} BUILD_DIR="$RUNNER_TEMP/build" firmware/tools/build_flash.sh 2>&1 | tee build.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -q "warning:" build.log; then grep "warning:" build.log; exit 1; fi

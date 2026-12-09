@@ -14,7 +14,8 @@ link:  USB layout without the debug console (sysfs + /dev/serial/by-id), GET_INF
        ENTER_DFU asks on the device and does not reboot without the owner (no 0483:df11 appears),
        SET_TIME: at most 300 s of unconfirmed changes in total, reported with the vault
        state (the budget must hold while the vault is locked, too).
-uart:  `help` lists no development command; `press 4` and `vault unlock` are unknown commands.
+uart:  `help` lists no development command; `press 4` and `vault` are unknown commands (probed only when
+       `help` already shows a demo build: a non-demo build would act on them).
 Exit status 1 if a check fails.
 """
 import argparse
@@ -150,7 +151,11 @@ def run_uart(port):
     listed = [ln.split()[0] for ln in body.splitlines() if ln.startswith("  ") and ln.split()]
     bad = sorted(set(listed) & set(DEV_COMMANDS))
     check("UART help lists no development command", "Commands:" in out and not bad, bad)
-    for c in ("press 4", "vault unlock 000000", "entry list", "type x"):
+    if bad or "Commands:" not in out:
+        # not a demo build: probing could act (a wrong PIN costs one of the 3 attempts before the wipe)
+        print("      skipped the unknown-command probes: this is not a demo build")
+        return
+    for c in ("press 4", "vault", "entry list", "type x"):     # never a PIN, even a wrong one
         o = cmd(c).lower()
         check("UART %r is unknown" % c, "unknown" in o, o.strip()[-80:])
 
