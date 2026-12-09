@@ -1,0 +1,252 @@
+# From development board to a final device
+
+InkVault runs on a NUCLEO-C5A3ZG development board. The board is deliberately left **open**: it can be
+flashed and debugged over SWD, it has a test console, and none of the chip's permanent protections are set.
+[SECURITY.md](SECURITY.md) §8 lists what that leaves exposed. This document collects what a final device
+would change, and why. It is a set of design notes, not a procedure: it contains no command that changes
+option bytes, and nothing in this repository sets them.
+
+> **Rule for every tool in this repository:** the build, flash and test scripts write only the application
+> flash. They never change option bytes, readout protection (RDP), write protection, hide protection, the boot
+> configuration or the one-time-programmable (OTP) area. RDP level 2 is **irreversible** unless an unlock key
+> was provisioned beforehand (section 2). It is set **manually by the owner of a final device**, with ST's own
+> tools, after everything else below is finished and tested, never by a script from this project.
+
+Sources: RM0522 (STM32C5 reference manual) chapter 3 "System security" and chapter 6 "Embedded flash memory",
+the STM32C5 datasheet, the NUCLEO-C5A3ZG user manual, and [SECURITY.md](SECURITY.md) §6–8.
+
+## 1. What the prototype leaves open
+
+| Gap on the development board | Effect | Closed by |
+|---|---|---|
+| No readout protection | a debugger can read the flash and run its own code, which can use the device key (DHUK) to try all PINs without the attempt counter | RDP (section 2) |
+| Firmware area writable from SWD, the ROM bootloader and the firmware itself | modified firmware could capture the PIN at the next unlock | RDP, write protection, boot lock (sections 2–4) |
+| Development console on the ST-LINK serial port and a second USB serial port | can press buttons and enter a PIN; host malware could unlock and approve | the demo build, then a production build (section 5) |
+| USB firmware update mode (ROM DFU) reachable after "UPDATE FIRMWARE?" | needs a hold of B4, but then accepts any image | a signed update path or none (section 5) |
+| No enclosure switch, no backup battery | tamper detection covers only internal sources; the clock is lost on power loss | sections 6 and 7 |
+| One USB cable from an untrusted computer for power and data | the computer sees the supply current | section 8 |
+| All firmware runs privileged | a bug in the USB or link code runs with full access to the vault key | section 10 |
+
+## 2. Readout protection (RDP) and the product life cycle
+
+RM0522 §3.7 describes the STM32C5 life cycle (device manufacturing → vendor manufacturing → production, with
+"user provisioning" for development and "field return / decommissioning" at the end). In production "all
+security functions of the platform are enabled, the debugging/testing features are restricted/disabled, and
+unique boot entry to immutable code is enforced". The state is held in the `RDP_LEVEL` option byte
+(RM0522 §6.5.7, table 35):
+
+| Level | Debug | Boot | Notes |
+|---|---|---|---|
+| L0 (open) | full | user flash or the ROM bootloader | how the prototype runs; the unlock and boundary-scan keys can be provisioned only here |
+| L2 with boundary scan | none (boundary scan under reset only) | user flash only | option bytes mostly frozen; can still progress to L2 |
+| L2 (closed) | none | user flash only | option bytes mostly frozen |
+
+The STM32C5 has no intermediate level: the step from L0 goes straight to a closed level.
+
+**Going back.** A regression from L2 (or L2 with boundary scan) to L0 is possible **only if an OEM unlock key
+was provisioned at L0 beforehand** (RM0522 §3.7.1, table 10). The regression erases the user flash, all SRAM
+and the device secrets; the OTP area is kept. **Without that key, L2 is permanent**: the chip can never be
+debugged or reprogrammed through SWD again. This is why no tool in this repository touches RDP, and why the
+only development board must stay at L0.
+
+**What RDP gives InkVault.**
+
+- The SWD path in SECURITY.md §8 closes. Every PIN guess then has to go through the firmware and its attempt
+  counter, and the counter erases the vault after three wrong PINs. The vault key stays bound to the chip's
+  hardware key (DHUK), so a copy of the flash remains useless elsewhere.
+- Option bytes that matter (write protection, boot address, boot lock) can no longer be changed.
+- A provisioned OEM unlock key does not help an attacker read the vault: the regression erases the flash and
+  the device secrets first.
+
+**What it costs.**
+
+- At L2 the chip boots only from user flash, so the ROM bootloader (and with it the current USB update path,
+  section 5) is no longer reachable.
+- The development tools stop working on that device: SWD flashing, `swd_buttons.py`, frame-buffer capture over
+  the debugger.
+- Never keep secrets in the OTP area: it survives a regression to L0 and is then readable (RM0522 §3.7.1).
+  InkVault stores nothing there, and its memory protection unit makes the area read-only at run time.
+
+## 3. Write protection (WRP) and hide protection (HDP)
+
+The flash of the STM32C5A3 has two banks. InkVault uses them as follows (`app/storage/nvm.h`, `app/mpu.h`):
+
+| Area | Address | Contents |
+|---|---|---|
+| Bank 1 | `0x0800 0000` – `0x0807 FFFF` | firmware |
+| Bank 2 | `0x0808 0000` – `0x080F FFFF`, 64 pages of 8 KB | the vault log: encrypted entries, the wrapped vault key, settings, history, pair keys |
+
+**Write protection** (RM0522 §3.3.2, §6.5.5) is an option-byte mask that makes groups of pages (two 8 KB pages
+per bit on this part) impossible to program or erase. Protected pages can be released again only at RDP L0, so
+at L2 the protection is permanent. For InkVault:
+
+- **Firmware (bank 1):** protecting the whole application, or at least a first boot stage (section 4), stops a
+  firmware bug, a stray write or an update path from replacing code. At run time the memory protection unit
+  already keeps bank 1 read-only for the firmware itself.
+- **Vault (bank 2):** the vault is a log that is written and erased all the time, so its pages must stay
+  writable. Note that RM0522 says a **bank erase aborts if the bank contains a write-protected or hide-protected
+  page**. The wipe after three wrong PINs erases bank 2, so no WRP or HDP page may be placed in bank 2 unless the
+  wipe is changed to erase page by page around it.
+- The optional flash data area (`EDATA`) can be protected by neither WRP nor HDP (RM0522 §6.5.6). InkVault does
+  not use it; a final device should not put secrets there either.
+
+**Hide protection** (RM0522 §3.2.1, §6.5.1) defines one area per bank, in 8 KB pages, that becomes completely
+inaccessible (no read, write, fetch or erase) once the hide protection level (HDPL) has been raised to 2, until
+the next reset. HDPL only goes up; a reset brings it back. The area is set in option bytes, changeable at HDPL
+0 or 1 only. A final device would use it for a first boot stage and its verification key (section 4): the stage
+runs, checks the application, raises HDPL and jumps, after which neither the application nor an attacker who
+takes it over can read or modify that stage.
+
+**Caution for the vault key.** RM0522 §3.4.1 states that the derived hardware key (DHUK) depends on the HDPL
+at which it is used. InkVault's PIN key is made with the DHUK. If a final device introduces a boot stage that
+raises the HDPL before the application runs, the application's DHUK changes and an existing vault no longer
+opens: plan such a change with a backup and a restore.
+
+## 4. Boot configuration and secure boot
+
+The boot address (`BOOTADD`) and the `BOOT_LOCK` option byte decide where the chip starts; with `BOOT_LOCK` set
+the boot configuration (including bank swapping) can no longer be changed (RM0522 §6.4.8). At RDP L2 the chip
+always starts at `BOOTADD` in user flash (RM0522 chapter 4, table 13).
+
+The sections of RM0522 used here describe building blocks (boot address, boot lock, hide protection, the HDPL
+counter), not a finished signature check of the application. A final InkVault would build one from them:
+
+1. A small, immutable first stage at the boot address, in a write-protected and hide-protected area.
+2. It verifies a signature over the application image with the chip's own engines (SHA-256 on the HASH
+   peripheral, ECDSA P-256 on the PKA, both already used by the firmware), and refuses an image with a lower
+   version than the one installed (no downgrade).
+3. It raises the HDPL, which hides itself and its key, and starts the application.
+
+None of this is implemented today; it is the natural next step after RDP.
+
+## 5. Consoles and firmware updates
+
+**Development console.** Development builds have a test console on the ST-LINK serial port (USART2) and a
+second USB serial port, with commands that press buttons, enter a PIN and type entries. The demo build
+(`DEMO=1`, see [BUILD.md](BUILD.md)) already removes the USB console and every development command; the ST-LINK
+serial port keeps only diagnostics, and no command there reads, types or changes a secret without a B4 hold. A
+final device goes one step further:
+
+- start from the demo build (`INKVAULT_USB_CONSOLE=0`, `INKVAULT_DEV_COMMANDS=0`);
+- remove the UART console as well, or leave its pins unconnected: a final board has no ST-LINK;
+- check that the build stamp shown by `info` has no `-dirty` suffix before the image is signed;
+- replace the test USB id. The firmware uses the pid.codes test product id `1209:0001` (`app/usb/usb_desc.h`),
+  which is for development only.
+
+**Firmware update.** Today the link command behind "UPDATE FIRMWARE?" restarts the chip into ST's ROM USB
+bootloader (`app/boot_dfu.c`, compiled in with `INKVAULT_DFU_ENTRY=1` in every build). It needs a hold of B4,
+but the bootloader then accepts any image. At RDP L2 the ROM bootloader cannot be started at all (section 2).
+A final device therefore either:
+
+- builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field, or
+- updates through the first stage of section 4: the new image is accepted only with a valid signature and a
+  version not lower than the current one, and only after the owner confirms on the device's own screen.
+
+The vault in bank 2 survives an application update, as it does today.
+
+## 6. Tamper detection and an enclosure switch
+
+The firmware already uses the chip's tamper block (`app/tamp.c`, SECURITY.md §6.5). Three internal sources are
+enabled in confirmed mode: HSE clock failure, RTC calendar overflow, and faults of the cryptographic
+peripherals (SAES, AES, PKA, RNG). A detection makes the hardware erase the device secrets at once: the backup
+registers, SRAM2 (which holds the vault key and the RAM disk), the instruction cache and the state of the
+crypto engines. The firmware then wipes the rest of SRAM and restarts. All of this is runtime configuration in
+the RTC domain; no option byte is involved.
+
+What a final device adds:
+
+- **An enclosure switch on a tamper input.** The STM32C5 has three external tamper inputs, mapped to five
+  pins: `TAMP_IN1` on PC13, `TAMP_IN2` on PC1 or PA0, `TAMP_IN3` on PA1 or PA2 (datasheet pin table). On the
+  Nucleo none is free: PA0 is button B4 (and the wake-up pin), PA2 is the console TX, PC13 is avoided because
+  its transitions disturb the 32 kHz crystal (errata ES0677 `Die482_ES_24`), and PA1 / PC1 are connected to the
+  Ethernet PHY through solder bridges. A final board routes one of these pins to a switch that opens with the
+  case. The firmware can already raise the same hardware erase by software (`tamp test ext` simulates the
+  switch), so connecting a real input is mostly a matter of configuring that pin.
+- **What the erase covers.** A tamper event erases what is in RAM and the backup registers: an unlocked vault
+  is locked and its key is gone. The encrypted vault in flash remains and still opens with the PIN after a
+  restart. A device that should also destroy the stored vault when its case is opened needs the firmware to
+  erase bank 2 on that event, with enough supply to finish, and the owner needs a backup.
+- **Further internal sources worth evaluating** (RM0522 table 5): backup-domain voltage monitoring and
+  temperature monitoring, both of which work on the backup battery alone (section 7); JTAG/SWD access, which is
+  off on the prototype because the board is flashed over SWD; the independent watchdog and system-fault
+  sources. The 32 kHz crystal monitor stays off as long as PC13 can toggle (see above); on a board where PC13
+  stays static it can be reconsidered after testing.
+
+## 7. A backup battery for the clock
+
+2FA codes depend on the real-time clock. The Nucleo has no backup battery: the clock survives resets and
+Standby, but not a power loss, after which the desktop app has to set it again (see
+[HARDWARE.md](HARDWARE.md)). A final device powers the chip's `VBAT` pin from a coin cell or a super-capacitor
+(ST application note AN4718 covers the circuit; on the Nucleo, `VBAT` is pin 33 of the ST morpho connector
+CN7). Besides the clock, `VBAT` keeps the backup registers and lets tamper detection, including an enclosure
+switch, keep working while the device is unplugged.
+
+The 32.768 kHz crystal must keep the drive strength the errata requires (HIGH; see the clock row in
+[HARDWARE.md](HARDWARE.md)). A clock that runs on for months also drifts; the app corrects it on connect, and
+changes beyond a small allowance need the owner's confirmation (SECURITY.md §10).
+
+## 8. USB
+
+The device gets its power and its only data connection from the computer, which InkVault treats as untrusted.
+
+- **Only the functions it needs.** A final build enumerates the keyboard, the link and the drive (and the smart
+  card where wanted); no console port (section 5).
+- **Data lines.** The firmware treats every byte from USB as hostile input (the link parser and the smart-card
+  parser are fuzzed, SECURITY.md §12). Electrically, a final board adds ESD protection on D+, D− and VBUS.
+- **Isolation.** The computer supplies the current the chip draws, so a hostile host or charger can measure it
+  (power analysis, SECURITY.md §7 point 10) and can disturb the supply. A final device can separate the two: a
+  USB isolator, or a local regulator with filtering behind a battery or a large reserve capacitor, so that the
+  USB connection carries data and as little information about the chip's supply as possible. This raises the
+  bar against measurement from the cable; it does not change anything about keystrokes, which the computer
+  sees in any case (SECURITY.md §7 point 1).
+
+## 9. Supply and the voltage detector
+
+The firmware already watches the supply with the programmable voltage detector (`app/pvd.c`): below about
+2.93 V it locks within one main-loop pass, wipes the vault key and every decrypted value, stops typing and
+writes nothing to flash at low voltage. Notes for a final board:
+
+- **The e-paper current spike.** The panel draws a current spike on every refresh, and on the Nucleo
+  hot-plugging it trips the over-current protection. A final board gives the panel proper bulk capacitance and
+  inrush limiting, and the panel is never hot-plugged.
+- **Hold-up time.** An e-paper keeps its picture without power, so a 2FA code or an open password can stay on
+  the panel after an unplug (SECURITY.md §7 point 9). A reserve capacitor sized for one fast black/white refresh
+  (about 1.6 s) would let the lock screen replace it before the supply collapses.
+- **Glitches.** A drop shorter than the detector's reaction time is not caught; fault injection is outside what
+  the prototype defends against (SECURITY.md §7 point 10).
+- Watchdog and reset behaviour (for example a hardware-started independent watchdog) are also option bytes; like
+  every option byte, they are set by the owner of a final device, not by this repository.
+
+## 10. Privileged and unprivileged code (future work)
+
+The memory protection unit is already in use (`app/mpu.c`): its regions make the firmware read-only, RAM and
+the vault flash non-executable, the OTP area read-only and the NULL page inaccessible. A violation ends in the
+crash wipe. One piece of code already runs unprivileged: the decoding and checking of every link frame from
+the computer (`app/sandbox.c`). It runs on its own stack in a 4 KB arena, the only RAM it can reach; the rest
+of the firmware still runs in privileged mode.
+
+RM0522 §3.2.2 describes the next step: partitioning resources so that critical code and data are reachable from
+privileged mode only. For InkVault that means:
+
+- **privileged:** the vault (`app/vault/`), the crypto driver (`app/crypto/`), flash access (`app/storage/`),
+  the tamper and supply handlers, and SRAM2 with the vault key;
+- **unprivileged:** the USB stack, the link and smart-card parsers, the user interface and the display driver,
+  which handle hostile input or a lot of code;
+- the unprivileged part reaches the vault only through a narrow set of supervisor calls, the MPU marks SRAM2,
+  the crypto peripherals and the flash registers as privileged-only (the flash controller has its own
+  privileged-only switch, RM0522 §6.5.2), and the MPU regions still free are enough for that layout.
+
+A bug in the USB or link code could then no longer read the vault key or a decrypted entry. This is the largest
+remaining software change on the way to a final device.
+
+## 11. Order of the steps
+
+For whoever builds a final device, the order matters because the last steps cannot be undone:
+
+1. Final hardware: tamper input, `VBAT` supply, USB protection, panel supply (sections 6–9).
+2. Production firmware: no consoles, own USB id, update path decided, privilege split if done (sections 5, 10).
+3. Full test on the final hardware at RDP L0: `host/e2e/regress.sh`, the board tests, tamper and supply tests.
+4. Option bytes, set by the owner with ST's tools: write protection of the firmware area, hide protection and
+   the boot lock if a first stage is used, and, only if wanted, the OEM unlock key.
+5. **Last, and only by the owner:** RDP level 2. Before this step, make and verify a backup of any vault that is
+   already on the device.

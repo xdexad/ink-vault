@@ -193,7 +193,17 @@ secret, because no link command returns one (§6.1). The device reports its opti
   fault. An overflow that writes code into RAM cannot run it, and a stray write can never program the
   one-time area. A violation is a fault, so it ends in the crash wipe above. Runtime only: the MPU
   resets with the chip and no option byte is touched (`mpu` on the console shows the regions).
-  **[done]** Not done yet: separating privileged vault/crypto code from unprivileged UI and USB code.
+  **[done]**
+- **Unprivileged parsing of computer data**: the first code that touches a frame from the computer
+  (COBS decoding, length and CRC checks of the link protocol) runs in unprivileged mode on its own stack
+  inside a 4 KB sandbox arena. The MPU gives unprivileged code the firmware image (read and execute) and
+  that arena only: no other RAM (the vault key, decrypted entries, the firmware's state), no vault flash
+  and no peripheral. A parser bug can only corrupt its own arena; any other access faults and ends in the
+  crash wipe. The way back to privileged mode is one supervisor call at a fixed address; a supervisor call
+  from anywhere else is treated as an attack (crash wipe). Tested on the board (`mpu test sandbox
+  secret|periph|svc` in development builds). **[done]** Not done: running the whole UI and USB stack
+  unprivileged (the vault, crypto and flash code would then sit behind supervisor calls); the HAL drivers
+  and the interrupt-masking code are written for privileged mode.
 - **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),
   RTC calendar overflow and faults of the cryptographic peripherals (SAES, AES, PKA, RNG), all in
   confirmed mode. A detection erases the device secrets in hardware at once: the backup registers,

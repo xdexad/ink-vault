@@ -1,0 +1,71 @@
+# Test results
+
+Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.13.0) with the
+WeAct 2.9" black/white/red e-paper module, unless a line says otherwise. Every number here can be
+reproduced with the console command or script named next to it; the board-side suites run from a second
+computer over the ST-LINK (`firmware/tools/remote.sh`).
+
+## 1. Test suites
+
+| Suite | What it covers | Result |
+|---|---|---|
+| `host/e2e/regress.sh` | link library, host agent, desktop app, demo sites, e2e harness, e2e against the simulated device | all passed |
+| `host/e2e/run.py --backend board` | the same e2e cases against the real device over USB (unlock, list, fill, 2FA, pairing, encrypted link, backup, lock) | 55 of 55 passed |
+| `firmware/tests/host/run*.sh` | firmware modules compiled for the PC: vault, entries log, ramdisk, link parser, fill policy, OTP, base32, password generator, settings, CCID / PIV, USB descriptors | all passed |
+| `firmware/tests/fuzz/run.sh` | COBS decoder, link frame parser (in its sandbox wrapper), host status packets, CCID / PIV messages | no crash, no sanitizer finding |
+| `host/e2e/hw_checks.py usb msc lockcycle enroll usbloss idle secure` | USB re-enumeration, USB drive, lock cycles, pairing, cable pulled during a request, idle lock, encrypted link only | passed |
+| build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options | 0 warnings in each |
+
+## 2. Known-answer tests (boot and console `selftest`)
+
+| Test | Source of the vector | Result |
+|---|---|---|
+| SHA-256 "abc" | FIPS 180-2 | ok |
+| HMAC-SHA1 | RFC 2202 test case 1 | ok |
+| HMAC-SHA256 | RFC 4231 test case 1 | ok |
+| AES-256-GCM | GCM specification test cases 14 and 16, plus a tampered tag that must be rejected | ok |
+| AES-256-GCM odd lengths 0..23 bytes | encrypt / decrypt round trip | ok |
+| SAES with the hardware unique key | same input gives the same output across resets | ok |
+| TOTP | RFC 6238 appendix B, all 18 vectors (SHA-1, SHA-256, SHA-512 at six times) | 18 of 18 |
+
+A failed self-test blocks unlocking.
+
+## 3. Speed
+
+| What | Time | How |
+|---|---|---|
+| AES-256-GCM, 1 KB | encrypt 395 µs, decrypt 400 µs (about 2.5 MB/s) | `selftest bench` |
+| SHA-256, 1 KB | 91 µs | `selftest bench` |
+| RNG, 1 KB | 22 ms (ST's candidate NIST configuration; a GCM nonce costs about 0.3 ms) | `selftest bench` |
+| drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); the slowest screen during the board e2e suite took 47 ms | `info`, line `draw` |
+| e-paper fast refresh | 0.73 s | boot log `[epd] fast refresh done` |
+| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 48 ms over the whole board e2e suite (the slowest screen) | `info`, line `loop` |
+| link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
+| vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
+| flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
+
+## 4. Real-time clock
+
+| What | Result | How |
+|---|---|---|
+| setting the clock from the computer | within 2 ms of the computer's clock (offset −0.1 ms right after setting, +1.5 ms on the next reading) | `firmware/tools/rtc_cal.py settime`, then `offset` |
+| smooth calibration | −487.3 … +488.3 ppm in steps of 0.95 ppm; set values read back as entered (−12.5 → −12.40, +100 → +100.14) | `time cal <ppm>` |
+| drift measurement | `rtc_cal.py measure --minutes N --apply` compares the device clock with the computer's at the start and the end and sets the calibration | — |
+| wake from Standby by the RTC | `sleep 10`: the device enters Standby, the wake-up timer starts it again and the boot log says "woken by the RTC wake-up timer" | console `sleep <s>` |
+
+## 5. Protection features
+
+Each was triggered on purpose on the board; each ended as designed.
+
+| Feature | Test | Result |
+|---|---|---|
+| MPU: RAM never executed | `mpu test ramexec` | MemManage fault, crash wipe, reset; the fault record names the address |
+| MPU: NULL page | `mpu test nullwrite` | MemManage fault, crash wipe, reset |
+| Sandbox for link frames: read the vault key area | `mpu test sandbox secret` | MemManage fault at 0x20020000 (data access violation), crash wipe, reset |
+| Sandbox: touch a peripheral | `mpu test sandbox periph` | MemManage fault at the USART register, crash wipe, reset |
+| Sandbox: supervisor call from the wrong place | `mpu test sandbox svc` | treated as an attack: crash wipe, reset |
+| Sandbox: normal work | `mpu test sandbox`, and every link frame of the board e2e suite (1914 frames) | results correct |
+| Supply monitor | `pvd test` (simulated drop below 2.9 V) | vault locked, decrypted data wiped |
+| Tamper: RTC calendar overflow | `tamp test rtc` | hardware erased the backup registers and SRAM2; the canaries are gone after the reset, the record names the source |
+| Tamper: external input (simulated; the Nucleo has no free tamper pin) | `tamp test ext` starts the same hardware erase and response | same erase and record |
+| Wrong PIN three times | e2e and `vault` tests | vault flash bank erased |

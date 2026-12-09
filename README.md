@@ -133,7 +133,8 @@ CAPTCHAs, push approvals, 3-D Secure and system password prompts are left to you
   device.
 - Secrets are wiped from the screen and memory when the vault locks; a firmware crash erases all RAM in
   hardware before the chip restarts. The memory protection unit keeps code read-only and RAM
-  non-executable, and the chip's tamper detection erases the vault key in hardware on a clock, calendar or
+  non-executable, data from the computer is first decoded in an unprivileged sandbox that cannot reach the
+  vault key, and the chip's tamper detection erases the vault key in hardware on a clock, calendar or
   crypto fault.
 - What it does **not** protect against: a compromised computer sees the typed keystrokes, and a
   development board has no readout protection. Details in [docs/SECURITY.md](docs/SECURITY.md).
@@ -194,10 +195,13 @@ Connect the display **before** powering the board.
 
 | Document | What's inside |
 |---|---|
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Using the device: PIN, buttons, screens, settings, LEDs, troubleshooting |
 | [docs/BUILD.md](docs/BUILD.md) | Toolchain, build options, flashing, first start, tests |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | Board, pin mapping, buttons, e-paper display |
 | [docs/INSTALL.md](docs/INSTALL.md) · [docs/DEMO.md](docs/DEMO.md) | Desktop app install, demo walkthrough |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model, guarantees and limits |
+| [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) | Test suites, known-answer vectors, speed, clock and protection tests measured on the board |
+| [docs/HARDENING.md](docs/HARDENING.md) | From development board to a final device: readout protection, boot, tamper, power |
 | [firmware/VAULT_DESIGN.md](firmware/VAULT_DESIGN.md) | How the vault is encrypted and stored |
 | [firmware/LINK_PROTOCOL.md](firmware/LINK_PROTOCOL.md) | USB link to the computer (protocol v5) |
 | [firmware/BACKUP_FORMAT.md](firmware/BACKUP_FORMAT.md) | Encrypted backup file and restore |

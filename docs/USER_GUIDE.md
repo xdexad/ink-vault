@@ -1,0 +1,461 @@
+# InkVault user guide
+
+This guide describes the InkVault device itself: the screen, the four buttons and what every screen does.
+The desktop app is covered in [INSTALL.md](INSTALL.md), building and flashing in [BUILD.md](BUILD.md), the
+wiring in [HARDWARE.md](HARDWARE.md) and the security model in [SECURITY.md](SECURITY.md).
+
+> InkVault is a prototype on a development board. Development builds have a test console that can press
+> buttons and enter a PIN: **never keep real secrets on a development build.** The demo build (`DEMO=1`)
+> removes those commands; see [SECURITY.md](SECURITY.md) §3 and §8.
+
+## 1. The device at a glance
+
+- **Screen:** a 2.9" black/white/red e-paper, used in portrait (128 × 296). A status bar runs along the top
+  (screen name on the left, a short status on the right), four soft keys sit at the bottom.
+- **Buttons:** four push buttons beside the lower part of the screen, two per side:
+
+  ```
+     ┌──────────────┐
+     │   content    │
+     │              │
+     │ [B1]    [B4] │      left thumb:  B1 (upper), B2 (lower)
+     │ [B2]    [B3] │      right thumb: B4 (upper), B3 (lower)
+     └──────────────┘
+  ```
+
+- **Soft keys:** the four boxes at the bottom of the screen are laid out like the buttons (B1 upper left, B4
+  upper right, B2 lower left, B3 lower right) and name what each button does on the current screen. A dashed
+  box means the button does nothing there; a filled (inverted) box marks the main action.
+- **USB:** the board has two USB-C sockets. CN1 (ST-LINK) powers the board and carries the debugger and its
+  serial console. CN13 is InkVault's own USB device: it is what the computer sees as a keyboard, the link to
+  the desktop app, a small drive and, in builds with `CCID=ON`, a smart-card reader.
+
+The blue USER button of the Nucleo is not used.
+
+## 2. Buttons and gestures
+
+| Gesture | How | Used for |
+|---|---|---|
+| Short press | press and release | almost everything; acts on release |
+| Hold (long press) | keep the button down for about 0.7 s | allowing a request (B4), forgetting paired computers (B4), undo / cancel in the backup-word picker (B1 / B2) |
+| Repeat | keep holding after a hold | B1 / B2 keep scrolling in lists, menus, settings and history (every 0.25 s) |
+| Chord | press a second button while the first is still down (before it counts as a hold) | **B3 + B4 locks** the device from any screen while it is unlocked; on the PIN screen B1 + B2 = back, B3 + B4 = cancel |
+| Double press | — | recognised by the button driver, but no screen uses it, so a short press acts at once |
+
+Conventions that hold on most screens: **B1** up / back, **B2** down, **B3** back (or the menu from the entry
+list), **B4** open / confirm.
+
+On every screen where the computer asks for permission: **hold B4 to allow, press B1 to refuse**. The hold
+must start while that request is on the screen; a button that was already down when the request appeared
+does not count.
+
+## 3. First start
+
+1. Connect the e-paper **before** powering the board (see [HARDWARE.md](HARDWARE.md)), then plug in CN1 and
+   CN13.
+2. The **boot** screen shows a short self-test for about three seconds: crypto known-answer tests, TOTP test
+   vectors, the hardware key, the clock, USB and the vault. It should end with `> self-test passed`. A
+   failed self-test blocks unlocking.
+3. Without a vault the device shows **no vault yet**. Press **CREATE** (B4).
+4. Enter a new 6-symbol PIN on the grid (section 4). The symbols are hex: `0–9` and `A–F`. The status bar
+   shows `1/2`; then enter the same PIN again (`2/2`). If the two entries differ, the screen says
+   "PINs differ, retry" and starts over.
+5. The device shows "vault created · PIN set · keep a backup!" and opens the (empty) entry list.
+
+Next steps:
+
+- **Set the clock.** 2FA codes need the right time. The desktop app sets the clock when it connects (only from
+  a computer whose clock is synchronised over NTP); a large change asks "SET CLOCK?" on the device.
+- **Set up the backup words** (menu → backup words, section 8.6) and make a first backup from the desktop app.
+- **Add entries** in the desktop app. Every new or changed entry is confirmed on the device. The device itself
+  can only add passwords made by its generator (section 8.5).
+
+## 4. Unlocking with the Grid PIN
+
+From the lock screen press **UNLOCK** (B4), or **TOTP** (B3) to go straight to the 2FA codes after the PIN.
+
+The PIN screen shows a 4 × 4 grid with the sixteen symbols `0–9 A–F` in a random order. Each symbol takes two
+presses:
+
+1. **Row:** press the button that belongs to the row holding your symbol. The status line says
+   "pick ROW of symbol".
+2. **Column:** the chosen row is highlighted; press the button that belongs to the column holding your symbol
+   ("pick COLUMN").
+
+Rows (top to bottom) and columns (left to right) follow the reading order of the button block:
+
+| Row / column | Button |
+|---|---|
+| 1st | B1 (upper left) |
+| 2nd | B4 (upper right) |
+| 3rd | B2 (lower left) |
+| 4th | B3 (lower right) |
+
+A small 2 × 2 icon next to each row (and above each column while a column is chosen) fills the corner of the
+matching button, and the soft keys repeat it, so there is nothing to memorise.
+
+- The grid is reshuffled by the hardware random number generator **after every symbol**, so someone watching
+  your fingers learns nothing about the PIN.
+- The entered symbols are never drawn: six boxes fill up instead.
+- **B1 + B2** (chord) steps back: it undoes the row choice, or removes the last symbol.
+- **B3 + B4** (chord) cancels and returns to the lock screen.
+- The status bar shows the attempts left (`tries 3`).
+
+## 5. Wrong PINs and the wipe
+
+The vault allows **three consecutive wrong PINs**. The failure counter is written to flash *before* each check,
+so switching the board off does not give extra guesses; a correct PIN resets it.
+
+- After a wrong PIN the device shows **WRONG PIN** and the tries left. **RETRY** (B4) opens the grid again,
+  **LOCK** (B3) returns to the lock screen.
+- With one try left the screen warns "next failure WIPES the vault · backup ready?".
+- The third wrong PIN **erases the vault**: the whole vault area of the flash is erased (entries, settings,
+  fill history, paired computers, the backup key and, with `CCID=ON`, the smart-card key). The screen says
+  **VAULT ERASED**. Only the display mode is kept. **SETUP** (B4) creates a new vault with a new PIN; then
+  restore your last backup from the desktop app (section 11).
+
+Anyone holding the device can therefore erase it on purpose. That is by design: keep a current backup.
+
+## 6. Locking, idle screen and sleep
+
+The vault locks:
+
+- by hand: menu → **lock now**, or the chord **B3 + B4** from any unlocked screen;
+- after the **auto-lock** time without a button press (settings; never in the middle of typing);
+- when the computer goes away (**usb lock**, on by default): the USB connection is unplugged, unconfigured or
+  suspended for 1.5 s. It is armed only after the device was connected to a computer while unlocked, so a
+  device unlocked on a power bank keeps working. It can be switched off only on the device;
+- when the supply voltage drops (for example while unplugging);
+- when the computer sends a lock command over the link (allowed even without pairing: locking is a
+  nuisance at worst, never a leak).
+
+Locking wipes the vault key and every decrypted value from memory, stops any typing, ejects the USB drive and
+redraws the screen with a full refresh, which also removes faint ghosts of earlier content.
+
+**Lock screen.** Shows the time and date (or "clock not set"), the USB state in the status bar (`USB +` when a
+computer has configured the device, `USB -` otherwise) and a short device fingerprint ("device XXXX-XXXX ·
+is it yours?") derived from the chip's unique id, so you can tell your own device from a look-alike. With
+**host info** on and the app connected it also shows the computer's CPU and memory load.
+
+**Idle screen.** If the device stays unlocked without a button press for the **idle screen** time (settings),
+it replaces whatever was open (an entry, a 2FA code) with a neutral screen: the time, "screen idle · vault
+still open", the auto-lock time and, with host info on, the computer's CPU / memory bars and the latest notice
+from the app (fixed texts such as "fill done", "fill blocked", "clock synced", "entry expires", "backup due").
+**LOCK** (B3) locks; any other button returns to the entry list. The idle screen never interrupts typing, a
+running fill or a request, and the auto-lock keeps counting.
+
+**Sleep.** When the vault is locked (lock, setup, wrong-PIN or erased screen) and nothing has happened for the
+**sleep** time (no button, no console or link traffic), the device draws a neutral sleep screen ("InkVault ·
+asleep. screen holds no secrets · press B4 to wake"), disconnects from USB and enters the chip's Standby mode.
+The e-paper keeps the picture without power and the clock keeps running. **B4 wakes it**: the chip restarts
+and shows the lock screen. While asleep the computer does not see the device.
+
+## 7. LEDs
+
+| LED | State | Meaning |
+|---|---|---|
+| LD3 blue | on | vault unlocked |
+| LD3 blue | short blink every 2 s | locked (or no vault yet) |
+| LD3 blue | off | LEDs switched off in the settings, or asleep |
+| LD2 red | slow blink (0.5 s on / 0.5 s off) | the manual typing screen is open (section 8.2): the device is about to type. This warning blinks even with the LEDs switched off |
+| LD1 green | flickers | e-paper data transfer (the LED shares a pin with the display clock line) |
+
+The ST-LINK's own LEDs belong to the debugger and are not controlled by InkVault.
+
+## 8. Screens
+
+### 8.1 Entry list (`~/vault`)
+
+The home screen of an unlocked device. Each row shows a tag and the title:
+
+| Tag | Entry |
+|---|---|
+| `pw` | password (also a password entry with a 2FA secret) |
+| `otp` | 2FA (TOTP) only |
+| `nt` | note |
+| `key` | key |
+| `id` | identity profile (personal or work) for forms |
+| `card` | payment card; the row shows `•` and the last four digits |
+| `vpn` / `ssh` | a password entry bound to a VPN client or SSH (`app:` binding) |
+
+On the right a row may carry an **expiry marker**: `12d` when the entry expires within 30 days, an inverted box
+`!5d`, `!5h` or `!` when it expires within 7 days or has expired. Markers need a set clock. With host info on
+and the app connected, the status bar shows the computer's load (`c24 r67`) instead of the entry count.
+
+Keys: **B1 / B2** move (hold to scroll), **OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu.
+
+### 8.2 Entry screen and manual typing
+
+The entry screen shows the title, user name, the password **masked as dots**, the URL, the expiry date and,
+for an entry with a 2FA secret, the current code with the seconds left. The bottom lines remind you that
+typing uses the US keyboard layout.
+
+| Button | Action |
+|---|---|
+| BACK (B1) | back to the list |
+| SHOW (B2) | **shows the password only while B2 is held**; on release a fast black/white refresh clears it |
+| OTP (B3) | the big 2FA screen, if the entry has a 2FA secret |
+| QR (B3) | for an entry without 2FA but with an `http(s)` URL: the site address as a QR code for your phone (section 8.8) |
+| TYPE (B4) | opens the manual typing screen |
+
+Identity profiles show the name, street, city, postal code, country, phone and e-mail (never the birth date or ID
+number); BACK is B1 and TYPE is B4. Payment cards show the holder, `•••• •••• •••• 1234`, the expiry and "CVV:
+not stored, you type it"; they have only BACK, because a card is typed only through a confirmed card request
+from the desktop app.
+
+**Manual typing** works without any software on the computer. The screen lists what can be typed:
+"user Tab pass Enter", "user name", "password", "2FA code", and for identity profiles "full name",
+"address (TAB)" and single fields. **B1 / B2** choose, then:
+
+1. click into the field on the computer;
+2. press **TYPE** (B4). The device counts down "typing in 3 s" (the red LED blinks); **STOP** (B3 or B1)
+   cancels;
+3. the device types the value as a USB keyboard and shows "typing... keep the focus on the field".
+
+Without a computer on CN13 the device says "no computer · connect the USB cable (CN13)". A 2FA code cannot be
+typed while the clock is not set. **BACK** (B3) leaves without typing. Manual typing is recorded in the history
+as "typed (device)".
+
+### 8.3 2FA codes (`totp`)
+
+Opened from the menu (**2FA codes**), from an `otp` entry, with OTP on an entry, or with TOTP on the lock screen.
+It shows the entry title, the user name, the code in large digits, a bar and "N s left", the next code, and the
+algorithm and period (for example `sha1 30s`). The local time is in the status bar. The screen refreshes every
+two seconds.
+
+**prev / next** (B1 / B2) step through all entries with a 2FA secret, **BACK** (B3) returns to the list,
+**TYPE** (B4) opens manual typing with "2FA code" selected. Without a set clock the screen says
+"clock not set".
+
+### 8.4 Main menu
+
+**MENU** (B3) on the entry list. **B1 / B2** move, **OPEN** (B4) opens, **BACK** (B3) returns to the list.
+
+| Item | What it does |
+|---|---|
+| generator | password and passphrase generator (8.5) |
+| 2FA codes | the 2FA screen (8.3) |
+| backup words | set up the six backup words (8.6) |
+| history | the fill history (8.7) |
+| computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
+| tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
+| settings | device settings (8.10) |
+| about | name, firmware version, project link, thanks and licences; in geek mode Vix the fox wags (B4 plays it again) |
+| lock now | locks the vault |
+
+### 8.5 Generator (`gen --trng`)
+
+Makes a password from the hardware random number generator and shows it with its entropy in bits and the
+active options.
+
+- **AGAIN** (B1): a new password.
+- **OPTS** (B2): the options editor. **B1 / B2** move, **CHANGE** (B4) changes the row, **DONE** (B3) stores
+  the options and makes a new password. Options: mode (`chars` or `diceware`), length (8 to 64 characters) or
+  number of words (4 to 10, from the EFF large list of 7776 words, joined by `-`), the classes `a-z`, `A-Z`,
+  `0-9`, symbols (`!#$%&*+-=?@_`; at least one class stays on) and "no 0O1lI" (leave out look-alike
+  characters). Default: 20 characters, all classes.
+- **SAVE** (B4): stores the password as a new password entry titled `gen MMDD-HHMM` and opens it; add the user
+  name and site later in the desktop app.
+- **BACK** (B3): discards the password.
+
+The password exists only in memory until it is saved. It is wiped when you leave the screen or the device
+locks, and the screen is cleaned on the way out.
+
+### 8.6 Backup words
+
+The six backup words open your encrypted backup files. The computer never sees them.
+
+1. **SHOW** (B4) on the intro screen. If words exist already, the screen warns that new words replace them and
+   that older backups still need the old words.
+2. The device draws six words from the EFF list with the hardware random number generator and shows them once.
+   Write them on paper. **DONE** (B4) continues, **CANCEL** (B3) aborts.
+3. Two checks: "WORD n?" with four choices, one per button (the icons and soft keys show which button). A
+   wrong answer shows the words again.
+4. The device derives the backup key (a few seconds, with a progress bar) and stores the key, never the words.
+   "words saved. make a backup in the desktop app".
+
+The words are wiped from memory and the screen is cleaned when the flow ends. Making the backup file itself
+("EXPORT BACKUP?") and restoring it are started from the desktop app (section 11).
+
+### 8.7 History
+
+The fill history: up to 64 records, newest first, five per page. Each record shows the local time, the result
+(`typed`, `partly typed`, `nothing typed`, `refused`, `BLOCKED`, `no entry`, `timed out`, `flow step`,
+`sign-in moved`, `typed (device)`, `new pw saved`, `old pw kept`), the site (the end of a long host name,
+where the real domain is) and the entry title or the reason. Never a secret.
+
+**newer / older** (B1 / B2), **BACK** (B3).
+
+### 8.8 QR code of a site
+
+From an entry with an `http(s)` URL (QR, B3): a QR code of the site address reduced to
+`scheme://host/path` (no user name, query or fragment), the host in a frame and "public: no secret". It hides
+itself after 120 s or with **HIDE** (B1). Wi-Fi passwords and other secrets are never shown as a QR code.
+
+### 8.9 Computers
+
+The computers paired with this device (up to four), newest first, each with a short id (`#1A2B3C4D`) and the
+pairing date. A paired computer reopens the encrypted link after every unlock without a new code.
+
+**Hold FORGET** (B4) forgets **all** of them and ends the current encrypted session; each computer then needs
+the six-digit code again. **BACK** (B3) returns to the menu.
+
+### 8.10 Settings
+
+**B1 / B2** move, **CHANGE** (B4) steps to the next value, **BACK** (B3) stores the changes in the vault and
+returns to the menu. Changes apply at once; a `*` in the status bar means they are not stored yet,
+`SAVE ERR` that storing failed. Three help lines under the list explain the selected row.
+
+| Row | Values (default first where it applies) | Meaning |
+|---|---|---|
+| mode | strict, geek | strict: plain screens; geek: Vix the fox and small jokes. Display only |
+| auto-lock | 2 min; off, 30 s, 1, 5, 10 min | lock after no button was pressed for this long |
+| time zone | +00:00; −12:00 … +14:00 | local time = UTC + offset. CHANGE opens an editor: B1 +15 min, B2 −15 min (hold to repeat), OK (B4), CANCEL (B3). The clock itself is kept in UTC; 2FA codes do not depend on this setting |
+| leds | on, off | the blue status LED; the red typing warning always blinks |
+| sleep | 5 min; off, 1, 2, 10 min | Standby after this long while locked; the screen stays, B4 wakes |
+| idle screen | 5 min (2 min in the demo build); off, 1, 2, 10 min | hide the open screen after no button for this long; does not lock |
+| full refresh | rare; normal, off | flashing cleanup of e-paper ghosting: rare = after 200 partial refreshes or 10 min idle, normal = after 50 or 2 min, off = never for cleanup (screens with red still refresh fully) |
+| usb lock | on, off | lock when the computer is unplugged or sleeps (1.5 s) |
+| host info | on, off | idle and lock screens show the computer's CPU / memory and app notices (numbers and fixed codes only) |
+| clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
+| PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
+| firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
+
+The desktop app can change some settings too; every such change asks "CHANGE SETTING?" on the device. The
+computer may switch **usb lock** on, never off.
+
+## 9. Requests from the computer
+
+The desktop app never gets a stored password, 2FA seed or card number. Whenever it wants something that
+matters, the device shows the request in plain words and waits for you. The request ends with a refusal if
+nothing is pressed for 60 s.
+
+A request can take over the lock, list, entry, 2FA, menu, about, message and idle screens. It does not
+interrupt PIN entry, typing, the generator, the settings, the backup words or another request; the app is told
+the device is busy, so go back to the entry list and try again.
+
+**General requests** show a title, up to five lines and "asked by the computer. not you? press DENY".
+**Hold B4 for about a second to allow, DENY (B1) to refuse.**
+
+| Title | Asked when |
+|---|---|
+| ALLOW HOST? | the app starts a session. The screen lists what it may read: titles, user names, URLs, names, addresses, the end of a card number; never passwords, 2FA seeds or notes |
+| ADD ENTRY? / CHANGE ENTRY? / DELETE ENTRY? | an entry is added, edited or deleted from the app |
+| SET CLOCK? | a clock change larger than a small allowance; shows the old and new time |
+| EXPORT BACKUP? | the app asks for an encrypted backup ("the computer gets only ciphertext") |
+| RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
+| CHANGE SETTING? | a device setting changed from the app |
+| UPDATE FIRMWARE? | the app wants to reboot the device into the USB update mode. Allow it only if you are flashing firmware yourself |
+| PIV SIGN #n, REPLACE PIV KEY?, NEW CERTIFICATE?, CHANGE PIV PIN?, RESET PIV PIN? | smart-card operations (`CCID=ON` builds). A signature request cannot show what is signed: allow it only right after you started a login yourself |
+
+**Fill requests.** When you press the fill hotkey in the desktop app, the device shows who asks for what:
+
+- the **site** in a frame (a long host is shortened from the left, so the real domain stays visible), the entry
+  (or the identity profile for a form), the list of fields that **will be typed**, and `link SECURE` or
+  `link PLAIN`;
+- if several entries fit the site, **next / prev** (B2 / B3) choose one;
+- a countdown bar shows the time left. **Hold B4 to ALLOW, DENY (B1) to refuse.**
+- a card request shows the shop's host in full, the card title and its last four digits, what will be typed
+  and "you type the CVV".
+
+After you allow, the **typing** screen ticks off each field ("values never shown"). Keep the browser window in
+front: if the focus moves, typing stops. **STOP** (B1) ends the fill. The **fill ended** screen lists what was
+typed and what was not, and closes after 8 s or with any button. Nothing from an ended fill is typed later.
+
+The device refuses on its own, and says so:
+
+- **BLOCKED**: the page looks like one of your services but the site is different ("looks like … but the site
+  is …"). Nothing is typed and there is no override.
+- **NO ENTRY / NO PROFILE**: no entry is bound to this site (an entry fills only the exact host of its URL; to
+  cover subdomains put `*.` before the host in its URL), or no identity profile of the requested kind exists.
+- **SIGN-IN MOVED** (`FLOW=ON` builds): a multi-page sign-in moved to another host; that host needs its own
+  confirmation.
+- **NEW PASSWORD** (`NEWPW=ON` builds): after a change-password fill the device asks whether the site accepted
+  the new password: **hold SAVE** (B4) keeps the new one, **NO** (B1) keeps the old one. This question has no
+  timeout.
+
+## 10. Pairing with the desktop app
+
+The encrypted link is set up once per computer (builds without `SECURE=OFF`). From the device side:
+
+1. Unlock the device and start pairing in the app's setup guide.
+2. The device shows "a computer wants an encrypted link. compare the code with its screen:" and a **six-digit
+   code** in large digits (two groups of three). The app shows a code too.
+3. **Same code: hold B4** (SAME). **Different code: press B1** (DIFFERENT), and do not pair. The request ends
+   by itself after 60 s.
+
+After that the computer is listed under menu → computers and reopens the encrypted link by itself after every
+unlock. Until the first pairing, fill screens say `link PLAIN`. Forgetting is done on the device (section 8.9).
+
+## 11. Restoring a backup
+
+Restoring is started from the desktop app on an unlocked device (after a wipe, create a new vault with SETUP
+first).
+
+1. The device asks **RESTORE ALL?** with the backup's date and entry count, and warns that it replaces all
+   entries here (and, with `CCID=ON`, deletes the smart-card key). Hold B4 to allow.
+2. If the device does not hold the key for this backup, it asks for the **six backup words**. Each word is
+   picked by narrowing the alphabetical word list: the screen splits the current range into four parts, each
+   showing its first and last word, and you press the button of the part that holds your word (about seven
+   presses per word). **Hold B1** undoes a step, **hold B2** cancels. Words already entered are not shown
+   again, only how many are done. If the words do not match, the device says "no match, try again".
+3. The key derivation takes a few seconds; then "backup restored · N entries".
+
+A restore is all or nothing: until it completes, the old entries stay in place.
+
+## 12. The USB drive
+
+While the vault is unlocked, the device also appears as a small USB drive (64 KB, with a `README.TXT`). It
+lives only in RAM: it is ejected and erased when the vault locks, and while the device is locked the computer
+sees a card reader without a card.
+
+## 13. Keyboard layout
+
+The device types as a standard USB keyboard and sends **US key codes**. The computer must use the **US (English)
+keyboard layout** while the device types, or characters come out wrong (for example `y` and `z` swapped on a
+German layout, or symbols changed). Add US as a second layout and switch to it, or keep it as the only layout.
+Characters a US keyboard cannot type are not typed.
+
+## 14. What the screen shows and never shows
+
+An e-paper keeps its last picture without power, so the firmware is careful about what it draws.
+
+**Shown on purpose:**
+
+- titles, user names, URLs and expiry dates of entries; addresses and contact data of identity profiles;
+- 2FA codes (they expire within seconds);
+- a password only while B2 is held on its entry, a new password on the generator screen, and the backup words
+  once during their setup; each is cleaned off the panel with a fast refresh when you let go or leave;
+- site QR codes (`scheme://host/path` only), for at most 120 s.
+
+**Never shown:**
+
+- the PIN or its symbols (only filled boxes);
+- the values typed during a fill ("values never shown");
+- a card number beyond its last four digits, and the CVV (it is not stored at all);
+- the birth date and ID number of an identity profile;
+- the backup words during a restore (only how many are done);
+- anything on the sleep screen, the idle screen or the lock screen beyond the time, the device fingerprint and
+  the computer's load.
+
+The idle screen hides an open entry or code after a few minutes, and locking redraws the whole panel. One limit
+remains: if the board loses power while a 2FA code or an open password is on the screen, it stays visible
+([SECURITY.md](SECURITY.md) §7, point 9).
+
+## 15. Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Lock screen shows `--:--` "clock not set", 2FA screens say "clock not set" | The clock was lost (the Nucleo has no backup battery, so a power loss resets it; Standby and resets keep it). Connect the desktop app on a computer with NTP time; it sets the clock. A large change asks "SET CLOCK?" on the device |
+| 2FA codes are rejected by a site | The device clock is off. Let the app set it again. The time zone setting only changes what the screens show |
+| Faint ghosts of earlier screens, grey areas | Normal for e-paper after many fast refreshes. Lock and unlock (locking does a full refresh), or set settings → full refresh to `normal` |
+| Red parts look dark or missing | Red appears only after a full refresh (about 21 s, the panel flashes); fast refreshes keep black and white only |
+| The board resets or the display stays blank after connecting the panel | The panel was hot-plugged and tripped the board's over-current protection. Unplug the board, connect the panel, then power the board |
+| The computer does not see the device | Use CN13 with a cable that carries data (CN1 is the debugger). Check the lock screen: `USB -` means no computer configured the device. If the device is asleep, press B4. On Linux the link port needs the `dialout` group ([INSTALL.md](INSTALL.md)). If USB on the computer stops responding after many re-plugs, restart the computer |
+| The app connects but cannot fill | Unlock the device; fills need an unlocked vault and, once a computer is paired, the encrypted link |
+| A request does not appear on the device | The device is on a screen that cannot be interrupted (PIN, typing, generator, settings, backup words). Return to the entry list and try again |
+| Typing produces wrong characters | Switch the computer to the US keyboard layout (section 13) |
+| "no computer · connect the USB cable (CN13)" when typing | Manual typing needs a computer on CN13 |
+| The USB drive is empty or missing | It exists only while the vault is unlocked and is erased on every lock |
+| Boot screen says `SELF-TEST FAILED` | The crypto self-tests failed and unlocking is blocked. Reset the board; if it persists, reflash the firmware |
+| The device locked by itself | Auto-lock, usb lock (the computer was unplugged or went to sleep) or a supply drop. Adjust auto-lock and usb lock in the settings |
