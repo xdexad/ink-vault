@@ -13,8 +13,8 @@ jobs:
     name: Host tests (firmware units, link library, app, mock e2e)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Dependencies
@@ -31,8 +31,8 @@ jobs:
     name: Fuzzers (ASan + UBSan, short run)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Dependencies
@@ -63,7 +63,7 @@ jobs:
           - name: demo, all options
             opts: "DEMO=1 CCID=ON FLOW=ON NEWPW=ON GAMES=ON"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: carlosperate/arm-none-eabi-gcc-action@v1
         with:
           release: "14.2.Rel1"
