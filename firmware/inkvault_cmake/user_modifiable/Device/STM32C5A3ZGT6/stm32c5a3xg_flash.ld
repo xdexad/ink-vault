@@ -25,7 +25,10 @@ STACK_SIZE = 0x2000;   /* InkVault: 8 KB (crypto, vault, console); was 0x400 */
 MEMORY
 {
   ROM (rx) : org = 0x8000000, len = 0x100000
-  RAM (xrw) : org = 0x20000000, len = 0x40000
+  /* SRAM1: data, bss, heap, stack. SRAM2: secrets only (.sram2), erased in
+   * hardware by a tamper detection and blocked until the flag is cleared. */
+  RAM (xrw) : org = 0x20000000, len = 0x20000
+  RAM2 (xrw) : org = 0x20020000, len = 0x20000
 }
 
 SECTIONS
@@ -170,6 +173,16 @@ SECTIONS
     _estack = .;
     __stack = .;
   } > RAM
+
+  .sram2 (NOLOAD) :
+  {
+    . = ALIGN(8);
+    __sram2_start__ = .;
+    *(.sram2);
+    *(.sram2*);
+    . = ALIGN(8);
+    __sram2_end__ = .;
+  } > RAM2
 
   /DISCARD/ :
   {

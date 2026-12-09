@@ -194,6 +194,19 @@ secret, because no link command returns one (§6.1). The device reports its opti
   one-time area. A violation is a fault, so it ends in the crash wipe above. Runtime only: the MPU
   resets with the chip and no option byte is touched (`mpu` on the console shows the regions).
   **[done]** Not done yet: separating privileged vault/crypto code from unprivileged UI and USB code.
+- **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),
+  RTC calendar overflow and faults of the cryptographic peripherals (SAES, AES, PKA, RNG), all in
+  confirmed mode. A detection erases the device secrets in hardware at once: the backup registers,
+  SRAM2, the instruction cache and the crypto peripheral state. The vault key and the RAM disk are kept
+  in SRAM2 for this reason (everything else, including the stack, is in SRAM1, so the firmware keeps
+  running while SRAM2 is blocked). The tamper interrupt then records the event, checks canary words to
+  confirm that the hardware erase happened, wipes the rest of SRAM like the crash wipe and resets; the
+  next start reports it (`tamp`). Tested on the board: a real RTC calendar overflow and a simulated
+  enclosure switch (the development board has no free tamper input; `tamp test ext` starts the same
+  hardware erase by software). Not enabled: the LSE monitor (PC13 transitions disturb the LSE on this
+  silicon, so it would fire without an attack) and the debug-access monitor (it does not fire at RDP 0;
+  the development board is flashed over SWD). Runtime only: the TAMP settings live in the RTC domain, no
+  option byte is touched. **[done]**
 - **Supply drop lock (PVD)**: the programmable voltage detector watches VDD. Below about 2.93 V (for
   example while the device is unplugged) the device locks within one main-loop pass: the vault key and
   every decrypted value are wiped and typing stops; nothing is written to flash at low voltage. The
@@ -332,8 +345,8 @@ the chip and could brick the only board we have.
   secrets.** The demo build (`DEMO=1`) has no USB console; the debugger's serial port keeps diagnostics
   (status, display and button timing) and, with `CCID=ON`, the smart-card key commands, which wait for
   a B4 hold on the device. No command there reads, types or changes a secret on its own. **[done]**
-- **No secure element**, no tamper detection, no battery: the device is powered and observed through
-  USB.
+- **No secure element**, no enclosure switch (the tamper input is simulated), no battery: the device is
+  powered and observed through USB. The internal tamper sources work (6.5).
 - **Keyboard layout**: the device sends US key codes; the host must use the US layout or a secret is
   typed wrong.
 

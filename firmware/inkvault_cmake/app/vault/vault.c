@@ -7,6 +7,7 @@
 #include "crypto.h"
 #include "main.h"
 #include "nvm.h"
+#include "secret_ram.h"
 #include "vlog.h"
 
 #define STATE_PAGES      2u                       /* bank-2 pages 0 and 1 */
@@ -38,7 +39,7 @@ static vault_state_t state = VAULT_NONE;
 static bool crypto_good;
 static state_rec_t cur;            /* latest valid record (no secrets in clear) */
 static uint32_t cur_page, cur_slot;
-static uint8_t vk[VAULT_KEY_LEN];  /* vault key, only while unlocked */
+static uint8_t vk[VAULT_KEY_LEN] SECRET_RAM;  /* vault key, only while unlocked */
 
 /* ------------------------------------------------------------------ */
 

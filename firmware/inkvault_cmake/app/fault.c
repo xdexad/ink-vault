@@ -6,6 +6,7 @@
 
 #include "console.h"
 #include "main.h"
+#include "tamp.h"
 
 #ifndef INKVAULT_DEV_COMMANDS
 #define INKVAULT_DEV_COMMANDS 0
@@ -40,7 +41,6 @@ static fault_record_t last;
 static bool have_last;
 
 void fault_capture(uint32_t ipsr, uint32_t exc_return, uint32_t sp) __attribute__((noreturn, used));
-static void fault_wipe_and_reset(void) __attribute__((naked, noreturn));
 
 /* ------------------------------------------------------------------ */
 /* The trap                                                            */
@@ -100,6 +100,7 @@ void fault_capture(uint32_t ipsr, uint32_t exc_return, uint32_t sp)
   RCC->APB3ENR |= RCC_APB3ENR_RTCAPBEN;
   (void)RCC->APB3ENR;
   PWR->RTCCR |= PWR_RTCCR_DRTCP;
+  tamp_note_from_fault();   /* a tamper flag blocks the backup registers and SRAM2 */
   TAMP->BKP25R = pc;
   TAMP->BKP26R = lr;
   TAMP->BKP27R = xpsr;
@@ -112,12 +113,12 @@ void fault_capture(uint32_t ipsr, uint32_t exc_return, uint32_t sp)
 
   RCC->AHB1ENR |= RCC_AHB1ENR_RAMCFGEN;
   (void)RCC->AHB1ENR;
-  fault_wipe_and_reset();
+  fault_wipe_reset();
 }
 
 /* Erase SRAM1 and SRAM2 with the RAMCFG hardware erase, then reset.
  * Registers only: the stack is erased under our feet. */
-static void fault_wipe_and_reset(void)
+void fault_wipe_reset(void)
 {
   __asm volatile(
     "movw  r0, #" RAMCFG_ADDR_LO "  \n"

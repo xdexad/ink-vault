@@ -10,6 +10,7 @@
 #include "main.h"
 #include "vault.h"
 #include "version.h"
+#include "secret_ram.h"
 
 #define SECTORS_PER_FAT 1u
 #define ROOT_SECTOR     3u
@@ -17,7 +18,7 @@
 #define FAT_DATE        ((uint16_t)(((2026u - 1980u) << 9) | (11u << 5) | 23u))
 #define FAT_TIME        ((uint16_t)(12u << 11))
 
-static uint8_t disk[RAMDISK_BLOCKS * MSC_BLOCK_SIZE] __attribute__((aligned(4)));
+static uint8_t disk[RAMDISK_BLOCKS * MSC_BLOCK_SIZE] SECRET_RAM;
 
 static const char readme[] =
   "InkVault drive\r\n"

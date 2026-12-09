@@ -34,6 +34,9 @@ typedef struct {
  * collects a record left by a fault before the last reset.
  * Returns true if there was one. */
 bool fault_init(void);
+/* Erase SRAM1 and SRAM2 in hardware (RAMCFG) and reset; registers only.
+ * The RAMCFG clock must be on. Also the tamper response. */
+void fault_wipe_reset(void) __attribute__((naked, noreturn));
 /* Record of the fault that caused the last reset, if any. */
 const fault_record_t *fault_last(void);
 void fault_forget(void);

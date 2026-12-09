@@ -53,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/fault.c
   app/mpu.c
   app/pvd.c
+  app/tamp.c
   app/console/cmd_device.c
   app/console/cmd_vault.c
   app/console/cmd_link.c

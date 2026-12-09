@@ -36,6 +36,7 @@
 #include "fault.h"
 #include "mpu.h"
 #include "pvd.h"
+#include "tamp.h"
 #include "leds.h"
 #include "link.h"
 #include "link_fill.h"
@@ -149,6 +150,7 @@ static const console_cmd_t commands[] = {
   { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
 #endif
   { "selftest", "crypto known-answer tests",                 cmd_selftest },
+  { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },
   { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
   { "mpu",   INKVAULT_DEV_COMMANDS ? "[test ramexec|nullwrite] memory protection regions" : "memory protection regions",
              cmd_mpu },
@@ -226,6 +228,11 @@ void app_run(void)
     console_puts("[fault] last reset: ");
     fault_print(fault_last());
   }
+  if (tamp_init()) {    /* before anything uses SRAM2 (vault key, RAM disk) */
+    console_puts("[tamp] last reset: ");
+    tamp_print(tamp_last());
+  }
+  console_puts("[tamp] tamper detection on: HSE clock, RTC overflow, crypto fault\n");
   mpu_init();           /* after fault_init: a violation is a MemManage fault -> fault trap */
   console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only\n",
                  (unsigned)MPU_REGIONS_USED);

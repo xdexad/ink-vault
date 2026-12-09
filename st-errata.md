@@ -164,6 +164,21 @@ also built with GCC 12.2 on ARM64 Linux), ST's OpenOCD fork with the `stm32c5x` 
   newlib `memcpy` emits for a 12-byte copy fault. Treat the whole signature area as word-access only.
 - Workaround in InkVault: read `UID_BASE` through a `const volatile uint32_t *` (`app/ccid/piv_port_fw.c`,
   `app/usb/usb_desc.c`), never memcpy / byte pointers.
+- Note (2026-12-09): RM0522 §6 (caution) requires the OTP / read-only / data areas to be non-cacheable
+  through the MPU; an MPU region that leaves 0x08FFF800 cacheable makes even the 32-bit read fault at boot.
+  InkVault's MPU now maps 0x08FFE000–0x08FFFFFF non-cacheable (`app/mpu.c`); the byte-read case was not
+  retested under that mapping.
+- Reported to ST: no
+
+## IV-ERR-014 — TAMP internal tamper 6 ("unexpected debug activation") does not fire on SWD access at RDP 0
+- Component / version: STM32C5A3ZGT6 rev Z silicon, TAMP; RM0522 rev 0.3 (table 401 "Unexpected debug
+  activation", table 5 "JTAG/SWD access")
+- Status: observed; probably by design (manuals of other STM32 families with the same TAMP describe this
+  source as "JTAG/SWD access when RDP > 0"), not stated in RM0522
+- Found: 2026-12-09, `tamp test debug` (ITAMP6E + ITAMP6IE set), then an OpenOCD SWD session reading flash
+  (`init`, `mdw 0x08000000 2`) while the firmware ran: no ITAMP6F, no interrupt.
+- Workaround: none needed; InkVault leaves ITAMP6 off on the development board (it is flashed over SWD).
+  On a final device with RDP the source should be re-tested before relying on it.
 - Reported to ST: no
 
 ## Not ST (kept here for reference)

@@ -3,6 +3,7 @@
 #include "cmds.h"
 #include "mpu.h"
 #include "pvd.h"
+#include "tamp.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -151,6 +152,43 @@ void cmd_selftest(int argc, char **argv)
   crypto_selftest(true);
   (void)otp_selftest(true);
   console_printf("(%lu ms)\n", (unsigned long)(HAL_GetTick() - t0));
+}
+
+/* tamp [clear|test ext|rtc|debug]: tamper detection state and the last event. */
+void cmd_tamp(int argc, char **argv)
+{
+  char names[96];
+  if (argc > 1 && strcmp(argv[1], "clear") == 0) {
+    tamp_forget();
+    console_puts("tamper record cleared\n");
+    return;
+  }
+#if INKVAULT_DEV_COMMANDS
+  if (argc > 2 && strcmp(argv[1], "test") == 0) {
+    if (strcmp(argv[2], "ext") == 0) {
+      console_puts("simulated tamper input: hardware erase of the device secrets, then wipe and reset ...\n");
+      HAL_Delay(20);
+      tamp_test_ext();
+    }
+    if (strcmp(argv[2], "rtc") == 0) {
+      console_puts(tamp_test_rtc_overflow()
+                   ? "clock set to 2099-12-31 23:59:58 UTC: the calendar overflows in 2 s (then 'time set')\n"
+                   : "could not set the clock\n");
+      return;
+    }
+    if (strcmp(argv[2], "debug") == 0) {
+      tamp_test_debug();
+      console_puts("debug-access tamper on until the next start\n");
+      return;
+    }
+    console_puts("usage: tamp test ext|rtc|debug\n");
+    return;
+  }
+#endif
+  console_printf("tamp     on: %s\n", tamp_source_names(tamp_enabled_sources(), names, sizeof(names)));
+  console_printf("flags    %s\n", tamp_source_names(tamp_status(), names, sizeof(names)));
+  console_puts("last     ");
+  tamp_print(tamp_last());
 }
 
 /* pvd [test]: supply monitor state; test = raise the interrupt by software (locks the vault). */
