@@ -1,0 +1,476 @@
+/* Console commands: clock, self-tests, and (development builds) button emulation, LEDs,
+ * DFU, cache, RNG, UI, standby, USB, typing, drive and keyboard settings. */
+#include "cmds.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "audit.h"
+#include "build_info.h"
+#include "autotype.h"
+#include "backup.h"
+#include "boot_dfu.h"
+#include "buttons.h"
+#include "console.h"
+#include "crypto.h"
+#include "display.h"
+#include "epd_ssd1680.h"
+#include "fault.h"
+#include "leds.h"
+#include "link.h"
+#include "link_fill.h"
+#include "link_pairs.h"
+#include "link_secure.h"
+#include "ecc_p256.h"
+#include "main.h"
+#include "mx_icache.h"
+#include "nvm.h"
+#include "ramdisk.h"
+#include "rtc_clock.h"
+#include "base32.h"
+#include "entries.h"
+#include "otp.h"
+#include "otp_entry.h"
+#include "power.h"
+#include "pwgen.h"
+#include "wordlist.h"
+#if INKVAULT_GAMES
+#include "tetris.h"
+#endif
+#include "usb.h"
+#include "settings.h"
+#include "ui.h"
+#include "vault.h"
+#include "version.h"
+#include "vlog.h"
+
+void print_time(void)
+{
+  rtc_datetime_t dt;
+  uint32_t unix_s;
+  uint16_t ms;
+  if (!rtc_clock_get_unix(&unix_s, &ms)) {
+    console_puts("time not set; usage: time set <unix> | time set YYYY-MM-DD HH:MM:SS\n");
+    return;
+  }
+  rtc_unix_to_datetime(unix_s, &dt);
+  console_printf("%04u-%02u-%02u %02u:%02u:%02u.%03u UTC  unix %lu\n", dt.year, dt.month, dt.day, dt.hour,
+                 dt.min, dt.sec, ms, (unsigned long)unix_s);
+}
+
+/* Parse "a<sep>b<sep>c" of decimal numbers (no sscanf: keeps flash small). */
+static bool parse_fields(const char *p, char sep, uint32_t out[3])
+{
+  for (int k = 0; k < 3; k++) {
+    char *end;
+    if (*p < '0' || *p > '9') {
+      return false;
+    }
+    out[k] = (uint32_t)strtoul(p, &end, 10);
+    if (*end != (k < 2 ? sep : '\0')) {
+      return false;
+    }
+    p = end + 1;
+  }
+  return true;
+}
+
+void cmd_time(int argc, char **argv)
+{
+#if !INKVAULT_DEV_COMMANDS
+  if (argc > 1) {                     /* demo build: read-only; set the clock with the companion (time sync) */
+    console_puts("time: read-only in the demo build (use: inkvault_link.py time sync)\n");
+    argc = 1;
+  }
+#endif
+  if (argc >= 3 && strcmp(argv[1], "set") == 0) {
+    uint32_t unix_s;
+    if (argc >= 4) {
+      uint32_t dv[3], tv[3];
+      if (!parse_fields(argv[2], '-', dv) || !parse_fields(argv[3], ':', tv)) {
+        console_puts("bad date/time\n");
+        return;
+      }
+      uint32_t y = dv[0], mo = dv[1], d = dv[2], h = tv[0], mi = tv[1], se = tv[2];
+      if (mo < 1u || mo > 12u || d < 1u || d > 31u || h > 23u || mi > 59u || se > 59u) {
+        console_puts("bad date/time\n");
+        return;
+      }
+      rtc_datetime_t dt = { (uint16_t)y, (uint8_t)mo, (uint8_t)d, (uint8_t)h, (uint8_t)mi, (uint8_t)se };
+      unix_s = rtc_datetime_to_unix(&dt);
+    } else {
+      unix_s = (uint32_t)strtoul(argv[2], NULL, 10);
+    }
+    if (!rtc_clock_set_unix(unix_s)) {
+      console_puts("time set failed (range 2000..2099)\n");
+      return;
+    }
+  } else if (argc > 1) {
+    console_puts("usage: time | time set <unix> | time set YYYY-MM-DD HH:MM:SS\n");
+    return;
+  }
+  print_time();
+}
+
+/* RAM-only AES-GCM stress: random key/nonce/length/data, encrypt + decrypt. */
+static void gcm_stress(uint32_t n)
+{
+  static uint8_t pt[2048], ct[2048], back[2048];
+  uint8_t key[32], nonce[12], aad[16], tag[16];
+  uint32_t enc_fail = 0, dec_fail = 0, mism = 0, t0 = HAL_GetTick();
+  for (uint32_t i = 0; i < n; i++) {
+    uint16_t len;
+    (void)crypto_random(&len, 2);
+    len = (uint16_t)(len % sizeof(pt));
+    (void)crypto_random(key, 32);
+    (void)crypto_random(nonce, 12);
+    (void)crypto_random(aad, 16);
+    (void)crypto_random(pt, len);
+    if (!crypto_gcm_encrypt(key, nonce, aad, 16, pt, ct, len, tag)) { enc_fail++; continue; }
+    if (!crypto_gcm_decrypt(key, nonce, aad, 16, ct, back, len, tag)) {
+      if (dec_fail++ < 5u) console_printf("  decrypt fail #%lu len %u (len%%16=%u)\n", (unsigned long)i, len, len % 16u);
+      continue;
+    }
+    if (memcmp(pt, back, len) != 0) mism++;
+  }
+  console_printf("gcm stress: %lu runs, encrypt fail %lu, decrypt fail %lu, mismatch %lu, %lu ms\n",
+                 (unsigned long)n, (unsigned long)enc_fail, (unsigned long)dec_fail, (unsigned long)mism,
+                 (unsigned long)(HAL_GetTick() - t0));
+}
+
+void cmd_selftest(int argc, char **argv)
+{
+  if (argc > 2 && strcmp(argv[1], "gcm") == 0) {
+    gcm_stress((uint32_t)atoi(argv[2]));
+    return;
+  }
+  uint32_t t0 = HAL_GetTick();
+  crypto_selftest(true);
+  (void)otp_selftest(true);
+  console_printf("(%lu ms)\n", (unsigned long)(HAL_GetTick() - t0));
+}
+
+#if INKVAULT_DEV_COMMANDS
+
+static int arg_button(int argc, char **argv, int idx)
+{
+  int b = (argc > idx) ? atoi(argv[idx]) : 0;
+  return (b >= 1 && b <= (int)BUTTON_COUNT) ? b : 0;
+}
+
+static void emu_result(bool ok)
+{
+  if (!ok) {
+    console_puts("emulation queue full, wait\n");
+  }
+}
+
+void cmd_press(int argc, char **argv)
+{
+  int b = arg_button(argc, argv, 1);
+  if (!b) {
+    console_puts("usage: press <1-4>\n");
+    return;
+  }
+  emu_result(buttons_emulate_click((uint8_t)b));
+}
+
+void cmd_long(int argc, char **argv)
+{
+  int b = arg_button(argc, argv, 1);
+  if (!b) {
+    console_puts("usage: long <1-4> [hold ms]\n");
+    return;
+  }
+  uint16_t hold = (argc > 2) ? (uint16_t)atoi(argv[2]) : 0u;
+  emu_result(buttons_emulate_long((uint8_t)b, hold));
+}
+
+void cmd_double(int argc, char **argv)
+{
+  int b = arg_button(argc, argv, 1);
+  if (!b) {
+    console_puts("usage: double <1-4>\n");
+    return;
+  }
+  emu_result(buttons_emulate_double((uint8_t)b));
+}
+
+void cmd_chord(int argc, char **argv)
+{
+  int a = arg_button(argc, argv, 1);
+  int b = arg_button(argc, argv, 2);
+  if (!a || !b || a == b) {
+    console_puts("usage: chord <1-4> <1-4> [hold ms]\n");
+    return;
+  }
+  uint16_t hold = (argc > 3) ? (uint16_t)atoi(argv[3]) : 0u;
+  emu_result(buttons_emulate_chord((uint8_t)a, (uint8_t)b, hold));
+}
+
+void cmd_led(int argc, char **argv)
+{
+  if (argc >= 3) {
+    int first = 0, last = (int)LED_COUNT - 1;
+    if (strcmp(argv[1], "red") == 0) {
+      last = 0;
+    } else if (strcmp(argv[1], "blue") == 0) {
+      first = 1;
+    } else if (strcmp(argv[1], "all") != 0) {
+      first = 1; last = 0;   /* invalid */
+    }
+    bool flash = (strcmp(argv[2], "flash") == 0);
+    led_mode_t m = flash ? LED_OFF : leds_mode_from_name(argv[2]);
+    if (first > last || m == LED_MODE_COUNT) {
+      console_puts("usage: led [red|blue|all off|on|slow|fast|beat|pulse|flash [n]]\n");
+      return;
+    }
+    for (int i = first; i <= last; i++) {
+      if (flash) {
+        leds_flash((led_id_t)i, (uint8_t)((argc > 3) ? atoi(argv[3]) : 1));
+      } else {
+        leds_set((led_id_t)i, m);
+      }
+    }
+  } else if (argc == 2) {
+    console_puts("usage: led [red|blue|all off|on|slow|fast|beat|pulse|flash [n]]\n");
+    return;
+  }
+  console_printf("red %s, blue %s\n", leds_mode_name(leds_get(LED_RED)), leds_mode_name(leds_get(LED_BLUE)));
+}
+
+void cmd_dfu(int argc, char **argv)
+{
+  boot_info_t b;
+  boot_get_info(&b);
+  console_printf("boot     BOOT_SEL %s, BOOT0 bit %u, RDP code 0x%02X, EMPTY %u -> USB DFU entry %s\n",
+                 b.boot_sel_pin ? "pin" : "option bit", b.boot0_bit, b.rdp_level, b.empty,
+                 boot_dfu_possible() ? "possible" : "NOT possible with these option bytes");
+  if (argc > 1 && strcmp(argv[1], "enter") == 0) {
+#if INKVAULT_DFU_ENTRY
+    console_puts("entering the ROM USB DFU bootloader (0483:df11); power cycle or 'go' to leave\n");
+    HAL_Delay(20);
+    boot_enter_dfu();
+    console_puts("DFU entry not possible\n");
+#else
+    console_puts("DFU entry not compiled in (INKVAULT_DFU_ENTRY = 0)\n");
+#endif
+  }
+}
+
+void cmd_icache(int argc, char **argv)
+{
+  hal_icache_handle_t *h = mx_icache_gethandle();
+  if (argc > 1 && strcmp(argv[1], "off") == 0) {
+    console_printf("icache stop: %s\n", HAL_ICACHE_Stop(h) == HAL_OK ? "ok" : "error");
+  } else if (argc > 1 && strcmp(argv[1], "on") == 0) {
+    console_printf("icache start: %s\n", HAL_ICACHE_Start(h, HAL_ICACHE_IT_NONE) == HAL_OK ? "ok" : "error");
+  }
+  console_printf("icache CR 0x%08lX SR 0x%08lX\n", (unsigned long)ICACHE->CR, (unsigned long)ICACHE->SR);
+}
+
+void cmd_rng(int argc, char **argv)
+{
+  uint8_t b[32];
+  int n = (argc > 1) ? atoi(argv[1]) : 16;
+  if (n < 1 || n > 32) n = 16;
+  if (!crypto_random(b, (size_t)n)) {
+    console_puts("rng error\n");
+    return;
+  }
+  for (int i = 0; i < n; i++) console_printf("%02x", b[i]);
+  console_puts("\n");
+}
+
+void cmd_ui(int argc, char **argv)
+{
+  const char *sub = (argc > 1) ? argv[1] : "";
+  if (strcmp(sub, "geek") == 0) ui_set_geek(true);
+  else if (strcmp(sub, "strict") == 0) ui_set_geek(false);
+  else if (strcmp(sub, "tz") == 0 && argc > 2) {
+    if (!ui_set_tz((int16_t)atoi(argv[2]))) console_puts("tz: -720..840 minutes, multiple of 15\n");
+  }
+  else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
+  else if (strcmp(sub, "leds") == 0 && argc > 2) ui_set_leds(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "sleep") == 0 && argc > 2) ui_set_sleep((uint16_t)atoi(argv[2]));
+  else if (strcmp(sub, "usblock") == 0 && argc > 2) ui_set_usb_lock(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "hostinfo") == 0 && argc > 2) ui_set_host_info(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "qr") == 0 && argc > 2) {        /* ui qr <id> = the entry's site as a QR code */
+    if (!ui_show_qr((uint16_t)atoi(argv[2]))) console_puts("locked, or the entry has no http(s) URL / too long\n");
+  }
+  else if (strcmp(sub, "host") == 0 && argc > 3) {     /* host status emulation: ui host <cpu> <ram> [code] */
+    ui_host_status((uint8_t)atoi(argv[2]), (uint8_t)atoi(argv[3]), argc > 4 ? (uint8_t)atoi(argv[4]) : 0u);
+  }
+  else if (strcmp(sub, "idle") == 0 && argc > 2) {
+    if (strcmp(argv[2], "now") == 0) ui_idle_now(); else ui_set_idle((uint16_t)atoi(argv[2]));
+  }
+  else if (strcmp(sub, "full") == 0 && argc > 2) {
+    uint8_t m = strcmp(argv[2], "normal") == 0 ? SETTINGS_FULL_NORMAL : strcmp(argv[2], "off") == 0 ? SETTINGS_FULL_OFF
+              : strcmp(argv[2], "rare") == 0 ? SETTINGS_FULL_RARE : 0xFFu;
+    if (!ui_set_full_refresh(m)) console_puts("ui full rare|normal|off\n");
+  }
+  else if (strcmp(sub, "lock") == 0) ui_lock();
+  else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
+  else if (strcmp(sub, "open") == 0 && argc > 2) {
+    if (!ui_open_entry((uint16_t)atoi(argv[2]))) console_puts("vault is locked\n");
+  }
+  else if (strcmp(sub, "anim") == 0) {
+    const char *op = argc > 2 ? argv[2] : "";
+    bool ok = true;
+    if (strcmp(op, "play") == 0) ok = ui_anim_play(argc > 3 ? (uint8_t)atoi(argv[3]) : 1u);
+    else if (strcmp(op, "hold") == 0 && argc > 3) ok = ui_anim_freeze(atoi(argv[3]));
+    else if (op[0] != '\0') { console_puts("usage: ui anim [play [loops] | hold <step>]\n"); return; }
+    if (!ok) console_puts("no animation on this screen (geek mode) or bad step\n");
+    ui_anim_status();
+    return;
+  }
+  else if (strcmp(sub, "grid") == 0) {
+    char g[17];
+    ui_debug_grid(g);
+    console_printf("grid %s\n", g[0] ? g : "-");
+    return;
+  }
+  else if (argc > 1) {
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    return;
+  }
+  console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "
+                 "usb lock %s, host info %s\n",
+                 ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
+                 ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
+                 ui_host_info() ? "on" : "off");
+  console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
+                 vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
+}
+
+void cmd_sleep(int argc, char **argv)
+{
+  if (argc > 1 && strcmp(argv[1], "now") == 0) {
+    if (vault_state() == VAULT_UNLOCKED) {
+      console_puts("lock the vault first ('ui lock')\n");
+      return;
+    }
+    console_puts("sleeping when the display is idle; press BTN4 (or reset) to wake\n");
+    ui_sleep_now();
+    return;
+  }
+  if (argc > 1) {
+    console_puts("usage: sleep [now]\n");
+    return;
+  }
+  console_printf("sleep    after %u s idle (0 = off), idle now %lu s, this start: %s\n",
+                 ui_sleep_timeout(), (unsigned long)(power_idle_ms() / 1000u),
+                 power_woke_from_standby() ? "wake-up from standby" : "reset / power-on");
+}
+
+void cmd_reset(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  console_puts("resetting...\n");
+  HAL_Delay(20);
+  NVIC_SystemReset();
+}
+
+void cmd_usb(int argc, char **argv)
+{
+  if (argc > 1 && strcmp(argv[1], "stop") == 0) {
+    usb_stop();
+  } else if (argc > 1 && strcmp(argv[1], "start") == 0) {
+    if (!usb_start()) console_puts("usb start failed\n");
+  } else if (argc > 1) {
+    console_puts("usage: usb [start|stop]\n");
+    return;
+  }
+  usb_stats_t u;
+  usb_get_stats(&u);
+  console_printf("usb      %s, %s, addr %u, config %u%s\n", u.started ? "started" : "stopped",
+                 usb_is_configured() ? "CONFIGURED" : "not configured", u.address, u.config,
+                 u.suspended ? ", suspended" : "");
+  console_printf("events   resets %lu, setups %lu, stalls %lu, suspends %lu\n", (unsigned long)u.resets,
+                 (unsigned long)u.setups, (unsigned long)u.stalls, (unsigned long)u.suspends);
+  uint8_t leds = usb_kbd_host_leds();
+  console_printf("kbd      host LEDs num %s caps %s scroll %s, char delay %u ms, %s, skipped %lu\n",
+                 (leds & USB_KBD_LED_NUM) ? "on" : "off", (leds & USB_KBD_LED_CAPS) ? "on" : "off",
+                 (leds & USB_KBD_LED_SCROLL) ? "on" : "off", usb_kbd_get_char_delay(),
+                 usb_kbd_busy() ? "typing" : "idle", (unsigned long)usb_kbd_skipped());
+  link_stats_t ls;
+  link_get_stats(&ls);
+  console_printf("link     companion port %s, frames ok %lu, bad %lu, overflow %lu, dropped %lu\n",
+                 usb_cdc_connected(USB_CDC_LINK) ? "open" : "closed", (unsigned long)ls.frames_ok,
+                 (unsigned long)ls.frames_bad, (unsigned long)ls.overflows,
+                 (unsigned long)usb_cdc_dropped(USB_CDC_LINK));
+  console_printf("console  USB console port %s, dropped %lu\n", usb_cdc_connected(USB_CDC_CONSOLE) ? "open" : "closed",
+                 (unsigned long)usb_cdc_dropped(USB_CDC_CONSOLE));
+}
+
+/* type <text>: the raw rest of the line; \n \t \\ escapes. */
+void cmd_type(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  char buf[96];
+  size_t n = 0;
+  for (const char *p = console_rest(); *p && n < sizeof(buf); p++) {
+    char c = *p;
+    if (c == '\\' && p[1] != '\0') {
+      p++;
+      c = (*p == 'n') ? '\n' : (*p == 't') ? '\t' : *p;
+    }
+    buf[n++] = c;
+  }
+  if (n == 0) {
+    console_puts("usage: type <text>   (\\n = Enter, \\t = Tab; host must use the US layout)\n");
+    return;
+  }
+  if (!usb_is_configured()) {
+    console_puts("usb not configured\n");
+    return;
+  }
+  size_t q = usb_kbd_type(buf, n);
+  memset(buf, 0, sizeof(buf));
+  console_printf("typing %u of %u chars\n", (unsigned)q, (unsigned)n);
+}
+
+void cmd_msc(int argc, char **argv)
+{
+  const char *sub = (argc > 1) ? argv[1] : "";
+  if (strcmp(sub, "ro") == 0) {
+    usb_msc_set_write_protect(true);
+  } else if (strcmp(sub, "rw") == 0) {
+    usb_msc_set_write_protect(false);
+  } else if (strcmp(sub, "eject") == 0) {
+    ramdisk_hide();
+  } else if (strcmp(sub, "insert") == 0) {
+    if (!ramdisk_show()) console_puts("vault is locked: the drive appears only while unlocked\n");
+  } else if (argc > 1) {
+    console_puts("usage: msc [ro|rw|eject|insert]\n");
+    return;
+  }
+  msc_stats_t m;
+  usb_msc_get_stats(&m);
+  console_printf("msc      medium %s (%s), %s, RAM disk %u KB; commands %lu, read %lu, written %lu blocks, errors %lu, last op 0x%02X\n",
+                 usb_msc_present() ? "present" : "ejected", ramdisk_gate_state(), usb_msc_write_protected() ? "read-only" : "WRITABLE",
+                 (unsigned)(RAMDISK_BLOCKS / 2u), (unsigned long)m.commands, (unsigned long)m.blocks_read,
+                 (unsigned long)m.blocks_written, (unsigned long)m.errors, m.last_opcode);
+}
+
+void cmd_kbd(int argc, char **argv)
+{
+  if (argc > 2 && strcmp(argv[1], "delay") == 0) {
+    usb_kbd_set_char_delay((uint16_t)atoi(argv[2]));
+  } else if (argc > 2 && strcmp(argv[1], "settle") == 0) {
+    usb_kbd_set_mod_settle((uint16_t)atoi(argv[2]));
+  } else if (argc > 2 && strcmp(argv[1], "gap") == 0) {
+    usb_kbd_set_report_gap((uint16_t)atoi(argv[2]));
+  } else if (argc > 1 && strcmp(argv[1], "abort") == 0) {
+    usb_kbd_abort();
+  } else if (argc > 1) {
+    console_puts("usage: kbd [delay <ms>|gap <ms>|settle <ms>|abort]\n");
+    return;
+  }
+  console_printf("kbd char delay %u ms, report gap %u ms, modifier settle %u ms, %s\n",
+                 usb_kbd_get_char_delay(), usb_kbd_get_report_gap(), usb_kbd_get_mod_settle(),
+                 usb_kbd_busy() ? "typing" : "idle");
+}
+
+#endif /* INKVAULT_DEV_COMMANDS */

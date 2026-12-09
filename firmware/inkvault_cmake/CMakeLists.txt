@@ -51,6 +51,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ramdisk.c
   app/power.c
   app/fault.c
+  app/console/cmd_device.c
+  app/console/cmd_vault.c
+  app/console/cmd_link.c
   app/rtc_clock.c
   app/settings.c
   app/storage/crc32.c
@@ -99,6 +102,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   app/otp
   app/gen
   app/ui
+  app/console
   app/third_party/qrcodegen
 )
 # Nayuki qrcodegen (MIT, unmodified upstream file): its internal asserts are off in the firmware

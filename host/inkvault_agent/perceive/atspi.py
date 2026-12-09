@@ -156,7 +156,10 @@ class AtspiNode:
 # ----------------------------------------------------------------------------------------
 
 def _desktop_frames():
-    import pyatspi
+    try:
+        import pyatspi
+    except ImportError:              # no accessibility stack (headless, CI): no windows to choose from
+        return
     desktop = pyatspi.Registry.getDesktop(0)
     for app in desktop:
         if app is None:
