@@ -132,7 +132,8 @@ CAPTCHAs, push approvals, 3-D Secure and system password prompts are left to you
 - The device decides where a secret may be typed, and nothing is typed without a button press on the
   device.
 - Secrets are wiped from the screen and memory when the vault locks; a firmware crash erases all RAM in
-  hardware before the chip restarts.
+  hardware before the chip restarts. The memory protection unit keeps code read-only and RAM
+  non-executable.
 - What it does **not** protect against: a compromised computer sees the typed keystrokes, and a
   development board has no readout protection. Details in [docs/SECURITY.md](docs/SECURITY.md).
 

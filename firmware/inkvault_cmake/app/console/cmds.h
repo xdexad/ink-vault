@@ -8,6 +8,8 @@
 void print_time(void);
 void cmd_time(int argc, char **argv);
 void cmd_selftest(int argc, char **argv);
+void cmd_mpu(int argc, char **argv);
+void cmd_pvd(int argc, char **argv);
 
 #if INKVAULT_DEV_COMMANDS
 void cmd_press(int argc, char **argv);

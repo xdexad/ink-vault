@@ -476,7 +476,8 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
    can use, and it is replaced by the next PAIR_RESUME or PAIR_COMMIT until its first authentic frame, so a
    stranger cannot lock out the paired computer.
 8. **Forget.** The device menu "computers" lists the paired computers (short id and pairing date); holding
-   FORGET (B4) erases all of them and ends the current session. Console: `pair` (state and list),
+   FORGET (B4) erases all of them and ends the current session; plain vault / fill commands stay refused
+   until the next restart (a pairing happened since boot). Console: `pair` (state and list),
    `pair forget`. The host library drops a stored key the device answers 10 to.
 9. Host library (`Device`): `pair()` stores the key, `resume()` uses it; any request refused with 17, or a
    SECURE frame answered 9 (session ended), resumes once with the stored key and is sent again (the device
@@ -595,7 +596,7 @@ absolute-pointer HID interface, allowed only inside an allowed fill before its F
 - Demo build (`DEMO=1 firmware/tools/build_flash.sh`): no USB debug console interface (only HID,
   the companion CDC, MSC and, with `CCID=ON`, the smart-card reader; `USB_BCD_DEVICE` 0x0052, or 0x0054 with
   CCID), the ST-LINK UART console keeps only `help`, `info`, `btn`, `time` (read-only), `epd`, `selftest`,
-  `fault` (show or clear the last crash record) (plus `ccid` with `CCID=ON` and `tetris` with `GAMES=ON`);
+  `fault` (show or clear the last crash record), `mpu` (memory protection regions), `pvd` (supply monitor) (plus `ccid` with `CCID=ON` and `tetris` with `GAMES=ON`);
   GET_INFO name "InkVault demo". Development
   builds keep both consoles: they can emulate buttons and must never be used as the demo.
 - Backups (v3) are encrypted on the device with a key from six words that only the device and the

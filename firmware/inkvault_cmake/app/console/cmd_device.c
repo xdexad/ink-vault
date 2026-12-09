@@ -1,6 +1,8 @@
 /* Console commands: clock, self-tests, and (development builds) button emulation, LEDs,
  * DFU, cache, RNG, UI, standby, USB, typing, drive and keyboard settings. */
 #include "cmds.h"
+#include "mpu.h"
+#include "pvd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,6 +151,60 @@ void cmd_selftest(int argc, char **argv)
   crypto_selftest(true);
   (void)otp_selftest(true);
   console_printf("(%lu ms)\n", (unsigned long)(HAL_GetTick() - t0));
+}
+
+/* pvd [test]: supply monitor state; test = raise the interrupt by software (locks the vault). */
+void cmd_pvd(int argc, char **argv)
+{
+#if INKVAULT_DEV_COMMANDS
+  if (argc > 1 && strcmp(argv[1], "test") == 0) {
+    console_puts("simulating a supply drop ...\n");
+    pvd_simulate();
+    return;
+  }
+#else
+  (void)argc; (void)argv;
+#endif
+  console_printf("pvd      %s, VDD %s the threshold (about 2.93 V falling)\n",
+                 pvd_enabled() ? "on" : "OFF", pvd_low() ? "BELOW" : "above");
+  uint32_t last = pvd_last_ms();
+  if (pvd_events() == 0u) console_puts("drops    none since start\n");
+  else console_printf("drops    %lu since start, last at uptime %lu ms\n",
+                      (unsigned long)pvd_events(), (unsigned long)last);
+}
+
+/* mpu [test ramexec|nullwrite]: the regions; test = provoke a violation (the fault trap wipes
+ * SRAM and resets, 'fault' shows the record). Never a write to flash, OTP or option bytes. */
+void cmd_mpu(int argc, char **argv)
+{
+  char line[64];
+#if INKVAULT_DEV_COMMANDS
+  if (argc > 2 && strcmp(argv[1], "test") == 0) {
+    if (strcmp(argv[2], "ramexec") == 0) {
+      static uint16_t ram_code[2] = { 0x4770u, 0x4770u };   /* bx lr */
+      console_puts("calling code in SRAM (expect MemManage) ...\n");
+      HAL_Delay(20);
+      void (*fn)(void) = (void (*)(void))((uintptr_t)ram_code | 1u);
+      fn();
+      console_puts("returned: SRAM is executable (MPU off?)\n");
+      return;
+    }
+    if (strcmp(argv[2], "nullwrite") == 0) {
+      console_puts("writing through a NULL pointer (expect MemManage) ...\n");
+      HAL_Delay(20);
+      volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)mpu_null_addr();
+      *p = 0u;
+      console_puts("returned: the write was not blocked (MPU off?)\n");
+      return;
+    }
+    console_puts("usage: mpu [test ramexec|nullwrite]\n");
+    return;
+  }
+#else
+  (void)argc; (void)argv;
+#endif
+  console_printf("mpu      %s\n", mpu_enabled() ? "on (privileged default map for the rest)" : "OFF");
+  for (uint32_t n = 0; mpu_region_str(n, line, sizeof(line)); n++) console_printf("  %s\n", line);
 }
 
 #if INKVAULT_DEV_COMMANDS

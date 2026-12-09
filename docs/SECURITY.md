@@ -188,6 +188,18 @@ secret, because no link command returns one (§6.1). The device reports its opti
   and resets. A firmware bug therefore cannot leave the vault key or a decrypted entry in RAM for a
   debugger or a warm reset to find. The record is shown on the console at the next start (`fault`,
   `info`). **[done]**
+- **Memory protection (MPU)**: the firmware image is read-only, SRAM and the vault flash are never
+  executed, the OTP / device-information area is read-only and writes or calls through a NULL pointer
+  fault. An overflow that writes code into RAM cannot run it, and a stray write can never program the
+  one-time area. A violation is a fault, so it ends in the crash wipe above. Runtime only: the MPU
+  resets with the chip and no option byte is touched (`mpu` on the console shows the regions).
+  **[done]** Not done yet: separating privileged vault/crypto code from unprivileged UI and USB code.
+- **Supply drop lock (PVD)**: the programmable voltage detector watches VDD. Below about 2.93 V (for
+  example while the device is unplugged) the device locks within one main-loop pass: the vault key and
+  every decrypted value are wiped and typing stops; nothing is written to flash at low voltage. The
+  lock screen is requested too, but an e-paper refresh takes longer than the supply lasts after an
+  unplug, so a secret shown at that moment can stay on the panel (item 9 in section 7). Runtime only; `pvd` on the
+  console shows the state, `pvd test` in development builds simulates a drop. **[done]**
 
 ### 6.6 Untrusted AI (prompt injection)
 
@@ -294,8 +306,9 @@ We want these to be clear, because a password manager that over-promises is dang
 9. **What stays on the e-paper.** An e-paper keeps its last picture without power. The device never
    leaves a password, card number or backup word on the screen on purpose, but a 2FA code or an entry
    you opened stays visible if the board loses power at that moment.
-10. **Side channels and lab attacks** on the chip (power analysis, fault injection, decapping), and no
-   brown-out handling: the vault key is wiped on lock and on power loss (RAM), not on a voltage drop.
+10. **Side channels and lab attacks** on the chip (power analysis, fault injection, decapping). A
+   supply drop below about 2.93 V locks the device (6.5), but a short glitch below the detector's
+   reaction time is not caught.
 11. **Supply chain** of the board, the toolchain and the host software.
 
 ## 8. Limits of the development board (prototype)

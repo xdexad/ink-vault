@@ -34,6 +34,8 @@
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "fault.h"
+#include "mpu.h"
+#include "pvd.h"
 #include "leds.h"
 #include "link.h"
 #include "link_fill.h"
@@ -147,6 +149,9 @@ static const console_cmd_t commands[] = {
   { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
 #endif
   { "selftest", "crypto known-answer tests",                 cmd_selftest },
+  { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
+  { "mpu",   INKVAULT_DEV_COMMANDS ? "[test ramexec|nullwrite] memory protection regions" : "memory protection regions",
+             cmd_mpu },
   { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
                                    : "[clear] last fault, stack use", fault_cmd },
 #if INKVAULT_DEV_COMMANDS   /* development only: emulate buttons, read/type secrets, change the vault; never in the demo build */
@@ -221,6 +226,11 @@ void app_run(void)
     console_puts("[fault] last reset: ");
     fault_print(fault_last());
   }
+  mpu_init();           /* after fault_init: a violation is a MemManage fault -> fault trap */
+  console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only\n",
+                 (unsigned)MPU_REGIONS_USED);
+  pvd_init();
+  console_printf("[pvd] supply monitor on (lock below 2.9 V), VDD %s\n", pvd_low() ? "LOW" : "ok");
 
   /* Crypto known-answer tests: a failure will block unlock. */
   st.crypto_ok = crypto_selftest(false) && otp_selftest(false);
@@ -251,6 +261,10 @@ void app_run(void)
   console_puts("> ");
   for (;;) {
     uint32_t t0 = DWT->CYCCNT;
+    if (pvd_poll()) {
+      ui_lock_power();
+      console_puts("\n[pvd] supply below 2.9 V: locked\n");
+    }
     buttons_poll();
     handle_buttons();
     console_poll();

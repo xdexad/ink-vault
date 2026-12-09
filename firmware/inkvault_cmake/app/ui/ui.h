@@ -43,6 +43,8 @@ bool ui_show_qr(uint16_t id);             /* the entry's site URL as a QR code (
 bool ui_host_numbers(uint8_t *cpu, uint8_t *ram);   /* fresh host CPU / RAM for the list status bar */
 /* Lock now (wipes the key, shows the lock screen). */
 void ui_lock(void);
+/* Lock on a supply drop: as ui_lock(), but nothing is written to flash. */
+void ui_lock_power(void);
 /* Name of the current screen (console). */
 const char *ui_screen_name(void);
 /* Open an entry by id (unlocked only; FULL refresh). */

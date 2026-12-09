@@ -584,7 +584,7 @@ static ui_screen_t home(void)
   return vault_state() == VAULT_NONE ? UI_NOVAULT : UI_LOCK;
 }
 
-void ui_lock(void)
+static void lock_all(bool commit_settings)
 {
   hs.code = 0;                 /* notices end with the session */
   hs.have = false;
@@ -592,7 +592,7 @@ void ui_lock(void)
 #if INKVAULT_GAMES
   tetris_stop();
 #endif
-  ui_settings_commit(true);  /* pending changes from the settings screen */
+  if (commit_settings) ui_settings_commit(true);  /* pending changes from the settings screen */
   vault_lock();
   usb_kbd_abort();           /* nothing more is typed after a lock ... */
   link_fill_cancel();        /* ... and an active fill ends now (its value is wiped), not at the next poll */
@@ -601,6 +601,17 @@ void ui_lock(void)
   ui_backup_wipe();
   ui_pin_cancel();
   ui_go(home(), true);       /* FULL: clears ghosts of secrets */
+}
+
+void ui_lock(void)
+{
+  lock_all(true);
+}
+
+/* Supply drop: the same lock, without a flash write (pending settings are dropped). */
+void ui_lock_power(void)
+{
+  lock_all(false);
 }
 
 static void unlock_flow(ui_screen_t after)
