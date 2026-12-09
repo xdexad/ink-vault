@@ -2,6 +2,7 @@
  * DFU, cache, RNG, UI, standby, USB, typing, drive and keyboard settings. */
 #include "cmds.h"
 #include "mpu.h"
+#include "sandbox.h"
 #include "pvd.h"
 #include "tamp.h"
 
@@ -79,6 +80,28 @@ static bool parse_fields(const char *p, char sep, uint32_t out[3])
   return true;
 }
 
+/* "-12.5" -> -1250 (hundredths); at most two decimals. */
+static bool parse_centi(const char *t, int32_t *out)
+{
+  bool neg = false;
+  int32_t v = 0, frac = 0, fd = 0;
+  if (*t == '-' || *t == '+') neg = (*t++ == '-');
+  if (*t < '0' || *t > '9') return false;
+  while (*t >= '0' && *t <= '9') {
+    v = v * 10 + (*t++ - '0');
+    if (v > 100000) return false;
+  }
+  if (*t == '.') {
+    t++;
+    while (*t >= '0' && *t <= '9' && fd < 2) { frac = frac * 10 + (*t++ - '0'); fd++; }
+    while (*t >= '0' && *t <= '9') t++;
+  }
+  if (*t != '\0') return false;
+  if (fd == 1) frac *= 10;
+  *out = (v * 100 + frac) * (neg ? -1 : 1);
+  return true;
+}
+
 void cmd_time(int argc, char **argv)
 {
 #if !INKVAULT_DEV_COMMANDS
@@ -109,8 +132,21 @@ void cmd_time(int argc, char **argv)
       console_puts("time set failed (range 2000..2099)\n");
       return;
     }
+  } else if (argc >= 2 && strcmp(argv[1], "cal") == 0) {
+    if (argc >= 3) {
+      int32_t v;
+      if (!parse_centi(argv[2], &v) || !rtc_clock_cal_set(v)) {
+        console_puts("bad calibration (ppm, -487.00 .. +488.28, e.g. 'time cal -12.5')\n");
+        return;
+      }
+    }
+    int32_t c = rtc_clock_cal_get();
+    int32_t a = c < 0 ? -c : c;
+    console_printf("cal      %s%ld.%02ld ppm (%s; rtc_cal.py measures the drift)\n", c < 0 ? "-" : "+",
+                   (long)(a / 100), (long)(a % 100), c == 0 ? "not calibrated" : "smooth calibration");
+    return;
   } else if (argc > 1) {
-    console_puts("usage: time | time set <unix> | time set YYYY-MM-DD HH:MM:SS\n");
+    console_puts("usage: time | time set <unix> | time set YYYY-MM-DD HH:MM:SS | time cal [<ppm>]\n");
     return;
   }
   print_time();
@@ -142,8 +178,36 @@ static void gcm_stress(uint32_t n)
                  (unsigned long)(HAL_GetTick() - t0));
 }
 
+/* Speed of the crypto primitives on 1 KB (DWT cycle counter): average per call. */
+static void crypto_bench(void)
+{
+  static uint8_t buf[1024], out[1024];
+  uint8_t key[32] = { 1 }, nonce[12] = { 2 }, tag[16], h[32];
+  const uint32_t n = 32u, mhz = SystemCoreClock / 1000000u;
+  uint32_t c0 = DWT->CYCCNT;
+  for (uint32_t i = 0; i < n; i++) (void)crypto_gcm_encrypt(key, nonce, NULL, 0, buf, out, sizeof(buf), tag);
+  uint32_t enc = (DWT->CYCCNT - c0) / n / mhz;
+  c0 = DWT->CYCCNT;
+  for (uint32_t i = 0; i < n; i++) (void)crypto_gcm_decrypt(key, nonce, NULL, 0, out, buf, sizeof(buf), tag);
+  uint32_t dec = (DWT->CYCCNT - c0) / n / mhz;
+  c0 = DWT->CYCCNT;
+  for (uint32_t i = 0; i < n; i++) (void)crypto_random(buf, sizeof(buf));
+  uint32_t rng = (DWT->CYCCNT - c0) / n / mhz;
+  c0 = DWT->CYCCNT;
+  for (uint32_t i = 0; i < n; i++) (void)crypto_sha256(buf, sizeof(buf), h);
+  uint32_t sha = (DWT->CYCCNT - c0) / n / mhz;
+  crypto_wipe(buf, sizeof(buf));
+  crypto_wipe(out, sizeof(out));
+  console_printf("bench    1 KB: AES-256-GCM encrypt %lu us, decrypt %lu us, RNG %lu us, SHA-256 %lu us\n",
+                 (unsigned long)enc, (unsigned long)dec, (unsigned long)rng, (unsigned long)sha);
+}
+
 void cmd_selftest(int argc, char **argv)
 {
+  if (argc > 1 && strcmp(argv[1], "bench") == 0) {
+    crypto_bench();
+    return;
+  }
   if (argc > 2 && strcmp(argv[1], "gcm") == 0) {
     gcm_stress((uint32_t)atoi(argv[2]));
     return;
@@ -167,7 +231,7 @@ void cmd_tamp(int argc, char **argv)
   if (argc > 2 && strcmp(argv[1], "test") == 0) {
     if (strcmp(argv[2], "ext") == 0) {
       console_puts("simulated tamper input: hardware erase of the device secrets, then wipe and reset ...\n");
-      HAL_Delay(20);
+      console_flush();
       tamp_test_ext();
     }
     if (strcmp(argv[2], "rtc") == 0) {
@@ -213,6 +277,34 @@ void cmd_pvd(int argc, char **argv)
 
 /* mpu [test ramexec|nullwrite]: the regions; test = provoke a violation (the fault trap wipes
  * SRAM and resets, 'fault' shows the record). Never a write to flash, OTP or option bytes. */
+#if INKVAULT_DEV_COMMANDS
+/* Sandboxed test bodies (unprivileged): each must fault. */
+static uint32_t sbx_read_secret(void *arg)
+{
+  (void)arg;
+  return *(volatile uint32_t *)SRAM2_BASE;           /* vault key area */
+}
+
+static uint32_t sbx_peripheral(void *arg)
+{
+  (void)arg;
+  return USART2->ISR;                                /* any peripheral */
+}
+
+static uint32_t sbx_svc(void *arg)
+{
+  (void)arg;
+  __asm volatile("svc #0x5B");                       /* privilege back from the wrong place */
+  return 0;
+}
+
+static uint32_t sbx_ok(void *arg)
+{
+  uint32_t *w = (uint32_t *)arg;
+  return w[0] + w[1];                                /* own arena: allowed */
+}
+#endif
+
 void cmd_mpu(int argc, char **argv)
 {
   char line[64];
@@ -221,21 +313,36 @@ void cmd_mpu(int argc, char **argv)
     if (strcmp(argv[2], "ramexec") == 0) {
       static uint16_t ram_code[2] = { 0x4770u, 0x4770u };   /* bx lr */
       console_puts("calling code in SRAM (expect MemManage) ...\n");
-      HAL_Delay(20);
+      console_flush();
       void (*fn)(void) = (void (*)(void))((uintptr_t)ram_code | 1u);
       fn();
       console_puts("returned: SRAM is executable (MPU off?)\n");
       return;
     }
+    if (strcmp(argv[2], "sandbox") == 0) {
+      uint32_t *w = (uint32_t *)sandbox_data();
+      w[0] = 40u;
+      w[1] = 2u;
+      console_printf("sandboxed add in its own arena: %lu (expect 42)\n", (unsigned long)sandbox_call(sbx_ok, w));
+      const char *what = argc > 3 ? argv[3] : "";
+      sandbox_fn_t fn = strcmp(what, "secret") == 0 ? sbx_read_secret
+                      : strcmp(what, "periph") == 0 ? sbx_peripheral : strcmp(what, "svc") == 0 ? sbx_svc : NULL;
+      if (fn == NULL) return;
+      console_printf("sandboxed %s access (expect a fault) ...\n", what);
+      console_flush();
+      (void)sandbox_call(fn, w);
+      console_puts("returned: not blocked\n");
+      return;
+    }
     if (strcmp(argv[2], "nullwrite") == 0) {
       console_puts("writing through a NULL pointer (expect MemManage) ...\n");
-      HAL_Delay(20);
+      console_flush();
       volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)mpu_null_addr();
       *p = 0u;
       console_puts("returned: the write was not blocked (MPU off?)\n");
       return;
     }
-    console_puts("usage: mpu [test ramexec|nullwrite]\n");
+    console_puts("usage: mpu [test ramexec|nullwrite|sandbox [secret|periph|svc]]\n");
     return;
   }
 #else
@@ -243,6 +350,7 @@ void cmd_mpu(int argc, char **argv)
 #endif
   console_printf("mpu      %s\n", mpu_enabled() ? "on (privileged default map for the rest)" : "OFF");
   for (uint32_t n = 0; mpu_region_str(n, line, sizeof(line)); n++) console_printf("  %s\n", line);
+  console_printf("sandbox  %lu unprivileged calls (link frame decoding)\n", (unsigned long)sandbox_calls());
 }
 
 #if INKVAULT_DEV_COMMANDS
@@ -344,7 +452,7 @@ void cmd_dfu(int argc, char **argv)
   if (argc > 1 && strcmp(argv[1], "enter") == 0) {
 #if INKVAULT_DFU_ENTRY
     console_puts("entering the ROM USB DFU bootloader (0483:df11); power cycle or 'go' to leave\n");
-    HAL_Delay(20);
+    console_flush();
     boot_enter_dfu();
     console_puts("DFU entry not possible\n");
 #else
@@ -440,29 +548,44 @@ void cmd_ui(int argc, char **argv)
 
 void cmd_sleep(int argc, char **argv)
 {
-  if (argc > 1 && strcmp(argv[1], "now") == 0) {
+  uint32_t wake_s = 0;
+  if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '9') {    /* sleep <seconds>: RTC timer wakes */
+    wake_s = (uint32_t)strtoul(argv[1], NULL, 10);
+    if (wake_s < 2u || wake_s > 65536u) {
+      console_puts("usage: sleep <2..65536 seconds>\n");
+      return;
+    }
+  }
+  if (wake_s != 0u || (argc > 1 && strcmp(argv[1], "now") == 0)) {
     if (vault_state() == VAULT_UNLOCKED) {
       console_puts("lock the vault first ('ui lock')\n");
       return;
     }
-    console_puts("sleeping when the display is idle; press BTN4 (or reset) to wake\n");
-    ui_sleep_now();
+    if (wake_s != 0u) {
+      console_printf("sleeping when the display is idle; the RTC wakes the device %lu s later (or BTN4)\n",
+                     (unsigned long)wake_s);
+      ui_sleep_now_wake(wake_s);
+    } else {
+      console_puts("sleeping when the display is idle; press BTN4 (or reset) to wake\n");
+      ui_sleep_now();
+    }
     return;
   }
   if (argc > 1) {
-    console_puts("usage: sleep [now]\n");
+    console_puts("usage: sleep [now | <seconds>]\n");
     return;
   }
   console_printf("sleep    after %u s idle (0 = off), idle now %lu s, this start: %s\n",
                  ui_sleep_timeout(), (unsigned long)(power_idle_ms() / 1000u),
-                 power_woke_from_standby() ? "wake-up from standby" : "reset / power-on");
+                 !power_woke_from_standby() ? "reset / power-on"
+                 : rtc_clock_woke_by_timer() ? "wake-up from standby (RTC timer)" : "wake-up from standby");
 }
 
 void cmd_reset(int argc, char **argv)
 {
   (void)argc; (void)argv;
   console_puts("resetting...\n");
-  HAL_Delay(20);
+  console_flush();
   NVIC_SystemReset();
 }
 

@@ -20,6 +20,10 @@ void console_init(const console_cmd_t *cmds, uint32_t count);
 void console_poll(void);
 
 void console_putc(char c);
+/* Wait until all buffered output has left the UART (before a reset or Standby). */
+void console_flush(void);
+/* Bytes that were sent by polling because the output ring was full. */
+uint32_t console_tx_waits(void);
 void console_puts(const char *s);
 void console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void console_print_help(void);

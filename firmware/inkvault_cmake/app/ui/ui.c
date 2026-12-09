@@ -806,8 +806,17 @@ void ui_set_idle(uint16_t seconds)
   (void)ui_settings_commit(true);
 }
 
+static uint32_t standby_wake_s;   /* != 0: the RTC wakes the device this long after Standby begins */
+
+void ui_sleep_now_wake(uint32_t seconds)
+{
+  standby_wake_s = seconds;
+  ui_sleep_now();
+}
+
 static void enter_standby(void)
 {
+  if (standby_wake_s != 0u) (void)rtc_clock_wakeup_after(standby_wake_s);
   console_printf("[power] standby (sleep screen refreshed in %lu ms), BTN4 wakes\n",
                  (unsigned long)epd_last_refresh_ms());
   usb_stop();                               /* clean detach from the host */
@@ -815,7 +824,8 @@ static void enter_standby(void)
   leds_set(LED_RED, LED_OFF);
   leds_set(LED_BLUE, LED_OFF);
   leds_poll();
-  HAL_Delay(30);                            /* UART drains, USB detach seen by the host */
+  console_flush();
+  HAL_Delay(30);                            /* USB detach seen by the host */
   power_enter_standby();
 }
 
@@ -870,8 +880,12 @@ void ui_tick(void)
 #if INKVAULT_GAMES
   tetris_tick();
 #endif
+  static bool was_unlocked;
+  bool unlocked = (vault_state() == VAULT_UNLOCKED);
+  if (unlocked && !was_unlocked) u.last_input_ms = now;   /* the auto-lock time counts from the unlock */
+  was_unlocked = unlocked;
   uint32_t autolock_s = settings_autolock_s[u.set.autolock];
-  if (vault_state() == VAULT_UNLOCKED && autolock_s != 0u &&
+  if (unlocked && autolock_s != 0u &&
       (now - u.last_input_ms) > autolock_s * 1000u && !usb_kbd_busy()) {
     ui_lock();
   }

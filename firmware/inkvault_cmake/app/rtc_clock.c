@@ -73,6 +73,19 @@ static void enable_bypass_shadow(void)
   (void)HAL_RTC_EnableWriteProtection();
 }
 
+static bool timer_woke;
+
+/* A wake-up timer armed before Standby is periodic: stop it at the next start. */
+static void wakeup_timer_stop(void)
+{
+  if ((RTC->CR & RTC_CR_WUTE) == 0u) return;
+  timer_woke = (RTC->SR & RTC_SR_WUTF) != 0u;
+  (void)HAL_RTC_DisableWriteProtection();
+  RTC->CR &= ~(RTC_CR_WUTE | RTC_CR_WUTIE);
+  RTC->SCR = RTC_SCR_CWUTF;
+  (void)HAL_RTC_EnableWriteProtection();
+}
+
 rtc_clock_start_t rtc_clock_init(void)
 {
   rtc_clock_start_t result = RTC_CLOCK_KEPT;
@@ -90,7 +103,67 @@ rtc_clock_start_t rtc_clock_init(void)
     result = RTC_CLOCK_STARTED;
   }
   enable_bypass_shadow();
+  wakeup_timer_stop();
   return result;
+}
+
+bool rtc_clock_woke_by_timer(void)
+{
+  return timer_woke;
+}
+
+bool rtc_clock_wakeup_after(uint32_t seconds)
+{
+  if (seconds < 1u || seconds > 65536u) return false;
+  HAL_PWR_DisableRTCDomainWriteProtection();
+  HAL_RCC_RTCAPB_EnableClock();
+  if (HAL_RTC_DisableWriteProtection() != HAL_OK) return false;
+  RTC->CR &= ~(RTC_CR_WUTE | RTC_CR_WUTIE);
+  uint32_t t0 = HAL_GetTick();
+  while ((RTC->ICSR & RTC_ICSR_WUTWF) == 0u) {
+    if ((HAL_GetTick() - t0) > 100u) {
+      (void)HAL_RTC_EnableWriteProtection();
+      return false;
+    }
+  }
+  RTC->WUTR = seconds - 1u;
+  RTC->CR = (RTC->CR & ~RTC_CR_WUCKSEL_Msk) | RTC_CR_WUCKSEL_2;   /* 10x: ck_spre (1 Hz) */
+  RTC->SCR = RTC_SCR_CWUTF;
+  RTC->CR |= RTC_CR_WUTIE | RTC_CR_WUTE;
+  (void)HAL_RTC_EnableWriteProtection();
+  return true;
+}
+
+/* CALP adds 512 pulses per 2^20 (+488.28125 ppm), each CALM step removes one (-0.95367 ppm). */
+int32_t rtc_clock_cal_get(void)
+{
+  HAL_RCC_RTCAPB_EnableClock();
+  uint32_t c = RTC->CALR;
+  int64_t v = ((c & RTC_CALR_CALP) ? 48828125 : 0) - (int64_t)((c & RTC_CALR_CALM_Msk) >> RTC_CALR_CALM_Pos) * 95367;
+  return (int32_t)(v >= 0 ? (v + 500) / 1000 : (v - 500) / 1000);   /* 1e-5 ppm units -> hundredths */
+}
+
+bool rtc_clock_cal_set(int32_t centi_ppm)
+{
+  int64_t want = (int64_t)centi_ppm * 1000;        /* 1e-5 ppm units */
+  bool calp = want > 0;
+  int64_t rest = (calp ? 48828125 : 0) - want;     /* to be removed with CALM */
+  if (rest < 0) return false;
+  int64_t calm = (rest + 95367 / 2) / 95367;
+  if (calm > 511) return false;
+  HAL_PWR_DisableRTCDomainWriteProtection();
+  HAL_RCC_RTCAPB_EnableClock();
+  if (HAL_RTC_DisableWriteProtection() != HAL_OK) return false;
+  uint32_t t0 = HAL_GetTick();
+  while ((RTC->ICSR & RTC_ICSR_RECALPF) != 0u) {
+    if ((HAL_GetTick() - t0) > 1000u) {
+      (void)HAL_RTC_EnableWriteProtection();
+      return false;
+    }
+  }
+  RTC->CALR = (calp ? RTC_CALR_CALP : 0u) | ((uint32_t)calm << RTC_CALR_CALM_Pos);   /* 32 s cycle */
+  (void)HAL_RTC_EnableWriteProtection();
+  return true;
 }
 
 bool rtc_clock_is_set(void)

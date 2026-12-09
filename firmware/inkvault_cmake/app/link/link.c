@@ -25,6 +25,7 @@
 #define INKVAULT_AUDIT 0
 #endif
 #include "link_vault.h"
+#include "sandbox.h"
 #include "vault.h"
 #include "version.h"
 #include "main.h"
@@ -271,17 +272,51 @@ static void dispatch(const uint8_t *f, uint16_t plen)
   crypto_wipe(out, sizeof(out));
 }
 
+/* Frame decoding runs in the unprivileged sandbox (sandbox.h): it is the first code that
+ * touches bytes from the computer, and there it can reach nothing but its own buffers. */
+typedef struct {
+  uint32_t in_len;
+  uint8_t in[ENC_MAX];
+  uint8_t out[FRAME_MAX];
+} decode_io_t;
+_Static_assert(sizeof(decode_io_t) <= SANDBOX_DATA_SIZE, "decode buffers fit the sandbox");
+
+#define DECODE_BAD      0x80000000u     /* | decoded length, or DECODE_NOFRAME */
+#define DECODE_NOFRAME  0x0000FFFFu
+
+/* Unprivileged: COBS decode, length and CRC check. Result: decoded length, or DECODE_BAD |
+ * (length if the header is readable, else DECODE_NOFRAME). */
+static uint32_t decode_frame(void *arg)
+{
+  decode_io_t *io = (decode_io_t *)arg;
+  size_t n = cobs_decode_max(io->in, io->in_len > ENC_MAX ? ENC_MAX : io->in_len, io->out, FRAME_MAX);
+  if (n == (size_t)-1 || n < HDR_LEN + 2u || n > FRAME_MAX) return DECODE_BAD | DECODE_NOFRAME;
+  uint16_t plen = (uint16_t)(io->out[2] | (io->out[3] << 8));
+  uint16_t crc = (uint16_t)(io->out[n - 2u] | (io->out[n - 1u] << 8));
+  if ((size_t)HDR_LEN + plen + 2u != n || crc16_ccitt(io->out, n - 2u) != crc || (io->out[0] & 0x80u)) {
+    return DECODE_BAD | (uint32_t)n;
+  }
+  return (uint32_t)n;
+}
+
 static void handle_frame(void)
 {
-  size_t n = cobs_decode_max(rx_enc, rx_len, frame, sizeof(frame));   /* bounded decode of received frames */
-  if (n == (size_t)-1 || n < HDR_LEN + 2u || n > FRAME_MAX) {
+  decode_io_t *io = (decode_io_t *)sandbox_data();
+  io->in_len = rx_len;
+  memcpy(io->in, rx_enc, rx_len > ENC_MAX ? ENC_MAX : rx_len);
+  uint32_t r = sandbox_call(decode_frame, io);
+  uint32_t n = r & ~DECODE_BAD;
+  if (n > FRAME_MAX && n != DECODE_NOFRAME) r = DECODE_BAD | DECODE_NOFRAME;   /* never trust the result */
+  if ((r & DECODE_BAD) == 0u) memcpy(frame, io->out, n);
+  uint8_t seq = (r & DECODE_BAD) && n != DECODE_NOFRAME ? io->out[1] : 0u;
+  crypto_wipe(io, sizeof(*io));                    /* plain frames may carry secrets */
+  if (r & DECODE_BAD) {
     stats.frames_bad++;
-    respond(LINK_RSP_BAD_FRAME, 0, LINK_ERR_FRAME, NULL, 0);
+    respond(LINK_RSP_BAD_FRAME, seq, LINK_ERR_FRAME, NULL, 0);
     return;
   }
   uint16_t plen = (uint16_t)(frame[2] | (frame[3] << 8));
-  uint16_t crc = (uint16_t)(frame[n - 2u] | (frame[n - 1u] << 8));
-  if ((size_t)HDR_LEN + plen + 2u != n || crc16_ccitt(frame, n - 2u) != crc || (frame[0] & 0x80u)) {
+  if ((size_t)HDR_LEN + plen + 2u != n) {          /* checked again outside the sandbox */
     stats.frames_bad++;
     respond(LINK_RSP_BAD_FRAME, frame[1], LINK_ERR_FRAME, NULL, 0);
     return;

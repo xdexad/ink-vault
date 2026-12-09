@@ -149,7 +149,21 @@ static struct {
   restore_frame_t restore_frame;
 } d;
 
+static uint32_t render_last_us, render_max_us;
+
+static void render_screen(bool full);
+
+/* Draws the frame buffers; the time is shown by 'info' (drawing only, not the panel refresh). */
 static void render(bool full)
+{
+  uint32_t c0 = DWT->CYCCNT;
+  render_screen(full);
+  uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000u);
+  render_last_us = us;
+  if (us > render_max_us) render_max_us = us;
+}
+
+static void render_screen(bool full)
 {
   switch (d.screen) {
     case DISP_UI:
@@ -469,6 +483,8 @@ bool display_busy(void)
 
 void display_print_info(void)
 {
+  console_printf("draw     last %lu us, max %lu us (frame buffer only)\n", (unsigned long)render_last_us,
+                 (unsigned long)render_max_us);
   console_printf("epd      %s, BUSY %s, full %lu, fast %lu (since full %lu), last %lu ms, auto-full %s\n",
                  d.epd_ok ? "ok" : "ERROR", epd_busy_pin() ? "high" : "low", (unsigned long)d.full_count,
                  (unsigned long)d.partial_count, (unsigned long)d.partial_since_full,

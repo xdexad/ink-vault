@@ -40,6 +40,16 @@ bool rtc_clock_get(rtc_datetime_t *dt);
 /* Set the calendar. Valid range 2000-01-01 .. 2099-12-31. */
 bool rtc_clock_set_unix(uint32_t unix_s);
 
+/* Smooth calibration (RTC_CALR, kept in the RTC domain), in hundredths of a ppm:
+ * positive = the clock runs faster. Range about -487.00 .. +488.28 ppm, step 0.95 ppm. */
+int32_t rtc_clock_cal_get(void);
+bool rtc_clock_cal_set(int32_t centi_ppm);
+/* Wake-up timer (1 Hz): fires once after `seconds` (1..65536), also wakes from Standby.
+ * rtc_clock_init() stops it again at the next start. */
+bool rtc_clock_wakeup_after(uint32_t seconds);
+/* This start was a wake-up by the timer. */
+bool rtc_clock_woke_by_timer(void);
+
 /* Conversions (UTC, proleptic Gregorian). */
 uint32_t rtc_datetime_to_unix(const rtc_datetime_t *dt);
 void rtc_unix_to_datetime(uint32_t unix_s, rtc_datetime_t *dt);

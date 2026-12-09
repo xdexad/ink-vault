@@ -207,6 +207,7 @@ const char *fault_vector_name(uint8_t vector)
     case 4: return "MemManage";
     case 5: return "BusFault";
     case 6: return "UsageFault";
+    case 11: return "SVCall (not from the sandbox return)";
     case 7: return "SecureFault";
     default: return vector >= 16u ? "IRQ" : "exception";
   }

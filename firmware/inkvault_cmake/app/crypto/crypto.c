@@ -65,12 +65,18 @@ static bool rng_words(uint32_t *w, uint32_t n)
   return false;
 }
 
+/* Up to 64 words per HAL call (the HAL enables and disables the RNG around every call).
+ * Throughput is set by ST's candidate NIST configuration (RNG_CR 0x08451F00: CLKDIV /32, the
+ * noise source runs at 1.5 MHz): about 86 us per word, 22 ms per KB. A GCM nonce (3 words)
+ * costs ~0.3 ms; AES-256-GCM itself is ~0.4 ms per KB ('selftest bench'). */
 bool crypto_random(void *buf, size_t len)
 {
   uint8_t *p = buf;
   while (len > 0u) {
-    uint32_t w[4];
-    if (!rng_words(w, 4)) {
+    uint32_t w[64];
+    uint32_t nw = (uint32_t)((len + 3u) / 4u);
+    if (nw > 64u) nw = 64u;
+    if (!rng_words(w, nw)) {
       crypto_wipe(w, sizeof(w));
       return false;
     }

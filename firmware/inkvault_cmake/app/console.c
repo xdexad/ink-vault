@@ -1,8 +1,11 @@
 /* UART console, see console.h.
  *
  * USART2 is configured by the generated mx_usart2_uart_init() (115200 8N1,
- * PA2/PA3). This module only adds the RX interrupt and talks to the data
- * registers directly, so the HAL UART state machine is not involved. */
+ * PA2/PA3). This module adds the RX and TX interrupts and talks to the data
+ * registers directly, so the HAL UART state machine is not involved.
+ * Output goes through a ring buffer drained by the TXE interrupt, so a print
+ * costs microseconds instead of ~87 us per character in the main loop. When
+ * the ring is full (or interrupts are off) the caller sends one byte itself. */
 #include "console.h"
 #include "power.h"
 
@@ -13,6 +16,7 @@
 #include "main.h"
 
 #define RX_BUF_SIZE   256u               /* power of two */
+#define TX_BUF_SIZE   2048u              /* power of two */
 #define LINE_MAX      96u
 #define ARGV_MAX      8u
 
@@ -20,6 +24,11 @@ static volatile uint8_t rx_buf[RX_BUF_SIZE];
 static volatile uint32_t rx_head;        /* written by ISR */
 static volatile uint32_t rx_tail;        /* written by main loop */
 static volatile uint32_t rx_overruns;
+
+static volatile uint8_t tx_buf[TX_BUF_SIZE];
+static volatile uint32_t tx_head;        /* written by the printing code */
+static volatile uint32_t tx_tail;        /* written by ISR (or by a full-ring writer, IRQs off) */
+static volatile uint32_t tx_waits;       /* bytes sent by polling because the ring was full */
 
 static char line[LINE_MAX];
 static char raw_line[LINE_MAX];   /* untokenised copy for console_rest() */
@@ -41,6 +50,13 @@ void USART2_IRQHandler(void)
     }
     USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
   }
+  if ((USART2->CR1 & USART_CR1_TXEIE) != 0u) {
+    while ((USART2->ISR & USART_ISR_TXE) != 0u && tx_tail != tx_head) {
+      USART2->TDR = tx_buf[tx_tail];
+      tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
+    }
+    if (tx_tail == tx_head) USART2->CR1 &= ~USART_CR1_TXEIE;
+  }
   while (USART2->ISR & USART_ISR_RXNE) {
     uint8_t c = (uint8_t)USART2->RDR;
     uint32_t next = (rx_head + 1u) & (RX_BUF_SIZE - 1u);
@@ -58,6 +74,7 @@ void console_init(const console_cmd_t *cmds, uint32_t count)
   cmd_table = cmds;
   cmd_count = count;
   rx_head = rx_tail = 0;
+  tx_head = tx_tail = 0;
   line_len = 0;
 
   USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
@@ -82,9 +99,38 @@ void console_putc(char c)
   if (aux_write != NULL) {
     (void)aux_write((const uint8_t *)&c, 1);   /* non-blocking, drops when full */
   }
-  while ((USART2->ISR & USART_ISR_TXE) == 0u) {
+  uint32_t next = (tx_head + 1u) & (TX_BUF_SIZE - 1u);
+  uint32_t pm = __get_PRIMASK();
+  __disable_irq();
+  while (next == tx_tail) {                /* full: send the oldest byte ourselves */
+    while ((USART2->ISR & USART_ISR_TXE) == 0u) {
+    }
+    USART2->TDR = tx_buf[tx_tail];
+    tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
+    tx_waits++;
   }
-  USART2->TDR = (uint8_t)c;
+  tx_buf[tx_head] = (uint8_t)c;
+  tx_head = next;
+  USART2->CR1 |= USART_CR1_TXEIE;
+  if (pm == 0u) __enable_irq();
+}
+
+void console_flush(void)
+{
+  uint32_t t0 = HAL_GetTick();
+  while (tx_tail != tx_head && (HAL_GetTick() - t0) < 500u) {
+    if (__get_PRIMASK() != 0u && (USART2->ISR & USART_ISR_TXE) != 0u) {   /* IRQs off: drain here */
+      USART2->TDR = tx_buf[tx_tail];
+      tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
+    }
+  }
+  while ((USART2->ISR & USART_ISR_TC) == 0u && (HAL_GetTick() - t0) < 500u) {
+  }
+}
+
+uint32_t console_tx_waits(void)
+{
+  return tx_waits;
 }
 
 void console_puts(const char *s)

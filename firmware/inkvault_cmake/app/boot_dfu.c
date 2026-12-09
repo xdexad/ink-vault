@@ -1,5 +1,6 @@
 /* See boot_dfu.h. Reads option bytes, never writes them. */
 #include "boot_dfu.h"
+#include "console.h"
 
 #include "main.h"
 #include "usb.h"
@@ -40,6 +41,7 @@ void boot_enter_dfu(void)
   if (!boot_dfu_possible()) {
     return;
   }
+  console_flush();
   usb_stop();                 /* host sees an unplug before the bootloader appears */
   HAL_Delay(100);
   __disable_irq();

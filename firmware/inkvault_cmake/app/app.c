@@ -100,6 +100,7 @@ static void cmd_info(int argc, char **argv)
     console_puts("fault    last reset: ");
     fault_print(fault_last());
   }
+  console_printf("console  output ring %u B, %lu bytes sent while full\n", 2048u, (unsigned long)console_tx_waits());
   console_printf("loop     max %lu us since last 'info' (blocking check)\n",
                  (unsigned long)(st.loop_max_cycles / (HAL_RCC_GetSYSCLKFreq() / 1000000u)));
   st.loop_reset = true;   /* after this iteration, so 'info' itself is not counted */
@@ -141,7 +142,7 @@ static const console_cmd_t commands[] = {
   { "help",  "this list",                                     cmd_help },
   { "info",  "firmware, UID, clock, display status",          cmd_info },
   { "btn",   "[timing|double|raw] buttons, gesture settings", cmd_btn },
-  { "time",  "[set <unix>|set YYYY-MM-DD HH:MM:SS] RTC (UTC)", cmd_time },
+  { "time",  "[set <unix>|set YYYY-MM-DD HH:MM:SS|cal [<ppm>]] RTC (UTC)", cmd_time },
   { "epd",   "full|fast|pattern|clear|restore|lut|auto|init|sleep", display_cmd_epd },
 #if INKVAULT_CCID
   { "ccid",  "[status|pub|selftest|gen|pinreset|apdu <hex>] smart card", ccid_cmd },
@@ -149,10 +150,10 @@ static const console_cmd_t commands[] = {
 #if INKVAULT_GAMES
   { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
 #endif
-  { "selftest", "crypto known-answer tests",                 cmd_selftest },
+  { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },
   { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
-  { "mpu",   INKVAULT_DEV_COMMANDS ? "[test ramexec|nullwrite] memory protection regions" : "memory protection regions",
+  { "mpu",   INKVAULT_DEV_COMMANDS ? "[test ramexec|nullwrite|sandbox ..] memory protection regions" : "memory protection regions",
              cmd_mpu },
   { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
                                    : "[clear] last fault, stack use", fault_cmd },
@@ -182,7 +183,7 @@ static const console_cmd_t commands[] = {
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
   { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|open|grid|anim] UI", cmd_ui },
-  { "sleep", "[now] standby status / sleep now (BTN4 wakes)",   cmd_sleep },
+  { "sleep", "[now|<s>] standby status / sleep now (BTN4 or the RTC after <s> wakes)", cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 #endif
 };
@@ -221,6 +222,7 @@ void app_run(void)
   rtc_clock_start_t rs = rtc_clock_init();
   console_printf("[rtc] %s\n", rs == RTC_CLOCK_KEPT ? "running, time kept"
                               : rs == RTC_CLOCK_STARTED ? "started, time not set ('time set')" : "INIT ERROR");
+  if (rtc_clock_woke_by_timer()) console_puts("[power] woken by the RTC wake-up timer\n");
   if (rtc_clock_is_set()) {
     print_time();
   }
@@ -234,7 +236,8 @@ void app_run(void)
   }
   console_puts("[tamp] tamper detection on: HSE clock, RTC overflow, crypto fault\n");
   mpu_init();           /* after fault_init: a violation is a MemManage fault -> fault trap */
-  console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only\n",
+  console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only, "
+                 "unprivileged sandbox for link frames\n",
                  (unsigned)MPU_REGIONS_USED);
   pvd_init();
   console_printf("[pvd] supply monitor on (lock below 2.9 V), VDD %s\n", pvd_low() ? "LOW" : "ok");

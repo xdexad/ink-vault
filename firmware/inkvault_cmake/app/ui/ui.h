@@ -29,6 +29,8 @@ uint8_t ui_full_refresh(void);
 bool ui_leds(void);
 /* Console: go to sleep (Standby) as soon as allowed, without the timeout. */
 void ui_sleep_now(void);
+/* Same, and the RTC wake-up timer wakes the device `seconds` after Standby begins. */
+void ui_sleep_now_wake(uint32_t seconds);
 uint16_t ui_sleep_timeout(void);          /* seconds, 0 = off */
 void ui_set_sleep(uint16_t seconds);      /* rounded down to 0/60/120/300/600 */
 void ui_idle_now(void);                   /* idle screen at the next tick (console test) */
