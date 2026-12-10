@@ -152,9 +152,12 @@ __attribute__((weak)) uint8_t link_vault_host_status(const uint8_t *p, uint16_t 
 
 /* One request -> status + response data (out, at most max bytes). Used for plain
  * requests and for the inner request of a SECURE frame. */
+static uint8_t last_cmd;           /* innermost command of the frame being handled (timing) */
+
 static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *out, uint16_t *olen, uint16_t max)
 {
   uint8_t st = LINK_OK;
+  last_cmd = cmd;
   *olen = 0;
   switch (cmd) {
     case LINK_CMD_PING:
@@ -324,7 +327,14 @@ static void handle_frame(void)
   }
   stats.frames_ok++;
   if (frame[0] != LINK_CMD_HOST_STATUS) power_note_activity();   /* a host status packet is not activity */
+  last_cmd = frame[0];
+  uint32_t t0 = HAL_GetTick();
   dispatch(frame, plen);
+  uint32_t dt = HAL_GetTick() - t0;
+  if (dt > stats.slowest_ms) {
+    stats.slowest_ms = dt;
+    stats.slowest_cmd = last_cmd;
+  }
 }
 
 void link_poll(void)

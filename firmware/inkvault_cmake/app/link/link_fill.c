@@ -234,16 +234,26 @@ static uint8_t answer(uint8_t status, const uint8_t *data, uint8_t len, uint8_t 
 /* Host of the entry's URL into host (max >= FILL_HOST_MAX + 1). A host longer
  * than a plan domain can be (or a URL that does not fit) never matches: a
  * truncated host could otherwise equal an attacker's domain. */
-static uint16_t entry_host(uint16_t id, char *host, size_t max)
+/* Host of the entry's URL; with title != NULL also its title (NUL-terminated), from the same decryption. */
+static uint16_t entry_host_title(uint16_t id, char *host, size_t max, char *title, size_t tmax)
 {
   char url[URL_MAX], full[URL_MAX];
-  uint16_t l = 0;
   host[0] = '\0';
-  if (entry_field(id, FIELD_URL, url, sizeof(url), &l) != VLOG_OK || l == 0u || l >= sizeof(url)) return 0;
+  entry_want_t w[2] = { { FIELD_URL, url, sizeof(url) - 1u, 0 }, { FIELD_TITLE, title, (uint16_t)(tmax - 1u), 0 } };
+  if (title) title[0] = '\0';
+  if (entry_fields(id, w, title ? 2u : 1u) != VLOG_OK) return 0;
+  if (title) title[w[1].len] = '\0';
+  uint16_t l = w[0].len;
+  if (l == 0u) return 0;
   size_t n = fill_host_of_url(url, l, full, sizeof(full));
   if (n == 0u || n > FILL_DOMAIN_MAX || n + 1u > max) return 0;
   memcpy(host, full, n + 1u);
   return (uint16_t)n;
+}
+
+static uint16_t entry_host(uint16_t id, char *host, size_t max)
+{
+  return entry_host_title(id, host, max, NULL, 0);
 }
 
 static void entry_title_of(uint16_t id, char *out, size_t max)
@@ -256,8 +266,13 @@ static void entry_title_of(uint16_t id, char *out, size_t max)
 
 /* The entry may fill on the plan's domain: exact host, or its explicit
  * "*.base" wildcard (the registrable-domain rule only warns). */
+#define SITE_IDS 512u
+static uint8_t site_bits[SITE_IDS / 8u];   /* site_of() per entry id, filled by scan_sites() */
+static bool site_bits_ok;                   /* only while one FILL_BEGIN runs */
+
 static bool site_of(uint16_t id)
 {
+  if (site_bits_ok && id < SITE_IDS) return (site_bits[id / 8u] >> (id % 8u)) & 1u;
   char host[FILL_HOST_MAX + 1u];
   uint16_t hl = entry_host(id, host, sizeof(host));
   return hl && fill_host_match(host, hl, f.domain, f.dlen);
@@ -367,6 +382,28 @@ static bool lookalike(const char *looks, uint8_t ll, char *title, size_t max)
   return false;
 }
 
+/* lookalike() and site_of() for every entry with one decryption each (instead of up to three):
+ * fills site_bits for the find_*() that follow in the same FILL_BEGIN. */
+static bool scan_sites(const char *looks, uint8_t ll, char *title, size_t max)
+{
+  bool found = false;
+  title[0] = '\0';
+  if (ll == 0u) return false;                 /* nothing to compare: find_*() read the entries themselves */
+  memset(site_bits, 0, sizeof(site_bits));
+  for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) {
+    char host[FILL_HOST_MAX + 1u], t[TITLE_MAX];
+    uint16_t hl = entry_host_title(id, host, sizeof(host), t, sizeof(t));
+    if (hl == 0u) continue;
+    if (id < SITE_IDS && fill_host_match(host, hl, f.domain, f.dlen)) site_bits[id / 8u] |= (uint8_t)(1u << (id % 8u));
+    if (!found && ll != 0u && !fill_same_site(host, hl, f.domain, f.dlen) && fill_lookalike(looks, ll, t, strlen(t))) {
+      snprintf(title, max, "%s", t);
+      found = true;
+    }
+  }
+  site_bits_ok = true;
+  return found;
+}
+
 
 
 /* One audit record for the current request (no secrets: domain, entry title, field types). */
@@ -464,7 +501,16 @@ static void refuse_waiting(uint8_t reason, const char *m1, const char *m2)
 
 /* ------------------------------------------------------------------ */
 
+static uint8_t begin(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen);
+
 static uint8_t cmd_begin(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  uint8_t r = begin(p, len, out, olen);
+  site_bits_ok = false;                       /* the entries may change before the next request */
+  return r;
+}
+
+static uint8_t begin(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
   if (!unlocked()) return LINK_ERR_LOCKED;
   if (len < 6u) return LINK_ERR_LENGTH;
@@ -525,7 +571,7 @@ static uint8_t cmd_begin(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t 
   f.dlen = dl;
 
   char title[TITLE_MAX];
-  if (risk == 2u || (lookalike(looks, bl, title, sizeof(title)) && (find_candidates(), f.ncand == 0u))) {
+  if (risk == 2u || (scan_sites(looks, bl, title, sizeof(title)) && (find_candidates(), f.ncand == 0u))) {
     if (risk == 2u && !lookalike(looks, bl, title, sizeof(title))) {
       snprintf(title, sizeof(title), "%.*s", bl > 21u ? 21 : (int)bl, looks);
     }

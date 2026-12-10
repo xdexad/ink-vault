@@ -194,6 +194,18 @@ vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t ma
   }
 }
 
+vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count)
+{
+  vlog_result_t r = VLOG_OK;
+  for (uint32_t k = 0; k < count; k++) {
+    want[k].len = 0;
+    vlog_result_t e = entry_field(id, (entry_field_t)want[k].tag, want[k].out, want[k].max, &want[k].len);
+    if (e == VLOG_ERR_LOCKED || e == VLOG_ERR_NOT_FOUND) r = e;
+    else if (e != VLOG_OK) want[k].len = 0;
+  }
+  return r;
+}
+
 vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen)
 {
   const fake_entry_t *e = find(id);

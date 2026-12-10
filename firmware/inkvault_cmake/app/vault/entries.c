@@ -137,6 +137,28 @@ vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t ma
   return r;
 }
 
+vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count)
+{
+  uint16_t n = 0;
+  for (uint32_t k = 0; k < count; k++) want[k].len = 0;
+  vlog_result_t r = vlog_get(id, NULL, plain, sizeof(plain), &n);
+  if (r != VLOG_OK) return r;
+  for (uint32_t i = 0; i + 3u <= n;) {
+    uint8_t t = plain[i];
+    uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
+    if (i + 3u + l > n) break;
+    for (uint32_t k = 0; k < count; k++) {
+      if (want[k].tag == t && want[k].len == 0u && l <= want[k].max) {
+        memcpy(want[k].out, &plain[i + 3], l);
+        want[k].len = l;
+      }
+    }
+    i += 3u + l;
+  }
+  crypto_wipe(plain, n);
+  return VLOG_OK;
+}
+
 bool entry_expires(uint16_t id, uint32_t *unix_s)
 {
   uint8_t b[4];

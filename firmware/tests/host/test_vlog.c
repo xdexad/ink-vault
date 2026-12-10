@@ -12,6 +12,7 @@
 #include "nvm.h"
 #include "vault.h"
 #include "vlog.h"
+#include "entries.h"
 
 static int failures, checks;
 
@@ -330,6 +331,27 @@ int main(void)
   unlocked = false;
   CHECK(vlog_txn_begin() == VLOG_ERR_LOCKED, "locked: no begin");
 
+  /* entry_fields: several fields with one decryption, absent / too long ones give len 0 */
+  unlocked = true;
+  {
+    const entry_field_desc_t fd[] = { { FIELD_TITLE, 7, "Example" }, { FIELD_URL, 19, "https://example.org" },
+                                      { FIELD_PASSWORD, 6, "s3cret" } };
+    uint16_t eid = 0;
+    CHECK(entry_write(&eid, ENTRY_PASSWORD, fd, 3) == VLOG_OK && eid != 0u, "entry_fields: write");
+    char url[32], title[4], user[8];
+    entry_want_t w[3] = { { FIELD_URL, url, sizeof(url), 9 }, { FIELD_TITLE, title, sizeof(title), 9 },
+                          { FIELD_USER, user, sizeof(user), 9 } };
+    CHECK(entry_fields(eid, w, 3) == VLOG_OK, "entry_fields: read");
+    CHECK(w[0].len == 19u && memcmp(url, "https://example.org", 19) == 0, "entry_fields: url");
+    CHECK(w[1].len == 0u, "entry_fields: a field longer than max gives 0");
+    CHECK(w[2].len == 0u, "entry_fields: an absent field gives 0");
+    title[0] = 0;
+    w[1].out = url;
+    w[1].max = sizeof(url);
+    CHECK(entry_fields(eid, &w[1], 1) == VLOG_OK && w[1].len == 7u && memcmp(url, "Example", 7) == 0, "entry_fields: title");
+    CHECK(entry_fields(eid + 1u, w, 1) == VLOG_ERR_NOT_FOUND && w[0].len == 0u, "entry_fields: missing entry");
+    unlocked = false;
+  }
   printf("test_vlog: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

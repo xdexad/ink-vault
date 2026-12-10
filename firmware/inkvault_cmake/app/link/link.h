@@ -78,6 +78,8 @@ typedef struct {
   uint32_t frames_ok;
   uint32_t frames_bad;
   uint32_t overflows;
+  uint32_t slowest_ms;     /* longest frame handling (inner command of SECURE frames included) */
+  uint8_t slowest_cmd;     /* its command (the inner one for SECURE) */
 } link_stats_t;
 
 /* Call from the main loop: reads the CDC port, answers complete frames. */

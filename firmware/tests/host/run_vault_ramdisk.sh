@@ -9,7 +9,7 @@ mkdir -p "$OUT"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_vault" -I"$APP/vault" -I"$APP/storage" -I"$APP/crypto" \
   "$HERE/test_vault.c" "$APP/vault/vault.c" "$APP/storage/crc32.c" -o "$OUT/test_vault"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_vault" -I"$APP/vault" -I"$APP/storage" -I"$APP/crypto" \
-  "$HERE/test_vlog.c" "$APP/vault/vlog.c" "$APP/storage/crc32.c" -o "$OUT/test_vlog"
+  "$HERE/test_vlog.c" "$APP/vault/vlog.c" "$APP/vault/entries.c" "$APP/storage/crc32.c" -o "$OUT/test_vlog"
 "$OUT/test_vlog"
 "$OUT/test_vault"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_ramdisk" -I"$APP" -I"$APP/usb" -I"$APP/crypto" -I"$APP/vault" \

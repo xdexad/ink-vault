@@ -614,10 +614,11 @@ void cmd_usb(int argc, char **argv)
                  usb_kbd_busy() ? "typing" : "idle", (unsigned long)usb_kbd_skipped());
   link_stats_t ls;
   link_get_stats(&ls);
-  console_printf("link     companion port %s, frames ok %lu, bad %lu, overflow %lu, dropped %lu\n",
+  console_printf("link     companion port %s, frames ok %lu, bad %lu, overflow %lu, dropped %lu, "
+                 "slowest %lu ms (command 0x%02X)\n",
                  usb_cdc_connected(USB_CDC_LINK) ? "open" : "closed", (unsigned long)ls.frames_ok,
                  (unsigned long)ls.frames_bad, (unsigned long)ls.overflows,
-                 (unsigned long)usb_cdc_dropped(USB_CDC_LINK));
+                 (unsigned long)usb_cdc_dropped(USB_CDC_LINK), (unsigned long)ls.slowest_ms, ls.slowest_cmd);
   console_printf("console  USB console port %s, dropped %lu\n", usb_cdc_connected(USB_CDC_CONSOLE) ? "open" : "closed",
                  (unsigned long)usb_cdc_dropped(USB_CDC_CONSOLE));
 }

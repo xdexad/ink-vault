@@ -175,7 +175,7 @@ static bool ask(piv_op_t op)
     l[0] = "new key in slot 9A";
     l[1] = piv_has_key() ? "the old key is lost:" : "(no key yet)";
     l[2] = piv_has_key() ? "its logins stop" : "";
-    l[3] = "working";
+    l[3] = piv_has_key() ? "working" : "";
   } else if (op == PIV_OP_CERT) {
     snprintf(head, sizeof(head), "NEW CERTIFICATE?");
     l[0] = "a program sends a";
@@ -329,6 +329,14 @@ static void poll_pending(void)
   else if (a < 0) finish(false, NULL);
 }
 
+/* Console gen / pinreset: the owner decides on the device screen. */
+static bool request_device(bool new_key)
+{
+  if (!piv_port_present() || s.pending != SRC_NONE || ccid_busy()) return false;
+  start_pending(new_key ? SRC_DEVICE_GEN : SRC_DEVICE_PINRESET);
+  return true;
+}
+
 void ccid_usb_poll(void)
 {
   if (!s.inited) {
@@ -439,12 +447,11 @@ void ccid_cmd(int argc, char **argv)
   } else if (strcmp(sub, "selftest") == 0) {
     selftest();
   } else if (strcmp(sub, "gen") == 0) {
-    if (!piv_port_present() || s.pending != SRC_NONE) {
+    if (!request_device(true)) {
       console_printf("ccid gen: vault locked or busy\n");
       return;
     }
     console_printf("ccid gen: confirm on the device (hold B4)\n");
-    start_pending(SRC_DEVICE_GEN);
 #if INKVAULT_DEV_COMMANDS
   } else if (strcmp(sub, "apdu") == 0 && argc > 2) {
     uint8_t a[PIV_APDU_MAX], r[PIV_RSP_MAX];
@@ -474,12 +481,11 @@ void ccid_cmd(int argc, char **argv)
     }
 #endif
   } else if (strcmp(sub, "pinreset") == 0) {   /* unblock only after the device screen */
-    if (!piv_port_present() || s.pending != SRC_NONE) {
+    if (!request_device(false)) {
       console_printf("ccid pinreset: vault locked or busy\n");
       return;
     }
     console_printf("ccid pinreset: confirm on the device (hold B4)\n");
-    start_pending(SRC_DEVICE_PINRESET);
   } else {
     console_printf("usage: ccid [status|pub|selftest|gen|pinreset%s]\n", INKVAULT_DEV_COMMANDS ? "|apdu <hex>" : "");
   }

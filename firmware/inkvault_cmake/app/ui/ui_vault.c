@@ -58,13 +58,15 @@ enum { BADGE_NONE = 0, BADGE_VPN, BADGE_SSH };
 static void card_info(uint16_t id, uint16_t i)
 {
   char num[20], e[8];
-  uint16_t l = 0;
-  if (entry_field(id, FIELD_CARD_NUMBER, num, sizeof(num), &l) == VLOG_OK && l >= 4u) {
+  entry_want_t w[2] = { { FIELD_CARD_NUMBER, num, sizeof(num), 0 }, { FIELD_CARD_EXPIRY, e, sizeof(e), 0 } };
+  bool ok = entry_fields(id, w, 2) == VLOG_OK;
+  uint16_t l = w[0].len;
+  if (ok && l >= 4u) {
     memcpy(v.last4[i], &num[l - 4u], 4);
     v.last4[i][4] = '\0';
   }
   crypto_wipe(num, sizeof(num));
-  if (v.exp[i] == 0u && entry_field(id, FIELD_CARD_EXPIRY, e, sizeof(e), &l) == VLOG_OK && l == 5u) {
+  if (ok && v.exp[i] == 0u && w[1].len == 5u) {
     rtc_datetime_t dt = { 0 };
     unsigned m = (unsigned)((e[0] - '0') * 10 + (e[1] - '0')), yy = (unsigned)((e[3] - '0') * 10 + (e[4] - '0'));
     if (m >= 1u && m <= 12u) {
@@ -77,11 +79,8 @@ static void card_info(uint16_t id, uint16_t i)
 }
 
 /* The badge follows the entry's binding: VPN clients and SSH get their own tag. */
-static uint8_t badge_of(uint16_t id)
+static uint8_t badge_of(char *url, uint16_t len)
 {
-  char url[48];
-  uint16_t len = 0;
-  if (entry_field(id, FIELD_URL, url, sizeof(url) - 1u, &len) != VLOG_OK) return BADGE_NONE;
   url[len] = '\0';
   for (uint16_t i = 0; i < len; i++) if (url[i] >= 'A' && url[i] <= 'Z') url[i] = (char)(url[i] + 32);
   if (strncmp(url, "app:ssh", 7) == 0) return BADGE_SSH;
@@ -98,19 +97,23 @@ static void build(void)
   v.count = 0;
   for (uint16_t id = vlog_next(0); id != 0u && v.count < MAX_LIST; id = vlog_next(id)) {
     uint8_t type = 0;
-    uint16_t len = 0;
     (void)vlog_exists(id, &type, NULL);
     char *t = v.title[v.count];
-    if (entry_field(id, FIELD_TITLE, t, TITLE_LEN, &len) != VLOG_OK || len == 0u) {
+    char url[48];
+    uint8_t ex[4];
+    entry_want_t w[3] = { { FIELD_TITLE, t, TITLE_LEN, 0 }, { FIELD_URL, url, sizeof(url) - 1u, 0 },
+                          { FIELD_EXPIRES, ex, sizeof(ex), 0 } };   /* one decryption for all three */
+    if (entry_fields(id, w, 3) != VLOG_OK || w[0].len == 0u) {
       snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
     } else {
-      t[len] = '\0';
+      t[w[0].len] = '\0';
     }
     v.ids[v.count] = id;
     v.type[v.count] = type;
     v.totp[v.count] = otp_entry_has_totp(id, NULL);
-    v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(id) : (uint8_t)BADGE_NONE;
-    if (!entry_expires(id, &v.exp[v.count])) v.exp[v.count] = 0;
+    v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(url, w[1].len) : (uint8_t)BADGE_NONE;
+    uint32_t e = w[2].len == 4u ? (uint32_t)ex[0] | (uint32_t)ex[1] << 8 | (uint32_t)ex[2] << 16 | (uint32_t)ex[3] << 24 : 0u;
+    v.exp[v.count] = (e >= ENTRY_EXPIRES_MIN && e <= ENTRY_EXPIRES_MAX) ? e : 0u;   /* as entry_expires() */
     v.last4[v.count][0] = '\0';
     if (type == ENTRY_CARD) card_info(id, v.count);
     v.count++;

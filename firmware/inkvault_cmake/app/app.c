@@ -71,6 +71,7 @@ static struct {
   uint32_t presses[BUTTON_COUNT];
   bool raw_log;                 /* log DOWN/UP events */
   uint32_t loop_max_cycles;     /* longest main-loop iteration since last 'info' */
+  uint32_t task_max_cycles[8];  /* the same per task of the loop (loop_tasks[]) */
   bool loop_reset;              /* clear loop_max_cycles after this iteration */
   bool crypto_ok;               /* boot self-test result */
 } st;
@@ -101,8 +102,12 @@ static void cmd_info(int argc, char **argv)
     fault_print(fault_last());
   }
   console_printf("console  output ring %u B, %lu bytes sent while full\n", 2048u, (unsigned long)console_tx_waits());
-  console_printf("loop     max %lu us since last 'info' (blocking check)\n",
-                 (unsigned long)(st.loop_max_cycles / (HAL_RCC_GetSYSCLKFreq() / 1000000u)));
+  uint32_t per_us = HAL_RCC_GetSYSCLKFreq() / 1000000u;
+  console_printf("loop     max %lu us since last 'info' (blocking check); per task:",
+                 (unsigned long)(st.loop_max_cycles / per_us));
+  static const char *const loop_tasks[8] = { "pvd", "buttons", "console", "ui", "display", "leds", "usb", "link" };
+  for (int i = 0; i < 8; i++) console_printf(" %s %lu", loop_tasks[i], (unsigned long)(st.task_max_cycles[i] / per_us));
+  console_puts("\n");
   st.loop_reset = true;   /* after this iteration, so 'info' itself is not counted */
 }
 
@@ -270,26 +275,39 @@ void app_run(void)
 
   console_puts("> ");
   for (;;) {
-    uint32_t t0 = DWT->CYCCNT;
+    uint32_t t0 = DWT->CYCCNT, tl = t0, tn;
+    uint32_t td[8];
+#define LOOP_TASK(i) do { tn = DWT->CYCCNT; td[i] = tn - tl; tl = tn; } while (0)
     if (pvd_poll()) {
       ui_lock_power();
       console_puts("\n[pvd] supply below 2.9 V: locked\n");
     }
+    LOOP_TASK(0);
     buttons_poll();
     handle_buttons();
+    LOOP_TASK(1);
     console_poll();
+    LOOP_TASK(2);
     ui_tick();
+    LOOP_TASK(3);
     display_poll();
+    LOOP_TASK(4);
     leds_poll();
+    LOOP_TASK(5);
     usb_poll();
+    LOOP_TASK(6);
     link_poll();
     ramdisk_gate_poll();
+    LOOP_TASK(7);
+#undef LOOP_TASK
     uint32_t dt = DWT->CYCCNT - t0;
     if (st.loop_reset) {
       st.loop_reset = false;
       st.loop_max_cycles = 0;
-    } else if (dt > st.loop_max_cycles) {
-      st.loop_max_cycles = dt;
+      memset(st.task_max_cycles, 0, sizeof(st.task_max_cycles));
+    } else {
+      if (dt > st.loop_max_cycles) st.loop_max_cycles = dt;
+      for (int i = 0; i < 8; i++) if (td[i] > st.task_max_cycles[i]) st.task_max_cycles[i] = td[i];
     }
   }
 }
