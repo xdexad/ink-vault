@@ -40,7 +40,7 @@ A failed self-test blocks unlocking.
 | RNG, 1 KB | 22 ms (ST's candidate NIST configuration; a GCM nonce costs about 0.3 ms) | `selftest bench` |
 | drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); slowest frame over the whole board e2e suite 7.9 ms (47 ms before the list stopped decrypting every entry again after each fill's history record) | `ui draw` (slowest frame per screen), `info` line `draw` |
 | e-paper fast refresh | 0.73 s | boot log `[epd] fast refresh done` |
-| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 40 ms over the whole board e2e suite | `info`, line `loop` |
+| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 16 ms over the whole board e2e suite, in the fill request (23 ms before each entry was decrypted once instead of up to three times for the look-alike and site checks) | `info`, line `loop` (per task); `usb`, line `link` (slowest command) |
 | link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
 | vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
 | flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
