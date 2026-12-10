@@ -42,7 +42,10 @@ void boot_enter_dfu(void)
     return;
   }
   console_flush();
-  usb_stop();                 /* host sees an unplug before the bootloader appears */
+  /* The host sees an unplug before the bootloader appears. Register level: the
+   * kernel does not run the application's USB stack (kernel.h). */
+  NVIC_DisableIRQ(USB_DRD_FS_IRQn);
+  USB_DRD_FS->BCDR &= ~USB_BCDR_DPPU;
   HAL_Delay(100);
   __disable_irq();
   FLASH->ACR |= FLASH_ACR_EMPTY_Msk;

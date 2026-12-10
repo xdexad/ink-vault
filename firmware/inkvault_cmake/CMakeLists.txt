@@ -54,6 +54,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/fault.c
   app/mpu.c
   app/sandbox.c
+  app/kernel.c
   app/pvd.c
   app/tamp.c
   app/console/cmd_device.c
@@ -189,6 +190,14 @@ set_source_files_properties(app/gfx/gfx.c app/gfx/fonts.c app/gfx/ivg/ivg_decode
 target_link_options(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional linker flags here
 )
+# Privilege split (app/kernel.h): every kernel call listed in app/kapi.h is wrapped, so
+# unprivileged callers reach it through the SVC veneer __wrap_<name> (app/kernel.c).
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/app/kapi.h IV_KAPI_LINES REGEX "^KAPI\\(")
+foreach(line IN LISTS IV_KAPI_LINES)
+  string(REGEX REPLACE "^KAPI\\( *[0-9]+, *([A-Za-z0-9_]+).*" "\\1" name "${line}")
+  target_link_options(${CMAKE_PROJECT_NAME} PUBLIC "-Wl,--wrap=${name}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/kapi.h)
 
 target_link_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional linker search directories here

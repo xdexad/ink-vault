@@ -13,6 +13,7 @@
  *   Button presses use a fast black/white PARTIAL refresh; a slow three-colour
  *   FULL refresh runs at boot, after many partials and after idle time.
  */
+#include "cycles.h"
 #include "app.h"
 
 #if !INKVAULT_DEV_COMMANDS
@@ -34,6 +35,7 @@
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "fault.h"
+#include "kernel.h"
 #include "mpu.h"
 #include "pvd.h"
 #include "tamp.h"
@@ -92,17 +94,20 @@ static void cmd_info(int argc, char **argv)
   console_printf("%s v%s, commit %s, built %s\n", FW_NAME, FW_VERSION, INKVAULT_GIT, INKVAULT_BUILD_TIME);
   console_printf("UID      %08lX-%08lX-%08lX\n", (unsigned long)uid[2], (unsigned long)uid[1],
                  (unsigned long)uid[0]);
-  console_printf("SYSCLK   %lu Hz\n", (unsigned long)HAL_RCC_GetSYSCLKFreq());
+  console_printf("SYSCLK   %lu Hz\n", (unsigned long)SystemCoreClock);
   console_printf("uptime   %lu ms\n", (unsigned long)HAL_GetTick());
   display_print_info();
-  console_printf("stack    %lu of %lu bytes used (high-water mark)\n", (unsigned long)fault_stack_used(),
-                 (unsigned long)fault_stack_size());
+  uint32_t ks, as;
+  kernel_stack_report(&ks, &as);
+  console_printf("stack    kernel %lu of %lu bytes, main loop %lu of %lu bytes used (high-water marks)\n",
+                 (unsigned long)ks, (unsigned long)fault_stack_size(), (unsigned long)as,
+                 (unsigned long)kernel_app_stack_size());
   if (fault_last() != NULL) {
     console_puts("fault    last reset: ");
     fault_print(fault_last());
   }
   console_printf("console  output ring %u B, %lu bytes sent while full\n", 2048u, (unsigned long)console_tx_waits());
-  uint32_t per_us = HAL_RCC_GetSYSCLKFreq() / 1000000u;
+  uint32_t per_us = SystemCoreClock / 1000000u;
   console_printf("loop     max %lu us since last 'info' (blocking check); per task:",
                  (unsigned long)(st.loop_max_cycles / per_us));
   static const char *const loop_tasks[8] = { "pvd", "buttons", "console", "ui", "display", "leds", "usb", "link" };
@@ -211,6 +216,8 @@ static void handle_buttons(void)
   }
 }
 
+static void app_loop(void) __attribute__((noreturn));
+
 void app_run(void)
 {
   fault_stack_paint();  /* first: measures the deepest stack use from here on */
@@ -241,8 +248,9 @@ void app_run(void)
   }
   console_puts("[tamp] tamper detection on: HSE clock, RTC overflow, crypto fault\n");
   mpu_init();           /* after fault_init: a violation is a MemManage fault -> fault trap */
-  console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only, "
-                 "unprivileged sandbox for computer data\n",
+  kernel_init();        /* SVC gate, USB interrupt stub, cycle timer */
+  console_printf("[mpu] %u regions: kernel RAM and vault flash privileged, main loop unprivileged, "
+                 "sandbox for computer data\n",
                  (unsigned)MPU_REGIONS_USED);
   pvd_init();
   console_printf("[pvd] supply monitor on (lock below 2.9 V), VDD %s\n", pvd_low() ? "LOW" : "ok");
@@ -268,16 +276,19 @@ void app_run(void)
   display_init();
   ui_init(st.crypto_ok);
 
-  /* DWT cycle counter: measures the longest main-loop iteration. */
-  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-  DWT->CYCCNT = 0;
-  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-
+  (void)epd_dma_enabled();   /* reads the DMA channel's trigger setting while still privileged */
   console_puts("> ");
+  /* From here on the main loop runs unprivileged on its own stack (kernel.h). */
+  kernel_start_app(app_loop);
+}
+
+/* The main loop (unprivileged). */
+static void app_loop(void)
+{
   for (;;) {
-    uint32_t t0 = DWT->CYCCNT, tl = t0, tn;
+    uint32_t t0 = cycles_now(), tl = t0, tn;
     uint32_t td[8];
-#define LOOP_TASK(i) do { tn = DWT->CYCCNT; td[i] = tn - tl; tl = tn; } while (0)
+#define LOOP_TASK(i) do { tn = cycles_now(); td[i] = tn - tl; tl = tn; } while (0)
     if (pvd_poll()) {
       ui_lock_power();
       console_puts("\n[pvd] supply below 2.9 V: locked\n");
@@ -300,7 +311,7 @@ void app_run(void)
     ramdisk_gate_poll();
     LOOP_TASK(7);
 #undef LOOP_TASK
-    uint32_t dt = DWT->CYCCNT - t0;
+    uint32_t dt = cycles_now() - t0;
     if (st.loop_reset) {
       st.loop_reset = false;
       st.loop_max_cycles = 0;

@@ -1,5 +1,6 @@
 /* Console commands of development builds: flash test, vault, entries, audit, TOTP,
  * password generator, backup words and identity profiles. Never in the demo build. */
+#include "cycles.h"
 #include "cmds.h"
 
 #include <stdio.h>
@@ -169,17 +170,9 @@ void cmd_vault(int argc, char **argv)
   }
   console_printf("vault    %s, attempts left %u, state record seq %lu\n", vault_state_name(vault_state()),
                  vault_attempts_left(), (unsigned long)vault_state_seq());
-  const uint8_t *k = vault_key();
-  if (k != NULL) {
-    /* Key identifier for tests: 4 bytes of SHA-256(key || "id"), not the key. */
-    uint8_t buf[VAULT_KEY_LEN + 2], h[32];
-    memcpy(buf, k, VAULT_KEY_LEN);
-    buf[VAULT_KEY_LEN] = 'i';
-    buf[VAULT_KEY_LEN + 1] = 'd';
-    if (crypto_sha256(buf, sizeof(buf), h)) {
-      console_printf("key id   %02x%02x%02x%02x\n", h[0], h[1], h[2], h[3]);
-    }
-    crypto_wipe(buf, sizeof(buf));
+  uint8_t h[4];
+  if (vault_key_id(h)) {    /* computed by the kernel: the key itself is out of reach here */
+    console_printf("key id   %02x%02x%02x%02x\n", h[0], h[1], h[2], h[3]);
   }
 }
 
@@ -541,19 +534,19 @@ static void gen_stats(uint32_t n)
   char a[80], pw[PWGEN_OUT_MAX];
   static uint32_t cnt[128];
   size_t len;
-  uint32_t total = 0, fails = 0, t0 = DWT->CYCCNT, worst = 0;
+  uint32_t total = 0, fails = 0, t0 = cycles_now(), worst = 0;
   ui_gen_get_options(&o);
   memset(cnt, 0, sizeof(cnt));
   for (uint32_t i = 0; i < n; i++) {
-    uint32_t c0 = DWT->CYCCNT;
+    uint32_t c0 = cycles_now();
     if (!pwgen_generate(&o, gen_rng, pw, sizeof(pw), &len)) { fails++; continue; }
-    uint32_t dc = DWT->CYCCNT - c0;
+    uint32_t dc = cycles_now() - c0;
     if (dc > worst) worst = dc;
     for (size_t k = 0; k < len; k++) cnt[(uint8_t)pw[k] & 0x7Fu]++;
     total += (uint32_t)len;
   }
   crypto_wipe(pw, sizeof(pw));
-  uint32_t cyc = DWT->CYCCNT - t0;
+  uint32_t cyc = cycles_now() - t0;
   console_printf("gen      %lu results, %lu failed, avg %lu us, worst %lu us\n", (unsigned long)n,
                  (unsigned long)fails, (unsigned long)(cyc / (SystemCoreClock / 1000000u) / (n ? n : 1u)),
                  (unsigned long)(worst / (SystemCoreClock / 1000000u)));
@@ -595,15 +588,15 @@ static void gen_timing(void)
   char w[WORDLIST_MANY_MAX][WORDLIST_MAXLEN + 1u];
   uint32_t us = SystemCoreClock / 1000000u;
   for (unsigned i = 0; i < sizeof(idx) / sizeof(idx[0]); i++) {
-    uint32_t c0 = DWT->CYCCNT;
+    uint32_t c0 = cycles_now();
     (void)wordlist_get(idx[i], w[0]);
-    console_printf("word %4u  %lu cycles\n", idx[i], (unsigned long)(DWT->CYCCNT - c0));
+    console_printf("word %4u  %lu cycles\n", idx[i], (unsigned long)(cycles_now() - c0));
   }
   for (uint8_t n = 1; n <= WORDLIST_MANY_MAX; n = (uint8_t)(n == 1u ? 6u : n + 4u)) {
     for (uint8_t j = 0; j < n; j++) many[j] = (uint16_t)(j * 777u);
-    uint32_t c0 = DWT->CYCCNT;
+    uint32_t c0 = cycles_now();
     (void)wordlist_get_many(many, n, w);
-    console_printf("%2u words in one pass  %lu us\n", n, (unsigned long)((DWT->CYCCNT - c0) / us));
+    console_printf("%2u words in one pass  %lu us\n", n, (unsigned long)((cycles_now() - c0) / us));
   }
   crypto_wipe(w, sizeof(w));
 }

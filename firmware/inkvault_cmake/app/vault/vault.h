@@ -47,8 +47,12 @@ void vault_lock(void);
 vault_result_t vault_wipe(void);
 /* Re-wrap the vault key under a new PIN (vault must be unlocked). */
 vault_result_t vault_change_pin(const char *new_pin);
-/* Vault key while unlocked, else NULL. */
+/* Vault key while unlocked, else NULL. Kernel memory: unprivileged code may only test
+ * it against NULL (kernel.h). */
 const uint8_t *vault_key(void);
+/* Key identifier for tests: the first 4 bytes of SHA-256(key || "id"), not the key.
+ * False while locked. */
+bool vault_key_id(uint8_t id[4]);
 
 /* Settings word kept in the state record (settings.h); 0 = none / no vault. */
 uint32_t vault_settings(void);

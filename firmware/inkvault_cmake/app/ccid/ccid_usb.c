@@ -36,7 +36,6 @@ _Static_assert(USB_MAX_EP * 8u + 2u * USB_EP0_MPS + USB_KBD_EP_SIZE + USB_CDC_NO
 #define TX_STUCK_MS         5000u    /* nobody reads the bulk IN: the host program is gone */
 #define RX_MAX              (CCID_MSG_MAX + USB_CCID_EP_SIZE)
 
-bool piv_fw_verify(const uint8_t pub[PIV_P256_PUB], const uint8_t h[32], const uint8_t r[32], const uint8_t s[32]);
 
 typedef enum { SRC_NONE = 0, SRC_USB, SRC_CONSOLE, SRC_DEVICE_GEN, SRC_DEVICE_PINRESET } src_t;
 
@@ -410,18 +409,6 @@ static int hexval(char c)
 }
 #endif
 
-static void selftest(void)
-{
-  uint8_t d[32], pub[65], h[32], r[32], sg[32];
-  bool ok = ecc_p256_keygen(d, pub) && crypto_sha256("InkVault PIV selftest", sizeof("InkVault PIV selftest") - 1u, h) && piv_port_sign(d, NULL, h, r, sg);
-  bool good = ok && piv_fw_verify(pub, h, r, sg);
-  h[0] ^= 1u;
-  bool bad = ok && piv_fw_verify(pub, h, r, sg);
-  crypto_wipe(d, sizeof(d));
-  console_printf("ccid selftest: ECDSA P-256 sign %s, verify %s, tampered hash %s -> %s\n", ok ? "ok" : "FAILED",
-                 good ? "ok" : "FAILED", bad ? "ACCEPTED" : "rejected", ok && good && !bad ? "PASS" : "FAIL");
-}
-
 void ccid_cmd(int argc, char **argv)
 {
   const char *sub = argc > 1 ? argv[1] : "status";
@@ -445,7 +432,7 @@ void ccid_cmd(int argc, char **argv)
     for (int i = 0; i < 65; i++) console_printf("%02X", pub[i]);
     console_printf("\n");
   } else if (strcmp(sub, "selftest") == 0) {
-    selftest();
+    piv_port_selftest();
   } else if (strcmp(sub, "gen") == 0) {
     if (!request_device(true)) {
       console_printf("ccid gen: vault locked or busy\n");

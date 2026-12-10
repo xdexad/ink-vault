@@ -14,6 +14,7 @@
 /* Call from the main loop. */
 static inline void usb_poll(void)
 {
+  usb_service();
   usb_kbd_poll();
   usb_cdc_poll();
   usb_msc_poll();

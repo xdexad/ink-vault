@@ -50,6 +50,8 @@ bool piv_port_random(void *buf, size_t len);
 /* 16 bytes that identify this device (CHUID GUID, certificate serial). */
 void piv_port_guid(uint8_t guid[16]);
 void piv_port_wipe(void *p, size_t len);
+/* Console self-test of the signature (firmware port only; prints the result). */
+void piv_port_selftest(void);
 
 /* Parsers of the computer's command data (piv_scan.h) run through this. The firmware runs fn(arg)
  * unprivileged in the sandbox, whose data area is piv_port_scan_area() (at least sizeof(piv_scan_t)

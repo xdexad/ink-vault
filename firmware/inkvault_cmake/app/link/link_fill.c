@@ -116,7 +116,7 @@ static struct {
   uint8_t out[3u + TITLE_MAX + 2u];
   uint8_t out_len;
   bool was_configured;
-} f SECRET_RAM;
+} f SECRET_RAM_APP;
 
 static bool unlocked(void) { return vault_key() != NULL; }
 
@@ -129,7 +129,7 @@ static struct {
   uint16_t entry;
   char title[TITLE_MAX];
   char domain[FILL_DOMAIN_MAX + 1u];
-} np SECRET_RAM;
+} np SECRET_RAM_APP;
 
 static bool np_rng(void *buf, size_t len) { return crypto_random(buf, len); }
 

@@ -33,7 +33,7 @@ static struct {
   uint8_t right;                       /* quadrant of the right answer */
   uint8_t shown;                       /* progress shown (percent) */
   char label[4][7];
-} b SECRET_RAM;
+} b SECRET_RAM_APP;
 
 static bool rng(void *buf, size_t len) { return crypto_random(buf, len); }
 

@@ -189,6 +189,20 @@ const uint8_t *vault_key(void)
   return state == VAULT_UNLOCKED ? vk : NULL;
 }
 
+bool vault_key_id(uint8_t id[4])
+{
+  if (state != VAULT_UNLOCKED) return false;
+  uint8_t buf[VAULT_KEY_LEN + 2], h[32];
+  memcpy(buf, vk, VAULT_KEY_LEN);
+  buf[VAULT_KEY_LEN] = 'i';
+  buf[VAULT_KEY_LEN + 1] = 'd';
+  bool ok = crypto_sha256(buf, sizeof(buf), h);
+  crypto_wipe(buf, sizeof(buf));
+  if (ok) memcpy(id, h, 4);
+  crypto_wipe(h, sizeof(h));
+  return ok;
+}
+
 vault_result_t vault_wipe(void)
 {
   crypto_wipe(vk, sizeof(vk));

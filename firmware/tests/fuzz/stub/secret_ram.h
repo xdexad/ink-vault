@@ -2,4 +2,5 @@
 #ifndef SECRET_RAM_H
 #define SECRET_RAM_H
 #define SECRET_RAM
+#define SECRET_RAM_APP
 #endif

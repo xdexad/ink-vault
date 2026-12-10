@@ -1,5 +1,6 @@
 /* Console commands: clock, self-tests, and (development builds) button emulation, LEDs,
  * DFU, cache, RNG, UI, standby, USB, typing, drive and keyboard settings. */
+#include "cycles.h"
 #include "cmds.h"
 #include "mpu.h"
 #include "sandbox.h"
@@ -28,7 +29,7 @@
 #include "link_secure.h"
 #include "ecc_p256.h"
 #include "main.h"
-#include "mx_icache.h"
+#include "kernel.h"
 #include "nvm.h"
 #include "ramdisk.h"
 #include "rtc_clock.h"
@@ -80,6 +81,7 @@ static bool parse_fields(const char *p, char sep, uint32_t out[3])
   return true;
 }
 
+#if INKVAULT_DEV_COMMANDS
 /* "-12.5" -> -1250 (hundredths); at most two decimals. */
 static bool parse_centi(const char *t, int32_t *out)
 {
@@ -101,6 +103,7 @@ static bool parse_centi(const char *t, int32_t *out)
   *out = (v * 100 + frac) * (neg ? -1 : 1);
   return true;
 }
+#endif
 
 void cmd_time(int argc, char **argv)
 {
@@ -133,6 +136,7 @@ void cmd_time(int argc, char **argv)
       return;
     }
   } else if (argc >= 2 && strcmp(argv[1], "cal") == 0) {
+#if INKVAULT_DEV_COMMANDS
     if (argc >= 3) {
       int32_t v;
       if (!parse_centi(argv[2], &v) || !rtc_clock_cal_set(v)) {
@@ -140,6 +144,7 @@ void cmd_time(int argc, char **argv)
         return;
       }
     }
+#endif
     int32_t c = rtc_clock_cal_get();
     int32_t a = c < 0 ? -c : c;
     console_printf("cal      %s%ld.%02ld ppm (%s; rtc_cal.py measures the drift)\n", c < 0 ? "-" : "+",
@@ -178,24 +183,24 @@ static void gcm_stress(uint32_t n)
                  (unsigned long)(HAL_GetTick() - t0));
 }
 
-/* Speed of the crypto primitives on 1 KB (DWT cycle counter): average per call. */
+/* Speed of the crypto primitives on 1 KB (cycle timer, cycles.h): average per call. */
 static void crypto_bench(void)
 {
   static uint8_t buf[1024], out[1024];
   uint8_t key[32] = { 1 }, nonce[12] = { 2 }, tag[16], h[32];
   const uint32_t n = 32u, mhz = SystemCoreClock / 1000000u;
-  uint32_t c0 = DWT->CYCCNT;
+  uint32_t c0 = cycles_now();
   for (uint32_t i = 0; i < n; i++) (void)crypto_gcm_encrypt(key, nonce, NULL, 0, buf, out, sizeof(buf), tag);
-  uint32_t enc = (DWT->CYCCNT - c0) / n / mhz;
-  c0 = DWT->CYCCNT;
+  uint32_t enc = (cycles_now() - c0) / n / mhz;
+  c0 = cycles_now();
   for (uint32_t i = 0; i < n; i++) (void)crypto_gcm_decrypt(key, nonce, NULL, 0, out, buf, sizeof(buf), tag);
-  uint32_t dec = (DWT->CYCCNT - c0) / n / mhz;
-  c0 = DWT->CYCCNT;
+  uint32_t dec = (cycles_now() - c0) / n / mhz;
+  c0 = cycles_now();
   for (uint32_t i = 0; i < n; i++) (void)crypto_random(buf, sizeof(buf));
-  uint32_t rng = (DWT->CYCCNT - c0) / n / mhz;
-  c0 = DWT->CYCCNT;
+  uint32_t rng = (cycles_now() - c0) / n / mhz;
+  c0 = cycles_now();
   for (uint32_t i = 0; i < n; i++) (void)crypto_sha256(buf, sizeof(buf), h);
-  uint32_t sha = (DWT->CYCCNT - c0) / n / mhz;
+  uint32_t sha = (cycles_now() - c0) / n / mhz;
   crypto_wipe(buf, sizeof(buf));
   crypto_wipe(out, sizeof(out));
   console_printf("bench    1 KB: AES-256-GCM encrypt %lu us, decrypt %lu us, RNG %lu us, SHA-256 %lu us\n",
@@ -282,7 +287,13 @@ void cmd_pvd(int argc, char **argv)
 static uint32_t sbx_read_secret(void *arg)
 {
   (void)arg;
-  return *(volatile uint32_t *)SRAM2_BASE;           /* vault key area */
+  return *(volatile uint32_t *)SRAM2_BASE;           /* application secrets (frames, fill values) */
+}
+
+static uint32_t sbx_app_ram(void *arg)
+{
+  (void)arg;
+  return *(volatile uint32_t *)(sandbox_base() + SANDBOX_SIZE);   /* the application's RAM after the arena */
 }
 
 static uint32_t sbx_peripheral(void *arg)
@@ -326,6 +337,7 @@ void cmd_mpu(int argc, char **argv)
       console_printf("sandboxed add in its own arena: %lu (expect 42)\n", (unsigned long)sandbox_call(sbx_ok, w));
       const char *what = argc > 3 ? argv[3] : "";
       sandbox_fn_t fn = strcmp(what, "secret") == 0 ? sbx_read_secret
+                      : strcmp(what, "appram") == 0 ? sbx_app_ram
                       : strcmp(what, "periph") == 0 ? sbx_peripheral : strcmp(what, "svc") == 0 ? sbx_svc : NULL;
       if (fn == NULL) return;
       console_printf("sandboxed %s access (expect a fault) ...\n", what);
@@ -337,12 +349,47 @@ void cmd_mpu(int argc, char **argv)
     if (strcmp(argv[2], "nullwrite") == 0) {
       console_puts("writing through a NULL pointer (expect MemManage) ...\n");
       console_flush();
-      volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)mpu_null_addr();
+      volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)0x20u;   /* not 0: a store to NULL may be dropped */
       *p = 0u;
       console_puts("returned: the write was not blocked (MPU off?)\n");
       return;
     }
-    console_puts("usage: mpu [test ramexec|nullwrite|sandbox [secret|periph|svc]]\n");
+    /* The main loop is unprivileged: kernel RAM, privileged peripherals and kernel calls with a
+     * pointer into kernel memory must all end in the fault trap. */
+    if (strcmp(argv[2], "kernelram") == 0) {
+      console_printf("reading kernel RAM at %08lX (expect MemManage) ...\n", (unsigned long)mpu_kernel_ram_addr());
+      console_flush();
+      console_printf("returned: %08lX, not blocked\n", (unsigned long)*(volatile uint32_t *)mpu_kernel_ram_addr());
+      return;
+    }
+    if (strcmp(argv[2], "secret") == 0) {
+      console_puts("reading the kernel part of SRAM2 (expect MemManage) ...\n");
+      console_flush();
+      console_printf("returned: %08lX, not blocked\n", (unsigned long)*(volatile uint32_t *)(mpu_app_ram_end() + 64u));
+      return;
+    }
+    if (strcmp(argv[2], "flashreg") == 0) {
+      console_puts("reading the flash controller (expect a fault) ...\n");
+      console_flush();
+      console_printf("returned: %08lX, not blocked\n", (unsigned long)FLASH->SR);
+      return;
+    }
+    if (strcmp(argv[2], "badptr") == 0) {
+      console_puts("kernel call with an output buffer in kernel RAM (expect a rejected call, vector 11) ...\n");
+      console_flush();
+      (void)crypto_random((void *)mpu_kernel_ram_addr(), 16u);
+      console_puts("returned: the kernel wrote into its own RAM\n");
+      return;
+    }
+    if (strcmp(argv[2], "badrange") == 0) {
+      console_puts("kernel call whose buffer runs from application RAM into kernel RAM (expect vector 11) ...\n");
+      console_flush();
+      (void)crypto_random((void *)(mpu_app_ram_end() - 8u), 64u);
+      console_puts("returned: not blocked\n");
+      return;
+    }
+    console_puts("usage: mpu [test ramexec|nullwrite|kernelram|secret|flashreg|badptr|badrange|"
+                 "sandbox [secret|appram|periph|svc]]\n");
     return;
   }
 #else
@@ -350,7 +397,9 @@ void cmd_mpu(int argc, char **argv)
 #endif
   console_printf("mpu      %s\n", mpu_enabled() ? "on (privileged default map for the rest)" : "OFF");
   for (uint32_t n = 0; mpu_region_str(n, line, sizeof(line)); n++) console_printf("  %s\n", line);
-  console_printf("sandbox  %lu unprivileged calls (link frames, PUT and smart-card data parsing)\n", (unsigned long)sandbox_calls());
+  console_printf("kernel   main loop %s, %lu kernel calls\n", kernel_app_started() ? "unprivileged" : "privileged",
+                 (unsigned long)kernel_calls());
+  console_printf("sandbox  %lu calls (link frames, PUT and smart-card data parsing)\n", (unsigned long)sandbox_calls());
 }
 
 #if INKVAULT_DEV_COMMANDS
@@ -463,13 +512,13 @@ void cmd_dfu(int argc, char **argv)
 
 void cmd_icache(int argc, char **argv)
 {
-  hal_icache_handle_t *h = mx_icache_gethandle();
   if (argc > 1 && strcmp(argv[1], "off") == 0) {
-    console_printf("icache stop: %s\n", HAL_ICACHE_Stop(h) == HAL_OK ? "ok" : "error");
+    console_printf("icache stop: %s\n", kernel_icache(0) ? "ok" : "error");
   } else if (argc > 1 && strcmp(argv[1], "on") == 0) {
-    console_printf("icache start: %s\n", HAL_ICACHE_Start(h, HAL_ICACHE_IT_NONE) == HAL_OK ? "ok" : "error");
+    console_printf("icache start: %s\n", kernel_icache(1) ? "ok" : "error");
+  } else {
+    console_puts("usage: icache on|off\n");
   }
-  console_printf("icache CR 0x%08lX SR 0x%08lX\n", (unsigned long)ICACHE->CR, (unsigned long)ICACHE->SR);
 }
 
 void cmd_rng(int argc, char **argv)
@@ -587,7 +636,7 @@ void cmd_reset(int argc, char **argv)
   (void)argc; (void)argv;
   console_puts("resetting...\n");
   console_flush();
-  NVIC_SystemReset();
+  kernel_reset();
 }
 
 void cmd_usb(int argc, char **argv)

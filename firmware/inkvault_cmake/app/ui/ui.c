@@ -1,6 +1,7 @@
 /* UI core: screen switching, refresh requests, timers, auto-lock and the
  * system screens (boot, lock, setup, wrong PIN, wiped, message).
  * Layouts follow the e-paper design mockups (strict and geek sheets). */
+#include "cycles.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -552,10 +553,10 @@ static void ui_render_screen(bool full);
 
 static void ui_render(bool full)
 {
-  uint32_t c0 = DWT->CYCCNT;
+  uint32_t c0 = cycles_now();
   ui_screen_t sc = u.screen;
   ui_render_screen(full);
-  uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000u);
+  uint32_t us = (cycles_now() - c0) / (SystemCoreClock / 1000000u);
   if (us > draw_max_us[sc]) draw_max_us[sc] = (uint16_t)(us > 0xFFFFu ? 0xFFFFu : us);
 }
 

@@ -28,7 +28,7 @@ static struct {
   bool have;
   bool failed;
   uint8_t opt;           /* cursor in the options editor */
-} g SECRET_RAM;
+} g SECRET_RAM_APP;
 
 static bool rng(void *buf, size_t len) { return crypto_random(buf, len); }
 

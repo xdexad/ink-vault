@@ -2,6 +2,7 @@
  * FULL for red accents and ghosting cleanup), the panel restore cycle and
  * the display console commands (epd, rot, fb). The normal screen content is
  * drawn by a renderer callback (the UI). */
+#include "cycles.h"
 #include "display.h"
 
 #include <stdio.h>
@@ -158,9 +159,9 @@ static void render_screen(bool full);
 /* Draws the frame buffers; the time is shown by 'info' (drawing only, not the panel refresh). */
 static void render(bool full)
 {
-  uint32_t c0 = DWT->CYCCNT;
+  uint32_t c0 = cycles_now();
   render_screen(full);
-  uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000u);
+  uint32_t us = (cycles_now() - c0) / (SystemCoreClock / 1000000u);
   render_last_us = us;
   if (us > render_max_us) {
     render_max_us = us;

@@ -5,7 +5,6 @@
 
 #include "main.h"
 #include "nvm.h"
-#include "sandbox.h"
 
 #define AP_RW_PRIV  0u      /* RBAR.AP: read/write, privileged only */
 #define AP_RW_ANY   1u      /* read/write, any privilege */
@@ -15,48 +14,104 @@
 #define ATTR_SRAM   1u      /* MAIR attr 1: normal, write-back, read/write-allocate (default map, SRAM region) */
 #define ATTR_NC     2u      /* MAIR attr 2: normal, non-cacheable: OTP / device info (a cacheable read of
                              * 0x08FFF800 is a BusFault) and the vault flash (always the programmed data) */
+#define ATTR_DEV    3u      /* MAIR attr 3: device nGnRE (default map, peripherals) */
+
+#define R_APP_RAM   4u      /* region numbers that change around a sandbox call */
+#define R_APB       6u
+#define R_GPIO      7u
+
+#define SRAM_LAST   (SRAM2_BASE + 0x20000u - 1u)
+#define APB_FIRST   0x40000000u
+#define APB_LAST    0x4001FFFFu
+#define GPIO_FIRST  0x42020000u
+#define GPIO_LAST   0x42021FFFu
 
 typedef struct {
   uint32_t base, limit;     /* limit = last byte */
   uint8_t ap, xn, attr;
 } region_t;
 
-#define SRAM_LAST   (SRAM2_BASE + 0x20000u - 1u)
+extern uint8_t __app_ram_start__[];   /* linker script: application part of SRAM1 + SRAM2 */
+extern uint8_t __sram2_app_end__[];
+extern uint8_t __kdata_start__[];
 
 static region_t regions[MPU_REGIONS_USED];
 
+static void program(uint32_t n)
+{
+  const region_t *r = &regions[n];
+  MPU->RNR = n;
+  MPU->RBAR = (r->base & MPU_RBAR_BASE_Msk) | ((uint32_t)r->ap << MPU_RBAR_AP_Pos) |
+              ((uint32_t)r->xn << MPU_RBAR_XN_Pos);
+  MPU->RLAR = (r->limit & MPU_RLAR_LIMIT_Msk) | ((uint32_t)r->attr << MPU_RLAR_AttrIndx_Pos) | MPU_RLAR_EN_Msk;
+}
+
+uintptr_t mpu_app_ram_start(void)
+{
+  return (uintptr_t)__app_ram_start__;
+}
+
+uintptr_t mpu_app_ram_end(void)
+{
+  return (uintptr_t)__sram2_app_end__;
+}
+
+uintptr_t mpu_kernel_ram_addr(void)
+{
+  return (uintptr_t)__kdata_start__;
+}
+
 void mpu_init(void)
 {
-  uintptr_t sb = sandbox_base();
-  /* SRAM is split around the sandbox arena (ARMv8-M regions must not overlap). */
+  uint32_t app0 = (uint32_t)mpu_app_ram_start(), app1 = (uint32_t)mpu_app_ram_end();
+  /* ARMv8-M regions must not overlap: SRAM is split into kernel / application / kernel. */
   const region_t def[MPU_REGIONS_USED] = {
     { FLASH_BASE,       NVM_BASE - 1u,                   AP_RO_ANY,  0u, ATTR_CODE },
     { NVM_BASE,         NVM_BASE + NVM_SIZE - 1u,        AP_RW_PRIV, 1u, ATTR_NC },
     { FLASH_OTP_BASE,   0x08FFFFFFu,                     AP_RO_ANY,  1u, ATTR_NC },
-    { SRAM1_BASE,       (uint32_t)sb - 1u,               AP_RW_PRIV, 1u, ATTR_SRAM },
-    { 0x00000000u,      0x00000FFFu,                     AP_RO_ANY,  1u, ATTR_CODE },
-    { (uint32_t)sb,     (uint32_t)sb + SANDBOX_SIZE - 1u, AP_RW_ANY, 1u, ATTR_SRAM },
-    { (uint32_t)sb + SANDBOX_SIZE, SRAM_LAST,            AP_RW_PRIV, 1u, ATTR_SRAM },
+    { SRAM1_BASE,       app0 - 1u,                       AP_RW_PRIV, 1u, ATTR_SRAM },
+    { app0,             app1 - 1u,                       AP_RW_ANY,  1u, ATTR_SRAM },
+    { app1,             SRAM_LAST,                       AP_RW_PRIV, 1u, ATTR_SRAM },
+    { APB_FIRST,        APB_LAST,                        AP_RW_ANY,  1u, ATTR_DEV },
+    { GPIO_FIRST,       GPIO_LAST,                       AP_RW_ANY,  1u, ATTR_DEV },
   };
   for (uint32_t n = 0; n < MPU_REGIONS_USED; n++) regions[n] = def[n];
   __DMB();
   MPU->CTRL = 0u;
-  MPU->MAIR0 = (0xAAu << (8u * ATTR_CODE)) | (0xFFu << (8u * ATTR_SRAM)) | (0x44u << (8u * ATTR_NC));
-  for (uint32_t n = 0; n < MPU_REGIONS_USED; n++) {
-    const region_t *r = &regions[n];
-    MPU->RNR = n;
-    MPU->RBAR = (r->base & MPU_RBAR_BASE_Msk) | ((uint32_t)r->ap << MPU_RBAR_AP_Pos) |
-                ((uint32_t)r->xn << MPU_RBAR_XN_Pos);
-    MPU->RLAR = (r->limit & MPU_RLAR_LIMIT_Msk) | ((uint32_t)r->attr << MPU_RLAR_AttrIndx_Pos) | MPU_RLAR_EN_Msk;
-  }
+  MPU->MAIR0 = (0xAAu << (8u * ATTR_CODE)) | (0xFFu << (8u * ATTR_SRAM)) | (0x44u << (8u * ATTR_NC)) |
+               (0x04u << (8u * ATTR_DEV));
+  for (uint32_t n = 0; n < MPU_REGIONS_USED; n++) program(n);
   MPU->CTRL = MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_ENABLE_Msk;
   __DSB();
   __ISB();
 }
 
-uintptr_t mpu_null_addr(void)
+void mpu_sandbox_enter(uintptr_t base, uint32_t size)
 {
-  return (uintptr_t)0x20u;    /* not 0: the compiler may treat a store to NULL as undefined and drop it */
+  __DMB();
+  MPU->RNR = R_APP_RAM;
+  MPU->RLAR = 0u;                                  /* off while it changes */
+  MPU->RBAR = ((uint32_t)base & MPU_RBAR_BASE_Msk) | (AP_RW_ANY << MPU_RBAR_AP_Pos) | MPU_RBAR_XN_Msk;
+  MPU->RLAR = (((uint32_t)base + size - 1u) & MPU_RLAR_LIMIT_Msk) | (ATTR_SRAM << MPU_RLAR_AttrIndx_Pos) |
+              MPU_RLAR_EN_Msk;
+  MPU->RNR = R_APB;
+  MPU->RLAR = 0u;
+  MPU->RNR = R_GPIO;
+  MPU->RLAR = 0u;
+  __DSB();
+  __ISB();
+}
+
+void mpu_sandbox_exit(void)
+{
+  __DMB();
+  MPU->RNR = R_APP_RAM;
+  MPU->RLAR = 0u;
+  program(R_APP_RAM);
+  program(R_APB);
+  program(R_GPIO);
+  __DSB();
+  __ISB();
 }
 
 bool mpu_enabled(void)

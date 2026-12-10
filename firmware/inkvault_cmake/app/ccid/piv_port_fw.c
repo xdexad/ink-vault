@@ -9,6 +9,7 @@
 
 #include <string.h>
 
+#include "console.h"
 #include "crypto.h"
 #include "ecc_p256.h"
 #include "entries.h"
@@ -257,4 +258,18 @@ void *piv_port_scan_area(void)
 uint32_t piv_port_scan(piv_scan_fn fn, void *arg)
 {
   return sandbox_call(fn, arg);
+}
+
+/* Console self-test (kernel call): sign with a fresh key, verify, verify a tampered hash. */
+void piv_port_selftest(void)
+{
+  uint8_t d[32], pub[65], h[32], r[32], sg[32];
+  bool ok = ecc_p256_keygen(d, pub) && crypto_sha256("InkVault PIV selftest", sizeof("InkVault PIV selftest") - 1u, h) &&
+            piv_port_sign(d, NULL, h, r, sg);
+  bool good = ok && piv_fw_verify(pub, h, r, sg);
+  h[0] ^= 1u;
+  bool bad = ok && piv_fw_verify(pub, h, r, sg);
+  crypto_wipe(d, sizeof(d));
+  console_printf("ccid selftest: ECDSA P-256 sign %s, verify %s, tampered hash %s -> %s\n", ok ? "ok" : "FAILED",
+                 good ? "ok" : "FAILED", bad ? "ACCEPTED" : "rejected", ok && good && !bad ? "PASS" : "FAIL");
 }

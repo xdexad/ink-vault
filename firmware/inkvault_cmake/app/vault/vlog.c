@@ -524,6 +524,7 @@ uint32_t vlog_debug_offset(uint16_t id)
 
 void vlog_debug_dump(uint16_t id, void (*print)(const char *fmt, ...))
 {
+  if (id >= VLOG_MAX_IDS) return;
   rec_hdr_t h;
   memset(&h, 0, sizeof(h));
   (void)nvm_read(idx[id].off, &h, sizeof(h));

@@ -8,7 +8,9 @@
 
 #include <string.h>
 
+#include "kernel.h"
 #include "main.h"
+#include "mx_usb_drd_fs.h"
 #include "usb_desc.h"
 #include "usb_port.h"
 
@@ -47,19 +49,28 @@ static const usb_class_t *ep0_out_cls;
 /* ------------------------------------------------------------------ */
 /* Locking and endpoint helpers                                        */
 
+/* The USB interrupt only sets usb_irq_pending (kernel.c masks it); the HAL
+ * handler and every class callback run here, in the main loop, unprivileged.
+ * Nothing else runs USB code concurrently, so the lock is a nesting count only. */
+volatile bool usb_irq_pending;
+
+void usb_service(void)
+{
+  for (uint32_t round = 0; round < 4u && usb_irq_pending; round++) {
+    usb_irq_pending = false;
+    USB_DRD_FS_IRQHandler();            /* generated: HAL_PCD_IRQHandler(&hpcd) */
+    if (stats.started) kernel_usb_irq(true);
+  }
+}
+
 void usb_lock(void)
 {
-  NVIC_DisableIRQ(USB_DRD_FS_IRQn);
-  __DSB();
-  __ISB();
   lock_depth++;
 }
 
 void usb_unlock(void)
 {
-  if (lock_depth > 0u && --lock_depth == 0u && stats.started) {
-    NVIC_EnableIRQ(USB_DRD_FS_IRQn);
-  }
+  if (lock_depth > 0u) lock_depth--;
 }
 
 static hal_pcd_ep_type_t hal_ep_type(uint8_t type)
@@ -494,7 +505,7 @@ bool usb_start(void)
   }
   pma_next = PMA_BTABLE_SIZE;
   stats.started = true;
-  NVIC_EnableIRQ(USB_DRD_FS_IRQn);
+  kernel_usb_irq(true);
   return HAL_PCD_Start(pcd) == HAL_OK;   /* enables the D+ pull-up */
 }
 
@@ -503,12 +514,13 @@ void usb_stop(void)
   if (!stats.started) {
     return;
   }
-  usb_lock();
+  kernel_usb_irq(false);
+  usb_irq_pending = false;
   (void)HAL_PCD_Stop(pcd);
   deconfigure();
   stats.started = false;
   stats.address = 0;
-  lock_depth = 0;   /* leave the IRQ disabled */
+  lock_depth = 0;
 }
 
 bool usb_is_configured(void)

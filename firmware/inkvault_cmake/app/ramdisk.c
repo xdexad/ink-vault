@@ -18,7 +18,7 @@
 #define FAT_DATE        ((uint16_t)(((2026u - 1980u) << 9) | (11u << 5) | 23u))
 #define FAT_TIME        ((uint16_t)(12u << 11))
 
-static uint8_t disk[RAMDISK_BLOCKS * MSC_BLOCK_SIZE] SECRET_RAM;
+static uint8_t disk[RAMDISK_BLOCKS * MSC_BLOCK_SIZE] SECRET_RAM_APP;
 
 static const char readme[] =
   "InkVault drive\r\n"

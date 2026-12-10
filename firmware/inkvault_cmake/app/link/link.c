@@ -40,10 +40,10 @@
 #define ENC_MAX      (COBS_MAX_ENCODED(FRAME_MAX))
 
 
-static uint8_t rx_enc[ENC_MAX] SECRET_RAM;          /* plain frames may carry passwords */
+static uint8_t rx_enc[ENC_MAX] SECRET_RAM_APP;          /* plain frames may carry passwords */
 static uint32_t rx_len;
 static bool rx_overflow;
-static uint8_t frame[FRAME_MAX] SECRET_RAM;
+static uint8_t frame[FRAME_MAX] SECRET_RAM_APP;
 static uint8_t resp[RESP_MAX];
 static uint8_t tx_enc[COBS_MAX_ENCODED(RESP_MAX) + 1u];
 static link_stats_t stats;
@@ -194,12 +194,22 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
       return LINK_ERR_DENIED;
 #endif
 #if INKVAULT_SECURE_LINK
-    case LINK_CMD_PAIR_COMMIT:
+    case LINK_CMD_PAIR_COMMIT: {
       link_fill_release_poll();
-      return link_secure_commit(p, plen, out, olen);
-    case LINK_CMD_PAIR_REVEAL:
+      uint8_t st = link_secure_commit(p, plen, out, olen);
+      if (!link_secure_pairing()) link_vault_pair_cancel();   /* a new commit ends a waiting pairing */
+      return st;
+    }
+    case LINK_CMD_PAIR_REVEAL: {
       link_fill_release_poll();                          /* its POLL goes to link_vault */
-      return link_secure_reveal(p, plen);
+      char sas[LINK_SECURE_SAS_LEN];
+      uint8_t st = link_secure_reveal(p, plen, sas);
+      if (st == LINK_PENDING) {
+        st = link_vault_pair_ask(sas);                   /* "pair" screen with the SAS */
+        if (st != LINK_PENDING) link_secure_pair_abort();
+      }
+      return st;
+    }
     case LINK_CMD_PAIR_RESUME:
       return link_secure_resume(p, plen, out, olen);
     case LINK_CMD_SECURE:
@@ -238,7 +248,7 @@ static void dispatch(const uint8_t *f, uint16_t plen)
   uint16_t olen = 0;
 
 #if INKVAULT_SECURE_LINK
-  static uint8_t inner[LINK_MAX_PAYLOAD] SECRET_RAM, sealed[LINK_MAX_PAYLOAD] SECRET_RAM;
+  static uint8_t inner[LINK_MAX_PAYLOAD] SECRET_RAM_APP, sealed[LINK_MAX_PAYLOAD] SECRET_RAM_APP;
   if (cmd == LINK_CMD_SECURE) {
     uint8_t icmd = 0;
     uint16_t ilen = 0, slen = 0;
@@ -348,7 +358,14 @@ void link_poll(void)
   link_vault_poll();
   link_fill_poll();
 #if INKVAULT_SECURE_LINK
-  link_secure_poll();
+  /* The owner's answer to a pairing goes to the kernel; a pairing the kernel ended
+   * (lock, port closed, new commit) is withdrawn from the screen here. */
+  uint8_t owner = LINK_PAIR_WAIT;
+  if (link_secure_pairing()) {
+    owner = link_vault_take_pair() ? LINK_PAIR_YES : !link_vault_waiting() ? LINK_PAIR_NO : LINK_PAIR_WAIT;
+  }
+  link_secure_poll(usb_is_configured() && usb_cdc_connected(USB_CDC_LINK), owner);
+  if (!link_secure_pairing()) link_vault_pair_cancel();
 #endif
   if (link_vault_take_dfu()) {                           /* allowed on the device: reboot after the POLL answer */
     dfu_at_ms = HAL_GetTick() + 300u;

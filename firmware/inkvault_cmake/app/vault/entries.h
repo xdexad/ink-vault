@@ -90,6 +90,7 @@ typedef struct {
   uint16_t len;
   bool cut;
 } entry_want_t;
+#define ENTRY_FIELDS_MAX 16u   /* wants per call */
 vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count);
 /* Read one field of an entry; *len = 0 if absent. */
 vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t max, uint16_t *len);

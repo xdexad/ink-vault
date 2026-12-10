@@ -8,11 +8,18 @@
 #include <stdint.h>
 
 #define LINK_SECURE_OVERHEAD 21u   /* counter 4 + inner cmd 1 + tag 16 */
+#define LINK_SECURE_SAS_LEN  8u    /* 6 digits + NUL, padded */
+
+/* The owner's answer to a waiting pairing, passed in by link_poll(). */
+enum { LINK_PAIR_WAIT = 0, LINK_PAIR_YES = 1, LINK_PAIR_NO = 2 };
 
 /* PAIR_COMMIT (0x30): H (32) -> dev_pub (65). PAIR_REVEAL (0x32): host_pub (65)
- * -> 7, SAS on the screen; POLL (link_vault) answers the owner's decision. */
+ * -> 7 with the 6-digit SAS in sas[] for the screen (link.c asks the owner, the
+ * POLL of link_vault answers the decision); link_secure_pair_abort() if the
+ * question cannot be shown. */
 uint8_t link_secure_commit(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen);
-uint8_t link_secure_reveal(const uint8_t *p, uint16_t len);
+uint8_t link_secure_reveal(const uint8_t *p, uint16_t len, char sas[LINK_SECURE_SAS_LEN]);
+void link_secure_pair_abort(void);
 
 /* SECURE (0x31): decrypt the request (counter, ciphertext of [cmd][payload], tag)
  * into *icmd / inner[*ilen]; *ctr = its counter. Status 9 not paired, 2 length,
@@ -38,8 +45,10 @@ bool link_secure_pairing(void);
 /* Right after the owner allowed a pairing, the host's one plain POLL that reports it is allowed. */
 bool link_secure_pair_poll_due(void);
 void link_secure_pair_poll_done(void);
-/* Main loop: the owner's answer, end of the session on lock / USB reset / port close. */
-void link_secure_poll(void);
+/* Main loop: owner = the owner's answer while a pairing waits (LINK_PAIR_*); host = the
+ * link port is open on a configured USB device. Ends the session on lock or !host.
+ * The kernel never calls the application's UI: link_poll() asks and withdraws. */
+void link_secure_poll(bool host, uint8_t owner);
 /* Console: one line of state (no keys). */
 void link_secure_status(char *out, uint32_t max);
 

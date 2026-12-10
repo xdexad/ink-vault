@@ -77,7 +77,7 @@ static struct {
   bool dfu_go;                        /* the owner allowed ENTER_DFU */
   bool pair_go;                       /* the owner confirmed the SAS */
   uint16_t out_max;                   /* LIST / GET response limit (0 = LINK_MAX_PAYLOAD) */
-} s SECRET_RAM;
+} s SECRET_RAM_APP;
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }

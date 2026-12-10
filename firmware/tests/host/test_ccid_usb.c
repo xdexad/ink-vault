@@ -104,11 +104,7 @@ void console_printf(const char *fmt, ...)
 bool crypto_sha256(const void *data, size_t len, uint8_t out[CRYPTO_SHA256_LEN]) { SHA256(data, len, out); return true; }
 void crypto_wipe(void *p, size_t len) { memset(p, 0, len); }
 bool ecc_p256_keygen(uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB]) { return piv_port_keygen(d, pub); }
-bool piv_fw_verify(const uint8_t pub[PIV_P256_PUB], const uint8_t h[32], const uint8_t r[32], const uint8_t s2[32])
-{
-  (void)pub; (void)h; (void)r; (void)s2;
-  return false;
-}
+void piv_port_selftest(void) {}
 
 /* ------------------------------------------------------------------ */
 /* host side */

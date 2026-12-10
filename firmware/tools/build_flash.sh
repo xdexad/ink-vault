@@ -41,6 +41,8 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG 
   -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf"
+# Privilege split: application code reaches kernel code only through the SVC gate.
+python3 "$(dirname "$0")/check_kapi.py" "$BUILD"
 
 MODE="${1:-}"
 [ -z "$MODE" ] && exit 0

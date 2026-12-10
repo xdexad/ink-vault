@@ -5,7 +5,13 @@
  * registers directly, so the HAL UART state machine is not involved.
  * Output goes through a ring buffer drained by the TXE interrupt, so a print
  * costs microseconds instead of ~87 us per character in the main loop. When
- * the ring is full (or interrupts are off) the caller sends one byte itself. */
+ * the ring is full, unprivileged code waits for the interrupt; privileged code
+ * (kernel, interrupts off) sends one byte itself.
+ *
+ * Privilege split (kernel.h): the kernel prints through console_putc too, so
+ * that path follows no pointer kept in application RAM: ring indices are
+ * masked on every use (also in the interrupt handler) and the USB console is
+ * fed from a second ring that the application drains in console_poll(). */
 #include "console.h"
 #include "power.h"
 
@@ -17,6 +23,7 @@
 
 #define RX_BUF_SIZE   256u               /* power of two */
 #define TX_BUF_SIZE   2048u              /* power of two */
+#define AUX_BUF_SIZE  1024u              /* power of two: output for the USB console */
 #define LINE_MAX      96u
 #define ARGV_MAX      8u
 
@@ -29,6 +36,12 @@ static volatile uint8_t tx_buf[TX_BUF_SIZE];
 static volatile uint32_t tx_head;        /* written by the printing code */
 static volatile uint32_t tx_tail;        /* written by ISR (or by a full-ring writer, IRQs off) */
 static volatile uint32_t tx_waits;       /* bytes sent by polling because the ring was full */
+
+#if INKVAULT_USB_CONSOLE
+static volatile uint8_t aux_buf[AUX_BUF_SIZE];
+static volatile uint32_t aux_head;       /* written by the printing code */
+static volatile uint32_t aux_tail;       /* written by console_poll */
+#endif
 
 static char line[LINE_MAX];
 static char raw_line[LINE_MAX];   /* untokenised copy for console_rest() */
@@ -51,22 +64,33 @@ void USART2_IRQHandler(void)
     USART2->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
   }
   if ((USART2->CR1 & USART_CR1_TXEIE) != 0u) {
-    while ((USART2->ISR & USART_ISR_TXE) != 0u && tx_tail != tx_head) {
-      USART2->TDR = tx_buf[tx_tail];
-      tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
+    while ((USART2->ISR & USART_ISR_TXE) != 0u && (tx_tail & (TX_BUF_SIZE - 1u)) != (tx_head & (TX_BUF_SIZE - 1u))) {
+      uint32_t t = tx_tail & (TX_BUF_SIZE - 1u);
+      USART2->TDR = tx_buf[t];
+      tx_tail = (t + 1u) & (TX_BUF_SIZE - 1u);
     }
-    if (tx_tail == tx_head) USART2->CR1 &= ~USART_CR1_TXEIE;
+    if ((tx_tail & (TX_BUF_SIZE - 1u)) == (tx_head & (TX_BUF_SIZE - 1u))) USART2->CR1 &= ~USART_CR1_TXEIE;
   }
   while (USART2->ISR & USART_ISR_RXNE) {
     uint8_t c = (uint8_t)USART2->RDR;
-    uint32_t next = (rx_head + 1u) & (RX_BUF_SIZE - 1u);
-    if (next != rx_tail) {
-      rx_buf[rx_head] = c;
+    uint32_t h = rx_head & (RX_BUF_SIZE - 1u);
+    uint32_t next = (h + 1u) & (RX_BUF_SIZE - 1u);
+    if (next != (rx_tail & (RX_BUF_SIZE - 1u))) {
+      rx_buf[h] = c;
       rx_head = next;
     } else {
       rx_overruns++;
     }
   }
+}
+
+/* Privileged caller (kernel, interrupt handler, start-up): may mask interrupts. */
+/* TXE wait bound in loop passes: well over one character time at 115200 baud and 144 MHz. */
+#define TXE_SPIN_MAX 200000u
+
+static bool privileged(void)
+{
+  return __get_IPSR() != 0u || (__get_CONTROL() & CONTROL_nPRIV_Msk) == 0u;
 }
 
 void console_init(const console_cmd_t *cmds, uint32_t count)
@@ -96,35 +120,61 @@ void console_putc(char c)
   if (c == '\n') {
     console_putc('\r');
   }
-  if (aux_write != NULL) {
-    (void)aux_write((const uint8_t *)&c, 1);   /* non-blocking, drops when full */
+#if INKVAULT_USB_CONSOLE
+  uint32_t ah = aux_head & (AUX_BUF_SIZE - 1u), an = (ah + 1u) & (AUX_BUF_SIZE - 1u);
+  if (an != (aux_tail & (AUX_BUF_SIZE - 1u))) {   /* drops when full */
+    aux_buf[ah] = (uint8_t)c;
+    aux_head = an;
   }
-  uint32_t next = (tx_head + 1u) & (TX_BUF_SIZE - 1u);
-  uint32_t pm = __get_PRIMASK();
-  __disable_irq();
-  while (next == tx_tail) {                /* full: send the oldest byte ourselves */
-    while ((USART2->ISR & USART_ISR_TXE) == 0u) {
+#endif
+  uint32_t head = tx_head & (TX_BUF_SIZE - 1u);
+  uint32_t next = (head + 1u) & (TX_BUF_SIZE - 1u);
+  if (privileged()) {
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
+    while (next == (tx_tail & (TX_BUF_SIZE - 1u))) {   /* full: send the oldest byte ourselves */
+      /* Bounded: USART2 is reachable by the unprivileged application, which must not be
+       * able to stall the kernel with interrupts masked (about 10 character times). */
+      for (uint32_t n = 0; (USART2->ISR & USART_ISR_TXE) == 0u && n < TXE_SPIN_MAX; n++) {
+      }
+      uint32_t t = tx_tail & (TX_BUF_SIZE - 1u);
+      USART2->TDR = tx_buf[t];                         /* dropped if the UART is stuck */
+      tx_tail = (t + 1u) & (TX_BUF_SIZE - 1u);
+      tx_waits++;
     }
-    USART2->TDR = tx_buf[tx_tail];
-    tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
-    tx_waits++;
+    tx_buf[head] = (uint8_t)c;
+    tx_head = next;
+    USART2->CR1 |= USART_CR1_TXEIE;
+    if (pm == 0u) __enable_irq();
+    return;
   }
-  tx_buf[tx_head] = (uint8_t)c;
+  /* Unprivileged: interrupts cannot be masked; the TXE interrupt is the only reader. */
+  if (next == (tx_tail & (TX_BUF_SIZE - 1u))) {
+    tx_waits++;
+    while (next == (tx_tail & (TX_BUF_SIZE - 1u))) {
+      USART2->CR1 |= USART_CR1_TXEIE;
+    }
+  }
+  tx_buf[head] = (uint8_t)c;
   tx_head = next;
   USART2->CR1 |= USART_CR1_TXEIE;
-  if (pm == 0u) __enable_irq();
 }
 
 void console_flush(void)
 {
   uint32_t t0 = HAL_GetTick();
-  while (tx_tail != tx_head && (HAL_GetTick() - t0) < 500u) {
-    if (__get_PRIMASK() != 0u && (USART2->ISR & USART_ISR_TXE) != 0u) {   /* IRQs off: drain here */
-      USART2->TDR = tx_buf[tx_tail];
-      tx_tail = (tx_tail + 1u) & (TX_BUF_SIZE - 1u);
+  bool masked = privileged() && __get_PRIMASK() != 0u;
+  /* With interrupts masked the tick stands still: also bounded by a spin count. */
+  uint32_t spin = 0, spin_max = 4000000u;            /* about the 500 ms of the tick limit */
+  while ((tx_tail & (TX_BUF_SIZE - 1u)) != (tx_head & (TX_BUF_SIZE - 1u)) && (HAL_GetTick() - t0) < 500u &&
+         spin++ < spin_max) {
+    if (masked && (USART2->ISR & USART_ISR_TXE) != 0u) {   /* IRQs off: drain here */
+      uint32_t t = tx_tail & (TX_BUF_SIZE - 1u);
+      USART2->TDR = tx_buf[t];
+      tx_tail = (t + 1u) & (TX_BUF_SIZE - 1u);
     }
   }
-  while ((USART2->ISR & USART_ISR_TC) == 0u && (HAL_GetTick() - t0) < 500u) {
+  while ((USART2->ISR & USART_ISR_TC) == 0u && (HAL_GetTick() - t0) < 500u && spin++ < spin_max) {
   }
 }
 
@@ -213,11 +263,29 @@ void console_poll(void)
     console_printf("\n[console] RX overrun (%lu)\n", (unsigned long)reported_overruns);
   }
 
+#if INKVAULT_USB_CONSOLE
+  /* Output for the USB console (also what the kernel printed). */
+  while (aux_tail != aux_head) {
+    uint32_t t = aux_tail & (AUX_BUF_SIZE - 1u), h = aux_head & (AUX_BUF_SIZE - 1u);
+    uint32_t n = (h > t ? h : AUX_BUF_SIZE) - t;
+    uint8_t chunk[64];
+    if (n > sizeof(chunk)) n = sizeof(chunk);
+    for (uint32_t i = 0; i < n; i++) chunk[i] = aux_buf[t + i];
+    size_t done = aux_write != NULL ? aux_write(chunk, n) : 0u;
+    if (done == 0u) {
+      aux_tail = h;                   /* no host or its ring is full: drop, as before */
+      break;
+    }
+    aux_tail = (t + (uint32_t)done) & (AUX_BUF_SIZE - 1u);
+  }
+#endif
+
   for (;;) {
     char c;
-    if (rx_tail != rx_head) {
-      c = (char)rx_buf[rx_tail];
-      rx_tail = (rx_tail + 1u) & (RX_BUF_SIZE - 1u);
+    if ((rx_tail & (RX_BUF_SIZE - 1u)) != (rx_head & (RX_BUF_SIZE - 1u))) {
+      uint32_t t = rx_tail & (RX_BUF_SIZE - 1u);
+      c = (char)rx_buf[t];
+      rx_tail = (t + 1u) & (RX_BUF_SIZE - 1u);
     } else {
       uint8_t b;
       if (aux_read == NULL || aux_read(&b, 1) == 0u) {

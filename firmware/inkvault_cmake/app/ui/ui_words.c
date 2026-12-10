@@ -23,7 +23,7 @@ static struct {
   uint8_t word;                        /* words done */
   uint16_t idx[BACKUP_WORDS];
   char label[4][7];                    /* soft keys (first letters) */
-} w SECRET_RAM;
+} w SECRET_RAM_APP;
 
 void ui_words_reset(void)
 {

@@ -5,11 +5,10 @@
  * requests and endpoint events to the function classes (HID keyboard, CDC,
  * MSC, ...). Classes are listed in usb_desc.c together with the descriptors.
  *
- * Context: HAL PCD callbacks, and therefore every class callback below, run
- * in the USB interrupt. Classes keep the IRQ part short (copy data, set
- * flags); the main loop does the work in each class's poll function.
- * Main-loop code that starts transfers uses usb_ep_transmit()/receive(),
- * which mask the USB interrupt internally. */
+ * Context: the USB interrupt is only acknowledged by the kernel (kernel.h);
+ * usb_service() runs the HAL PCD handler, and therefore every class callback
+ * below, in the main loop, unprivileged. Classes keep the callback part short
+ * (copy data, set flags); each class's poll function does the work. */
 #ifndef USB_CORE_H
 #define USB_CORE_H
 
@@ -117,9 +116,14 @@ void usb_ep_stall(uint8_t ep_addr);
 /* True while the endpoint is halted (until the host's CLEAR_FEATURE). */
 bool usb_ep_is_halted(uint8_t ep_addr);
 
-/* Mask / unmask the USB interrupt (nesting allowed) for main-loop code that
- * shares state with class IRQ callbacks. */
+/* Former interrupt masking around state shared with class callbacks: the
+ * callbacks run in the main loop now (usb_service), so these only count. */
 void usb_lock(void);
 void usb_unlock(void);
+
+/* Set by the kernel's USB interrupt stub; usb_service() (main loop) handles the
+ * interrupt and unmasks it again. */
+extern volatile bool usb_irq_pending;
+void usb_service(void);
 
 #endif /* USB_CORE_H */

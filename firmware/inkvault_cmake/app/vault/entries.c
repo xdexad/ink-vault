@@ -1,6 +1,7 @@
 /* Vault entries (TLV), see entries.h.
  * Record plaintext: repeated [tag u8][len u16 LE][value]. */
 #include "entries.h"
+#include "kernel.h"
 
 #include <string.h>
 
@@ -112,12 +113,24 @@ vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t m
   return VLOG_OK;
 }
 
+/* A smart-card key record (private key, PIN) gives the application its title only;
+ * the kernel's own PIV code reads it directly. */
+static bool hidden(uint8_t type, uint8_t tag, const void *fn)
+{
+  return type == ENTRY_KEY && tag != FIELD_TITLE && kernel_serving(fn);
+}
+
 vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t max, uint16_t *len)
 {
   uint16_t n = 0;
+  uint8_t type = 0;
   *len = 0;
-  vlog_result_t r = vlog_get(id, NULL, plain, sizeof(plain), &n);
+  vlog_result_t r = vlog_get(id, &type, plain, sizeof(plain), &n);
   if (r != VLOG_OK) return r;
+  if (hidden(type, (uint8_t)tag, (const void *)entry_field)) {
+    crypto_wipe(plain, n);
+    return VLOG_OK;                                     /* absent */
+  }
   for (uint32_t i = 0; i + 3u <= n;) {
     uint8_t t = plain[i];
     uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
@@ -139,24 +152,39 @@ vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t ma
 
 vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count)
 {
+  /* Work on a copy of the request: the output buffers may overlap want[] itself
+   * (an unprivileged caller could otherwise make one field rewrite the next
+   * request's buffer address after the kernel checked it). */
+  entry_want_t w[ENTRY_FIELDS_MAX];
+  if (count > ENTRY_FIELDS_MAX) return VLOG_ERR_TOO_BIG;
+  memcpy(w, want, count * sizeof(w[0]));
+  for (uint32_t k = 0; k < count; k++) {
+    w[k].len = 0;
+    want[k].len = 0;
+  }
   uint16_t n = 0;
-  for (uint32_t k = 0; k < count; k++) want[k].len = 0;
-  vlog_result_t r = vlog_get(id, NULL, plain, sizeof(plain), &n);
+  uint8_t type = 0;
+  vlog_result_t r = vlog_get(id, &type, plain, sizeof(plain), &n);
   if (r != VLOG_OK) return r;
   for (uint32_t i = 0; i + 3u <= n;) {
     uint8_t t = plain[i];
     uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
     if (i + 3u + l > n) break;
+    if (hidden(type, t, (const void *)entry_fields)) {
+      i += 3u + l;
+      continue;
+    }
     for (uint32_t k = 0; k < count; k++) {
-      if (want[k].tag == t && want[k].len == 0u && (l <= want[k].max || want[k].cut)) {
-        uint16_t c = l <= want[k].max ? l : want[k].max;
-        memcpy(want[k].out, &plain[i + 3], c);
-        want[k].len = c;
+      if (w[k].tag == t && w[k].len == 0u && (l <= w[k].max || w[k].cut)) {
+        uint16_t c = l <= w[k].max ? l : w[k].max;
+        memcpy(w[k].out, &plain[i + 3], c);
+        w[k].len = c;
       }
     }
     i += 3u + l;
   }
   crypto_wipe(plain, n);
+  for (uint32_t k = 0; k < count; k++) want[k].len = w[k].len;
   return VLOG_OK;
 }
 

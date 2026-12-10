@@ -20,7 +20,7 @@
 #define HID_DESC_HID      0x21u
 #define HID_DESC_REPORT   0x22u
 
-static char queue[QUEUE_SIZE] SECRET_RAM;   /* text being typed (passwords) */
+static char queue[QUEUE_SIZE] SECRET_RAM_APP;   /* text being typed (passwords) */
 static uint32_t q_head, q_tail;          /* main loop only */
 static uint8_t report[USB_KBD_EP_SIZE];  /* being sent */
 static volatile bool in_busy;

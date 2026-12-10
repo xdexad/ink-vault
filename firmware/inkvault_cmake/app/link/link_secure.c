@@ -28,12 +28,8 @@
 #include "ecc_p256.h"
 #include "link.h"
 #include "link_pairs.h"
-#include "link_vault.h"
 #include "main.h"
 #include "rtc_clock.h"
-#include "ui.h"
-#include "usb_cdc.h"
-#include "usb_core.h"
 #include "vault.h"
 #include "secret_ram.h"
 
@@ -57,8 +53,7 @@ static bool refusal_poll_due;          /* a refused pairing: its outcome POLL (4
 
 static void wipe(void)
 {
-  if (x.st == S_ASK || x.st == S_COMMITTED) link_vault_pair_cancel();   /* no orphan approval */
-  crypto_wipe(&x, sizeof(x));
+  crypto_wipe(&x, sizeof(x));          /* a waiting question is withdrawn by link_poll() */
   x.st = S_NONE;
 }
 
@@ -145,8 +140,9 @@ uint8_t link_secure_commit(const uint8_t *p, uint16_t len, uint8_t *out, uint16_
   return LINK_OK;
 }
 
-uint8_t link_secure_reveal(const uint8_t *p, uint16_t len)
+uint8_t link_secure_reveal(const uint8_t *p, uint16_t len, char sas_out[LINK_SECURE_SAS_LEN])
 {
+  memset(sas_out, 0, LINK_SECURE_SAS_LEN);
   if (len != ECC_P256_PUB) return LINK_ERR_LENGTH;
   if (x.st != S_COMMITTED) return LINK_ERR_NO_REQUEST;
   uint8_t hh[32], secret[32], okm[64], salt[2 * ECC_P256_PUB], sas[32];
@@ -171,13 +167,14 @@ uint8_t link_secure_reveal(const uint8_t *p, uint16_t len)
   crypto_wipe(okm, sizeof(okm));
   uint32_t v = ((uint32_t)sas[0] << 24) | ((uint32_t)sas[1] << 16) | ((uint32_t)sas[2] << 8) | sas[3];
   snprintf(x.sas, sizeof(x.sas), "%06lu", (unsigned long)(v % 1000000uL));
-  uint8_t st = link_vault_pair_ask(x.sas);
-  if (st != LINK_PENDING) {
-    wipe();
-    return st;
-  }
+  memcpy(sas_out, x.sas, LINK_SECURE_SAS_LEN);
   x.st = S_ASK;
   return LINK_PENDING;
+}
+
+void link_secure_pair_abort(void)
+{
+  if (x.st == S_ASK) wipe();
 }
 
 uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *icmd, uint8_t *inner, uint16_t *ilen,
@@ -274,15 +271,15 @@ void link_secure_pair_poll_done(void)
   refusal_poll_due = false;
 }
 
-void link_secure_poll(void)
+void link_secure_poll(bool host, uint8_t owner)
 {
   if (x.st == S_NONE) return;
-  if (vault_key() == NULL || !usb_is_configured() || !usb_cdc_connected(USB_CDC_LINK)) {
+  if (vault_key() == NULL || !host) {
     wipe();                                               /* lock, USB reset, port closed */
     return;
   }
   if (x.st == S_ASK) {
-    if (link_vault_take_pair()) {
+    if (owner == LINK_PAIR_YES) {
       uint32_t now = 0;
       if (!rtc_clock_get_unix(&now, NULL)) now = 0;
       (void)link_pairs_add(x.pk, now);                    /* this computer may resume from now on */
@@ -292,7 +289,7 @@ void link_secure_poll(void)
       x.pair_poll_due = true;
       x.proven = true;                                    /* confirmed by the owner */
       ever_paired = true;
-    } else if (!link_vault_waiting()) {
+    } else if (owner == LINK_PAIR_NO) {
       wipe();                                             /* refused or timed out */
       refusal_poll_due = true;                            /* the host learns "refused" (4), not 17 */
     }
