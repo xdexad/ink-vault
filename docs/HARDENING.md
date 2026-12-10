@@ -25,7 +25,7 @@ the STM32C5 datasheet, the NUCLEO-C5A3ZG user manual, and [SECURITY.md](SECURITY
 | USB firmware update mode (ROM DFU) reachable after "UPDATE FIRMWARE?" | needs a hold of B4, but then accepts any image | a signed update path or none (section 5) |
 | No enclosure switch, no backup battery | tamper detection covers only internal sources; the clock is lost on power loss | sections 6 and 7 |
 | One USB cable from an untrusted computer for power and data | the computer sees the supply current | section 8 |
-| All firmware runs privileged | a bug in the USB or link code runs with full access to the vault key | section 10 |
+| The trusted path (screen, buttons, approvals) is unprivileged application code, like the USB stack | a bug in the USB or link code cannot read the vault key, but could show a false screen or approve on its own | section 10 |
 
 ## 2. Readout protection (RDP) and the product life cycle
 
@@ -218,37 +218,42 @@ writes nothing to flash at low voltage. Notes for a final board:
 - Watchdog and reset behaviour (for example a hardware-started independent watchdog) are also option bytes; like
   every option byte, they are set by the owner of a final device, not by this repository.
 
-## 10. Privileged and unprivileged code (future work)
+## 10. Privileged and unprivileged code
 
-The memory protection unit is already in use (`app/mpu.c`): its regions make the firmware read-only, RAM and
-the vault flash non-executable, the OTP area read-only and the NULL page inaccessible. A violation ends in the
-crash wipe. The parsers of computer data already run unprivileged (`app/sandbox.c`): the decoding and checking
-of every link frame, the field list of an entry change (`app/link/put_scan.c`) and the BER-TLV data of the
-smart-card commands (`app/ccid/piv_scan.c`). They run on their own stack in a 4 KB arena, the only RAM they can
-reach, on a copy of the data; the rest of the firmware still runs in privileged mode. A backup being restored
-is not parsed there: it is authenticated (AES-GCM with the backup key) before its entries are read, and copying
-its decrypted entries into the arena would only add one more place where they sit in RAM.
+The firmware is split into a privileged kernel and an unprivileged application (`app/kernel.h`), following the
+partitioning RM0522 §3.2.2 describes:
 
-RM0522 §3.2.2 describes the next step: partitioning resources so that critical code and data are reachable from
-privileged mode only. For InkVault that means:
+- **privileged (kernel):** the vault (`app/vault/`), the crypto driver (`app/crypto/`), flash access
+  (`app/storage/`), backup, TOTP secrets, the link session and pairing keys, the smart-card key store and PIV
+  applet, the clock, tamper, fault, supply and power handling, the MPU, the sandbox, the display's DMA channel
+  and every interrupt handler;
+- **unprivileged (application):** the main loop with the USB stack (its interrupt is only acknowledged by the
+  kernel and handled in the loop), the link protocol, the console, the user interface and the display driver;
+- **inside the application, the sandbox:** the parsers of computer data (`app/sandbox.c`: every link frame,
+  the field list of an entry change in `app/link/put_scan.c`, the BER-TLV data of the smart-card commands in
+  `app/ccid/piv_scan.c`) run in a 4 KB arena that is the only RAM they can reach.
 
-- **privileged:** the vault (`app/vault/`), the crypto driver (`app/crypto/`), flash access (`app/storage/`),
-  the tamper and supply handlers, and SRAM2 with the vault key;
-- **unprivileged:** the USB stack, the link and smart-card parsers, the user interface and the display driver,
-  which handle hostile input or a lot of code;
-- the unprivileged part reaches the vault only through a narrow set of supervisor calls, the MPU marks SRAM2,
-  the crypto peripherals and the flash registers as privileged-only (the flash controller has its own
-  privileged-only switch, RM0522 §6.5.2), and the MPU regions still free are enough for that layout.
+The MPU (`app/mpu.c`, all 8 regions) gives unprivileged code the firmware image, the OTP area read-only, its
+own RAM and the display, console, USB and button peripherals; the kernel's RAM in SRAM1 and SRAM2, the vault
+flash, the crypto engines, the flash, DMA, RCC, PWR and TAMP registers stay privileged-only. The application
+calls the kernel through the numbered list in `app/kapi.h`; the kernel checks every pointer argument with the
+TT instruction and the entry ids, and a failed check ends in the crash wipe. `firmware/tools/check_kapi.py`
+runs after every build and fails it if application code uses a kernel symbol outside that list.
 
-A bug in the USB or link code could then no longer read the vault key or a decrypted entry. This is the largest
-remaining software change on the way to a final device.
+What is left for a final device:
+
+- the trusted path is application code: a bug in the USB or link code can no longer read the vault key, but it
+  could draw a false screen or take an approval without a button press. Moving the approval screens and the
+  button handling into the kernel would close this;
+- while the vault is unlocked the application reads entries by design (it shows, types and sends them);
+- the application decides when to ask for USB firmware-update mode (section 5 removes that mode or signs it).
 
 ## 11. Order of the steps
 
 For whoever builds a final device, the order matters because the last steps cannot be undone:
 
 1. Final hardware: tamper input, `VBAT` supply, USB protection, panel supply (sections 6–9).
-2. Production firmware: no consoles, own USB id, update path decided, privilege split if done (sections 5, 10).
+2. Production firmware: no consoles, own USB id, update path decided, trusted path in the kernel (sections 5, 10).
 3. Full test on the final hardware at RDP L0: `host/e2e/regress.sh`, the board tests, tamper and supply tests.
 4. Option bytes, set by the owner with ST's tools: write protection of the firmware area, hide protection and
    the boot lock if a first stage is used, and, only if wanted, the OEM unlock key.

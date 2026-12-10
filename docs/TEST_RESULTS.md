@@ -10,12 +10,12 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | Suite | What it covers | Result |
 |---|---|---|
 | `host/e2e/regress.sh` | link library, host agent, desktop app, demo sites, e2e harness, e2e against the simulated device | all passed |
-| `host/e2e/run.py --backend board` | the same e2e cases against the real device over USB (unlock, list, fill, 2FA, pairing, encrypted link, backup, lock) | 55 of 55 passed |
+| `host/e2e/run.py --backend board` | the same e2e cases against the real device over USB (unlock, list, fill, 2FA, pairing, encrypted link, backup, lock), on the privilege-split build | 55 of 55 passed |
 | `firmware/tests/host/run*.sh` | firmware modules compiled for the PC: vault, entries log, ramdisk, link parser, fill policy, OTP, base32, password generator, settings, CCID / PIV, USB descriptors | all passed |
 | `firmware/tests/fuzz/run.sh` | COBS decoder, link frame parser (in its sandbox wrapper), entry change (PUT) field checks against an independent walk, host status packets, CCID / PIV messages | no crash, no sanitizer finding |
-| `host/e2e/hw_checks.py usb msc lockcycle enroll usbloss idle secure` | USB re-enumeration, USB drive, lock cycles, pairing, cable pulled during a request, idle lock, encrypted link only | passed |
-| `host/e2e/hw_checks.py put` | entry add / change / delete over the encrypted link: 7 malformed requests refused at once (truncated field, control byte in a password, a field twice, card number failing the checksum, key record, bad generate marker, no title), 3 valid ones confirmed and deleted again | passed |
-| build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options | 0 warnings in each |
+| `host/e2e/hw_checks.py usb msc lockcycle enroll usbloss idle secure` | USB re-enumeration, USB drive, lock cycles, pairing, cable pulled during a request, idle lock, encrypted link only | passed (`usb`, `msc`, `secure` repeated on the privilege-split build) |
+| `host/e2e/hw_checks.py put` | entry add / change / delete over the encrypted link: 7 malformed requests refused at once (truncated field, control byte in a password, a field twice, card number failing the checksum, key record, bad generate marker, no title), 3 valid ones confirmed and deleted again | passed, also on the privilege-split build; `gate` (the app gate) too |
+| build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options; `firmware/tools/check_kapi.py` after each build (application code reaches the kernel only through its kernel calls) | 0 warnings, check passed in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)
 
@@ -35,12 +35,12 @@ A failed self-test blocks unlocking.
 
 | What | Time | How |
 |---|---|---|
-| AES-256-GCM, 1 KB | encrypt 395 µs, decrypt 400 µs (about 2.5 MB/s) | `selftest bench` |
-| SHA-256, 1 KB | 91 µs | `selftest bench` |
+| AES-256-GCM, 1 KB | encrypt 439 µs, decrypt 444 µs (about 2.3 MB/s) from the unprivileged main loop through a kernel call (395 / 400 µs before the privilege split) | `selftest bench` |
+| SHA-256, 1 KB | 100 µs through a kernel call (91 µs before the privilege split) | `selftest bench` |
 | RNG, 1 KB | 22 ms (ST's candidate NIST configuration; a GCM nonce costs about 0.3 ms) | `selftest bench` |
 | drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); slowest frame over the whole board e2e suite 7.9 ms (47 ms before the list stopped decrypting every entry again after each fill's history record) | `ui draw` (slowest frame per screen), `info` line `draw` |
 | e-paper fast refresh | 0.73 s | boot log `[epd] fast refresh done` |
-| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 16 ms over the whole board e2e suite, in the fill request (23 ms before each entry was decrypted once instead of up to three times for the look-alike and site checks) | `info`, line `loop` (per task); `usb`, line `link` (slowest command) |
+| main loop, longest pass | 13.5 ms while the console prints the full help text (3.7 ms before the privilege split: the unprivileged main loop waits for the UART when the 2 KB output ring is full instead of sending itself; 174 ms before console output became interrupt driven); 16 ms over the whole board e2e suite in the fill request, unchanged by the split (23 ms before each entry was decrypted once instead of up to three times for the look-alike and site checks) | `info`, line `loop` (per task); `usb`, line `link` (slowest command) |
 | link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
 | vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
 | flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
@@ -61,11 +61,16 @@ Each was triggered on purpose on the board; each ended as designed.
 | Feature | Test | Result |
 |---|---|---|
 | MPU: RAM never executed | `mpu test ramexec` | MemManage fault, crash wipe, reset; the fault record names the address |
-| MPU: NULL page | `mpu test nullwrite` | MemManage fault, crash wipe, reset |
-| Sandbox for link frames: read the vault key area | `mpu test sandbox secret` | MemManage fault at 0x20020000 (data access violation), crash wipe, reset |
+| MPU: NULL pointer write from the (unprivileged) main loop | `mpu test nullwrite` | MemManage fault, crash wipe, reset |
+| Privilege split: main loop reads kernel RAM | `mpu test kernelram` | MemManage fault at 0x20000000, crash wipe, reset |
+| Privilege split: main loop reads the kernel part of SRAM2 (vault key) | `mpu test secret`, and the old console `vault` code that read the key directly | MemManage fault, crash wipe, reset |
+| Privilege split: main loop reads the flash controller | `mpu test flashreg` | MemManage fault at the FLASH status register, crash wipe, reset |
+| Privilege split: kernel call with a buffer in kernel RAM, or one that runs from application into kernel RAM | `mpu test badptr`, `mpu test badrange` | call refused before it runs (SVCall, vector 11), crash wipe, reset |
+| Sandbox: read the main loop's RAM outside the arena | `mpu test sandbox appram` | MemManage fault, crash wipe, reset |
+| Sandbox for link frames: read SRAM2 | `mpu test sandbox secret` | MemManage fault at 0x20020000 (data access violation), crash wipe, reset |
 | Sandbox: touch a peripheral | `mpu test sandbox periph` | MemManage fault at the USART register, crash wipe, reset |
-| Sandbox: supervisor call from the wrong place | `mpu test sandbox svc` | treated as an attack: crash wipe, reset |
-| Sandbox: normal work | `mpu test sandbox`, and every link frame of the board e2e suite (1914 frames) | results correct |
+| Sandbox: supervisor call from the wrong place (or any kernel call) | `mpu test sandbox svc` | treated as an attack: crash wipe, reset |
+| Sandbox: normal work | `mpu test sandbox`, and every link frame of the board e2e suite (1892 frames) | results correct |
 | Sandbox: smart-card data (`CCID=ON`) | `firmware/tools/ccid_raw.py`: GET DATA, GENERATE, PUT DATA and GENERAL AUTHENTICATE, well-formed and malformed | malformed data answered 6A80 / 6A81, a signature verified against the card's certificate |
 | Supply monitor | `pvd test` (simulated drop below 2.9 V) | vault locked, decrypted data wiped |
 | Tamper: RTC calendar overflow | `tamp test rtc` | hardware erased the backup registers and SRAM2; the canaries are gone after the reset, the record names the source |

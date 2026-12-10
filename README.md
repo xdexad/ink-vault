@@ -133,7 +133,8 @@ CAPTCHAs, push approvals, 3-D Secure and system password prompts are left to you
   device.
 - Secrets are wiped from the screen and memory when the vault locks; a firmware crash erases all RAM in
   hardware before the chip restarts. The memory protection unit keeps code read-only and RAM
-  non-executable, data from the computer is parsed in an unprivileged sandbox that cannot reach the
+  non-executable, the USB stack, link protocol and user interface run unprivileged and reach the vault
+  only through checked kernel calls, data from the computer is parsed in a sandbox that cannot reach the
   vault key, and the chip's tamper detection erases the vault key in hardware on a clock, calendar or
   crypto fault.
 - What it does **not** protect against: a compromised computer sees the typed keystrokes, and a

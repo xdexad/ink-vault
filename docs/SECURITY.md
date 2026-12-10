@@ -189,11 +189,11 @@ secret, because no link command returns one (§6.1). The device reports its opti
   debugger or a warm reset to find. The record is shown on the console at the next start (`fault`,
   `info`). **[done]**
 - **Memory protection (MPU)**: the firmware image is read-only, SRAM and the vault flash are never
-  executed, the OTP / device-information area is read-only and writes or calls through a NULL pointer
-  fault. An overflow that writes code into RAM cannot run it, and a stray write can never program the
-  one-time area. A violation is a fault, so it ends in the crash wipe above. Runtime only: the MPU
-  resets with the chip and no option byte is touched (`mpu` on the console shows the regions).
-  **[done]**
+  executed, the OTP / device-information area is read-only and, in the unprivileged application, a write
+  through a NULL pointer faults. An overflow that writes code into RAM cannot run it, and a stray write
+  can never program the one-time area. A violation is a fault, so it ends in the crash wipe above.
+  Runtime only: the MPU resets with the chip and no option byte is touched (`mpu` on the console shows
+  the regions). **[done]**
 - **Unprivileged parsing of computer data**: the code that walks structures sent by the computer runs in
   unprivileged mode on its own stack inside a 4 KB sandbox arena: the decoding of every link frame (COBS,
   length and CRC checks), the field list of an entry change (PUT: every field's length, characters, card
@@ -207,9 +207,34 @@ secret, because no link command returns one (§6.1). The device reports its opti
   crash wipe. The way back to privileged mode is one supervisor call at a fixed address; a supervisor call
   from anywhere else is treated as an attack (crash wipe). Tested on the board (`mpu test sandbox
   secret|periph|svc` in development builds; `host/e2e/hw_checks.py put` sends malformed and valid entry
-  changes through the sandboxed parser). **[done]** Not done: running the whole UI and USB stack
-  unprivileged (the vault, crypto and flash code would then sit behind supervisor calls); the HAL drivers
-  and the interrupt-masking code are written for privileged mode.
+  changes through the sandboxed parser). **[done]**
+- **Privilege split (kernel and application)**: after start-up the main loop runs unprivileged on its own
+  stack: buttons, console, user interface, display drawing, LEDs, the USB device stack and the link
+  protocol. A small privileged kernel keeps the vault (PIN, key, record log, entries, audit), flash
+  programming, the crypto engines, backup, TOTP secrets, the link session and pairing keys, the
+  smart-card key store, the clock, tamper, fault, power and supply handling, the MPU, the sandbox, the
+  display's DMA channel and every interrupt handler (the USB interrupt is only acknowledged there and
+  handled by the main loop). Its data sits in RAM that the MPU gives to privileged code only, in SRAM1 and
+  at the end of SRAM2 (the vault key); the crypto engines, the flash controller, the DMA controller, RCC,
+  PWR and TAMP are privileged-only as well. The application reaches the kernel only through about 150
+  numbered kernel calls (`app/kapi.h`), one supervisor call each. Before a call the kernel checks every
+  pointer with the TT instruction (the whole range must be readable or writable by unprivileged code, so
+  the kernel never reads or writes its own memory on the application's behalf), bounds strings, accepts
+  only entry ids, and never lets a smart-card key record be read (except its title) or written. Any failed
+  check is treated as an attack (crash wipe). The kernel never runs code or follows pointers held in
+  application RAM; a build step (`firmware/tools/check_kapi.py`) fails the build if application code
+  uses a kernel function or variable outside this list, or kernel code uses application code other than
+  plain helpers (formatting, DER encoding, word list). Development builds add test calls (raw vault-flash
+  access, record transactions) and therefore do not give this isolation; the demo build has none of them.
+  A bug in the USB, link or UI code can therefore no longer read the vault key, a decrypted record in
+  kernel RAM, the pairing keys or the flash. Tested on the board (`mpu test
+  kernelram|secret|flashreg|badptr|badrange|nullwrite` in development builds, the full board e2e suite on
+  this build). **[done]** What the split does not change: while the vault is unlocked the application
+  reads entries, because it shows, types and sends them; the trusted path (screen and buttons, the
+  owner's approvals) is application code; and the application decides when to ask for USB
+  firmware-update mode. It can also still stop the device (the millisecond tick, the watchdogs and the
+  console UART are application-reachable), which costs availability, not secrets. Kernel console output
+  uses the C library's formatter, whose state pointer lives in application RAM.
 - **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),
   RTC calendar overflow and faults of the cryptographic peripherals (SAES, AES, PKA, RNG), all in
   confirmed mode. A detection erases the device secrets in hardware at once: the backup registers,

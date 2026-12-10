@@ -31,8 +31,9 @@ Status: **implemented** (the device state lives in flash bank 2).
 - Secrets in RAM are wiped on lock, timeout and before Standby. The unlocked `VK` lives in SRAM2, which the
   chip's tamper detection erases in hardware; a supply drop locks the vault; a crash erases all SRAM before
   the reset. The MPU keeps RAM non-executable, and data from the computer (link frames, entry changes, smart-card
-  commands) is parsed in an unprivileged sandbox that cannot reach `VK`. The vault code itself still runs privileged
-  ([docs/SECURITY.md](../docs/SECURITY.md) §6.5).
+  commands) is parsed in an unprivileged sandbox that cannot reach `VK`. The vault code runs in the privileged
+  kernel; the USB stack, link protocol and user interface run unprivileged and reach it only through checked kernel
+  calls (`app/kapi.h`, [docs/SECURITY.md](../docs/SECURITY.md) §6.5).
 
 ## 3. Unlock, attempt counter, wipe
 

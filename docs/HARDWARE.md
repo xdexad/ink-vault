@@ -135,7 +135,7 @@ Inside the MCU (peripheral → firmware module in `firmware/inkvault_cmake/app/`
  │                        of SRAM2, backup registers, crypto state                        │
  │  PWR ───────────────── pvd.c (lock on supply drop), power.c (Standby, wake on PA0)     │
  │  RAMCFG ────────────── fault.c: SRAM erase before restart after a crash                │
- │  MPU ───────────────── mpu.c: code read-only, RAM and vault flash not executable       │
+ │  MPU ───────────────── mpu.c: kernel RAM, vault flash privileged; RAM not executable   │
  │  SAES + DHUK ───────── crypto/: PIN key bound to this chip                             │
  │  AES ───────────────── crypto/: AES-256-GCM vault records and link frames              │
  │  HASH ──────────────── crypto/, otp/, backup/: SHA-256, HMAC, TOTP, PBKDF2             │
