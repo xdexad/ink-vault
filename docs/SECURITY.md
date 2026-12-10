@@ -338,7 +338,8 @@ We want these to be clear, because a password manager that over-promises is dang
 
 The prototype runs on an STM32 NUCLEO development board. A released device would close these points;
 the prototype deliberately does not, because the protections that close them are irreversible on
-the chip and could brick the only board we have.
+the chip and could brick the only board we have. [HARDENING.md](HARDENING.md) describes the steps for a final
+device.
 
 - **No readout protection (RDP).** Anyone with a debugger on the SWD pins can read the flash and run
   their own code on the chip. Such code can use the DHUK and therefore try all ≈ 16.7 million PINs
@@ -455,6 +456,9 @@ at every boot; a failure blocks unlocking.
 - **No real card numbers**: a scan of the repository fails on any number that passes the card checksum
   and is not a published test card.
 - Host unit tests for parsers and policy; known-answer self-tests for the crypto at every boot.
+- **Protection features triggered on the board**: MPU violations, the link sandbox reaching for the key
+  area, a peripheral or a wrong supervisor call, a simulated supply drop and tamper events (`mpu`, `pvd`,
+  `tamp` and `fault` test commands); each ends as designed. Results: [TEST_RESULTS.md](TEST_RESULTS.md).
 
 ## 13. Reporting a vulnerability
 

@@ -64,13 +64,20 @@ the same commands (`IV_HOST=user@host`).
    ([BACKUP_FORMAT.md](../firmware/BACKUP_FORMAT.md)).
 
 The board's 32 kHz crystal keeps the time while the board has power; the Nucleo has no backup battery, so after
-a power loss the clock must be set again.
+a power loss the clock must be set again. To trim the crystal (development builds, ST-LINK console):
+
+```bash
+python3 firmware/tools/rtc_cal.py settime                    # set the clock to the computer's (within ~2 ms)
+python3 firmware/tools/rtc_cal.py measure --minutes 120 --apply   # measure the drift, set `time cal <ppm>`
+python3 firmware/tools/rtc_cal.py offset                     # device clock minus computer clock
+```
 
 ## 5. Consoles (development builds)
 
 - ST-LINK virtual COM port, 115200 baud: `python3 firmware/tools/uart.py cmd "help"`. Commands exercise every
   feature (`info`, `time`, `vault`, `entry`, `press N` / `long N` to emulate the buttons, `fb` for the screen
-  buffer, …). Secrets are never printed.
+  buffer, `selftest bench` for crypto speed, `sleep <s>` for a timed Standby, `mpu`, `tamp`, `pvd`, `fault`
+  with their `test` subcommands for the protection features, …). Secrets are never printed.
 - `firmware/tools/fb_png.py out.png` saves the current e-paper picture; `firmware/tools/screens.py` records
   GIFs from scripts (`media/screens/scripts/`).
 - `firmware/tools/swd_buttons.py` presses buttons over SWD, also on `DEMO=1` builds.
@@ -86,5 +93,7 @@ firmware/tests/host/run.sh   # firmware unit tests only
 
 With a board attached: `python3 host/e2e/run.py --backend board` runs the end-to-end cases on the real device
 (it presses the buttons through the console; set the device clock first), and `host/e2e/hw_checks.py usb|msc|lockcycle|gate|secure|…` checks
-USB, the drive, locking and pairing. The smart-card tests need `libssl-dev`; `firmware/tools/ccid_check.sh`
-checks the card with OpenSC and SSH.
+USB, the drive, locking and pairing (`gate` needs the desktop app's daemon running). The smart-card tests need
+`libssl-dev`; `firmware/tools/ccid_check.sh` checks the card with OpenSC and SSH. Measured results:
+[TEST_RESULTS.md](TEST_RESULTS.md). CI (`.github/workflows/ci.yml`) runs the host tests, a short fuzz run and
+the five firmware builds on every push.
