@@ -239,6 +239,7 @@ static void reset_all(void)
 
 static void run(void)
 {
+  fm.now_ms++;      /* each pass a millisecond later: link housekeeping runs once per millisecond */
   link_poll();
   fm.rx_len = fm.rx_pos = 0;
 }
