@@ -8,7 +8,7 @@
 | MCU | STM32C5A3ZGT6 — Cortex-M33 144 MHz, 1 MB flash, 256 KB RAM, LQFP144, DEV_ID 0x45A rev Z |
 | Debugger | on-board STLINK-V3EC: SWD + Virtual COM port (USART2) |
 | Clocks | HSE 48 MHz crystal → PSI → SYSCLK 144 MHz; LSE 32.768 kHz crystal (drive HIGH — LOW is forbidden by the errata) → RTC |
-| Power | JP1 [1-2] = 5 V from the ST-LINK USB (CN1). The second USB-C (CN13) is the MCU's USB FS device |
+| Power | JP1 [1-2] = 5 V from the ST-LINK USB (CN1). The second USB-C (CN13) is the MCU's USB FS device. With JP1 on [7-8] the board takes its 5 V from CN13 instead (USB1, up to 500 mA, UM3616 §7.4.1), so one cable to the computer is enough; CN1 is then needed only for flashing and the console. The development board runs with [1-2]; [7-8] is not tested yet |
 
 The Nucleo has no backup battery: the RTC keeps its time across resets and Standby, but not across a
 power loss (set it again from the computer or with `time set`).
@@ -95,7 +95,7 @@ not the CPU: at most about one frame per second with PARTIAL, and every partial 
 | 1 | WeAct Studio 2.9" e-paper module, black/white/red | SSD1680 controller, 128 × 296, 4-wire SPI; 8 pins: VCC, GND, SDA, SCL, CS, D/C, RES, BUSY |
 | 4 | momentary push buttons (tactile switches) | B1–B4; no resistors needed (internal pull-ups, see the pin map) |
 | about 16 | jumper wires | 8 for the e-paper, 2 per button |
-| 2 | USB-C cables (data-capable) | CN1: power, debugger and console; CN13: the InkVault USB device to the computer |
+| 2 | USB-C cables (data-capable) | CN1: power, debugger and console; CN13: the InkVault USB device to the computer (one cable is enough with JP1 on [7-8], see Board) |
 
 Optional: a perfboard or a breadboard to hold the buttons beside the screen. The e-paper takes its power from
 the Nucleo's 3V3 and GND pins.
@@ -143,7 +143,7 @@ Inside the MCU (peripheral → firmware module in `firmware/inkvault_cmake/app/`
  │  RNG ───────────────── keys, nonces, PIN grid, generator (gen/), backup words          │
  │  Flash bank 1 ──────── firmware, 0x0800 0000                                           │
  │  Flash bank 2 ──────── vault log: storage/nvm.c, vault/vlog.c; 64 × 8 KB, 0x0808 0000  │
- │  SRAM1 / SRAM2 ─────── working memory / vault key and RAM disk (SRAM2)                 │
+ │  SRAM1 / SRAM2 ─────── working memory / secrets: key, RAM disk, decrypted (SRAM2)      │
  │                                                                                        │
  │  application: ui/ (screens), vault/ (entries, history, typing), link/ (protocol, fill  │
  │  policy, pairing), otp/, gen/, backup/, ccid/                                          │

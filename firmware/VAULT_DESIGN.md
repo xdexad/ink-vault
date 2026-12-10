@@ -30,8 +30,8 @@ Status: **implemented** (the device state lives in flash bank 2).
 - `salt` is 16 random bytes stored with the wrapped key; changing the PIN re-wraps `VK` (records stay).
 - Secrets in RAM are wiped on lock, timeout and before Standby. The unlocked `VK` lives in SRAM2, which the
   chip's tamper detection erases in hardware; a supply drop locks the vault; a crash erases all SRAM before
-  the reset. The MPU keeps RAM non-executable, and data from the computer is first decoded in an unprivileged
-  sandbox that cannot reach `VK`. The vault code itself still runs privileged
+  the reset. The MPU keeps RAM non-executable, and data from the computer (link frames, entry changes, smart-card
+  commands) is parsed in an unprivileged sandbox that cannot reach `VK`. The vault code itself still runs privileged
   ([docs/SECURITY.md](../docs/SECURITY.md) §6.5).
 
 ## 3. Unlock, attempt counter, wipe

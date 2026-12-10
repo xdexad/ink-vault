@@ -84,9 +84,10 @@ at L2 the protection is permanent. For InkVault:
   firmware bug, a stray write or an update path from replacing code. At run time the memory protection unit
   already keeps bank 1 read-only for the firmware itself.
 - **Vault (bank 2):** the vault is a log that is written and erased all the time, so its pages must stay
-  writable. Note that RM0522 says a **bank erase aborts if the bank contains a write-protected or hide-protected
-  page**. The wipe after three wrong PINs erases bank 2, so no WRP or HDP page may be placed in bank 2 unless the
-  wipe is changed to erase page by page around it.
+  writable. RM0522 says a **bank erase aborts if the bank contains a write-protected or hide-protected page**;
+  the wipe after three wrong PINs therefore never uses a bank erase. It erases the vault pages one by one, checks
+  each page reads back erased, and goes on to the next page when one fails, so a protected (or faulty) page
+  cannot leave the pages after it intact. Still, no WRP or HDP page should be placed in the vault pages.
 - The optional flash data area (`EDATA`) can be protected by neither WRP nor HDP (RM0522 §6.5.6). InkVault does
   not use it; a final device should not put secrets there either.
 
@@ -149,7 +150,7 @@ The vault in bank 2 survives an application update, as it does today.
 The firmware already uses the chip's tamper block (`app/tamp.c`, SECURITY.md §6.5). Three internal sources are
 enabled in confirmed mode: HSE clock failure, RTC calendar overflow, and faults of the cryptographic
 peripherals (SAES, AES, PKA, RNG). A detection makes the hardware erase the device secrets at once: the backup
-registers, SRAM2 (which holds the vault key and the RAM disk), the instruction cache and the state of the
+registers, SRAM2 (which holds the vault key, the RAM disk and every buffer with decrypted data), the instruction cache and the state of the
 crypto engines. The firmware then wipes the rest of SRAM and restarts. All of this is runtime configuration in
 the RTC domain; no option byte is involved.
 
@@ -221,9 +222,12 @@ writes nothing to flash at low voltage. Notes for a final board:
 
 The memory protection unit is already in use (`app/mpu.c`): its regions make the firmware read-only, RAM and
 the vault flash non-executable, the OTP area read-only and the NULL page inaccessible. A violation ends in the
-crash wipe. One piece of code already runs unprivileged: the decoding and checking of every link frame from
-the computer (`app/sandbox.c`). It runs on its own stack in a 4 KB arena, the only RAM it can reach; the rest
-of the firmware still runs in privileged mode.
+crash wipe. The parsers of computer data already run unprivileged (`app/sandbox.c`): the decoding and checking
+of every link frame, the field list of an entry change (`app/link/put_scan.c`) and the BER-TLV data of the
+smart-card commands (`app/ccid/piv_scan.c`). They run on their own stack in a 4 KB arena, the only RAM they can
+reach, on a copy of the data; the rest of the firmware still runs in privileged mode. A backup being restored
+is not parsed there: it is authenticated (AES-GCM with the backup key) before its entries are read, and copying
+its decrypted entries into the arena would only add one more place where they sit in RAM.
 
 RM0522 §3.2.2 describes the next step: partitioning resources so that critical code and data are reachable from
 privileged mode only. For InkVault that means:

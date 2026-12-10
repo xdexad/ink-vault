@@ -12,8 +12,9 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | `host/e2e/regress.sh` | link library, host agent, desktop app, demo sites, e2e harness, e2e against the simulated device | all passed |
 | `host/e2e/run.py --backend board` | the same e2e cases against the real device over USB (unlock, list, fill, 2FA, pairing, encrypted link, backup, lock) | 55 of 55 passed |
 | `firmware/tests/host/run*.sh` | firmware modules compiled for the PC: vault, entries log, ramdisk, link parser, fill policy, OTP, base32, password generator, settings, CCID / PIV, USB descriptors | all passed |
-| `firmware/tests/fuzz/run.sh` | COBS decoder, link frame parser (in its sandbox wrapper), host status packets, CCID / PIV messages | no crash, no sanitizer finding |
+| `firmware/tests/fuzz/run.sh` | COBS decoder, link frame parser (in its sandbox wrapper), entry change (PUT) field checks against an independent walk, host status packets, CCID / PIV messages | no crash, no sanitizer finding |
 | `host/e2e/hw_checks.py usb msc lockcycle enroll usbloss idle secure` | USB re-enumeration, USB drive, lock cycles, pairing, cable pulled during a request, idle lock, encrypted link only | passed |
+| `host/e2e/hw_checks.py put` | entry add / change / delete over the encrypted link: 7 malformed requests refused at once (truncated field, control byte in a password, a field twice, card number failing the checksum, key record, bad generate marker, no title), 3 valid ones confirmed and deleted again | passed |
 | build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options | 0 warnings in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)
@@ -37,9 +38,9 @@ A failed self-test blocks unlocking.
 | AES-256-GCM, 1 KB | encrypt 395 µs, decrypt 400 µs (about 2.5 MB/s) | `selftest bench` |
 | SHA-256, 1 KB | 91 µs | `selftest bench` |
 | RNG, 1 KB | 22 ms (ST's candidate NIST configuration; a GCM nonce costs about 0.3 ms) | `selftest bench` |
-| drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); the slowest screen during the board e2e suite took 47 ms | `info`, line `draw` |
+| drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); slowest frame over the whole board e2e suite 7.9 ms (47 ms before the list stopped decrypting every entry again after each fill's history record) | `ui draw` (slowest frame per screen), `info` line `draw` |
 | e-paper fast refresh | 0.73 s | boot log `[epd] fast refresh done` |
-| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 48 ms over the whole board e2e suite (the slowest screen) | `info`, line `loop` |
+| main loop, longest pass | 3.7 ms while the console prints the full help text (174 ms before console output became interrupt driven); 40 ms over the whole board e2e suite | `info`, line `loop` |
 | link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
 | vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
 | flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
@@ -65,7 +66,8 @@ Each was triggered on purpose on the board; each ended as designed.
 | Sandbox: touch a peripheral | `mpu test sandbox periph` | MemManage fault at the USART register, crash wipe, reset |
 | Sandbox: supervisor call from the wrong place | `mpu test sandbox svc` | treated as an attack: crash wipe, reset |
 | Sandbox: normal work | `mpu test sandbox`, and every link frame of the board e2e suite (1914 frames) | results correct |
+| Sandbox: smart-card data (`CCID=ON`) | `firmware/tools/ccid_raw.py`: GET DATA, GENERATE, PUT DATA and GENERAL AUTHENTICATE, well-formed and malformed | malformed data answered 6A80 / 6A81, a signature verified against the card's certificate |
 | Supply monitor | `pvd test` (simulated drop below 2.9 V) | vault locked, decrypted data wiped |
 | Tamper: RTC calendar overflow | `tamp test rtc` | hardware erased the backup registers and SRAM2; the canaries are gone after the reset, the record names the source |
 | Tamper: external input (simulated; the Nucleo has no free tamper pin) | `tamp test ext` starts the same hardware erase and response | same erase and record |
-| Wrong PIN three times | e2e and `vault` tests | vault flash bank erased |
+| Wrong PIN three times | e2e and `vault` tests | all vault pages erased, page by page |

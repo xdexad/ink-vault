@@ -194,22 +194,31 @@ secret, because no link command returns one (§6.1). The device reports its opti
   one-time area. A violation is a fault, so it ends in the crash wipe above. Runtime only: the MPU
   resets with the chip and no option byte is touched (`mpu` on the console shows the regions).
   **[done]**
-- **Unprivileged parsing of computer data**: the first code that touches a frame from the computer
-  (COBS decoding, length and CRC checks of the link protocol) runs in unprivileged mode on its own stack
-  inside a 4 KB sandbox arena. The MPU gives unprivileged code the firmware image (read and execute) and
+- **Unprivileged parsing of computer data**: the code that walks structures sent by the computer runs in
+  unprivileged mode on its own stack inside a 4 KB sandbox arena: the decoding of every link frame (COBS,
+  length and CRC checks), the field list of an entry change (PUT: every field's length, characters, card
+  number checksum and ranges; `app/link/put_scan.c`) and, in smart-card builds, the BER-TLV data of the
+  PIV commands GET DATA, GENERATE, PUT DATA and GENERAL AUTHENTICATE, which any program can send before
+  a PIN is checked (`app/ccid/piv_scan.c`). The parsers work on a copy that is wiped afterwards; the
+  privileged side checks the offsets they return against the original again and then applies the rules
+  that need the vault. The MPU gives unprivileged code the firmware image (read and execute) and
   that arena only: no other RAM (the vault key, decrypted entries, the firmware's state), no vault flash
   and no peripheral. A parser bug can only corrupt its own arena; any other access faults and ends in the
   crash wipe. The way back to privileged mode is one supervisor call at a fixed address; a supervisor call
   from anywhere else is treated as an attack (crash wipe). Tested on the board (`mpu test sandbox
-  secret|periph|svc` in development builds). **[done]** Not done: running the whole UI and USB stack
+  secret|periph|svc` in development builds; `host/e2e/hw_checks.py put` sends malformed and valid entry
+  changes through the sandboxed parser). **[done]** Not done: running the whole UI and USB stack
   unprivileged (the vault, crypto and flash code would then sit behind supervisor calls); the HAL drivers
   and the interrupt-masking code are written for privileged mode.
 - **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),
   RTC calendar overflow and faults of the cryptographic peripherals (SAES, AES, PKA, RNG), all in
   confirmed mode. A detection erases the device secrets in hardware at once: the backup registers,
-  SRAM2, the instruction cache and the crypto peripheral state. The vault key and the RAM disk are kept
-  in SRAM2 for this reason (everything else, including the stack, is in SRAM1, so the firmware keeps
-  running while SRAM2 is blocked). The tamper interrupt then records the event, checks canary words to
+  SRAM2, the instruction cache and the crypto peripheral state. Everything that holds a secret is kept
+  in SRAM2 for this reason: the vault key, the RAM disk, decrypted entries and backup records, the AES-GCM
+  work buffer, the backup key, the encrypted-link session keys and decrypted requests, fill values, the
+  typing queue, the generated password and the smart-card state (`app/vault/secret_ram.h`). Everything
+  else, including the stack, is in SRAM1, so the firmware keeps running while SRAM2 is blocked; short-lived
+  copies on the stack are wiped by the code that makes them. The tamper interrupt then records the event, checks canary words to
   confirm that the hardware erase happened, wipes the rest of SRAM like the crash wipe and resets; the
   next start reports it (`tamp`). Tested on the board: a real RTC calendar overflow and a simulated
   enclosure switch (the development board has no free tamper input; `tamp test ext` starts the same

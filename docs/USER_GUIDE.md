@@ -335,7 +335,7 @@ interrupt PIN entry, typing, the generator, the settings, the backup words or an
 the device is busy, so go back to the entry list and try again.
 
 **General requests** show a title, up to five lines and "asked by the computer. not you? press DENY".
-**Hold B4 for about a second to allow, DENY (B1) to refuse.**
+**Hold B4 (about 0.7 s) to allow, DENY (B1) to refuse.**
 
 | Title | Asked when |
 |---|---|

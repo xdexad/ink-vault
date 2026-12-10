@@ -121,7 +121,7 @@ whole second.
 - The host can read **titles, user names, URLs and TOTP parameters**. No command returns passwords,
   TOTP secrets or notes.
 - Every **PUT** and **DELETE** is shown on the device in plain words (title, type, which fields are
-  set or removed). The owner holds **B4 for 1 s** to allow it or presses **B1** to refuse. Unanswered
+  set or removed). The owner holds **B4 (0.7 s)** to allow it or presses **B1** to refuse. Unanswered
   requests are refused after 60 s.
 - Only one request waits at a time (another one gets status 6). A request is not shown, and gets
   status 6, while the owner is entering the PIN, typing, using the generator or the settings.
