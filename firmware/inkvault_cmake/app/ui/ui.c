@@ -236,8 +236,8 @@ static void render_boot(bool full)
   /* Acknowledgement above the soft keys (red only on a three-colour FULL refresh). */
   y = UI_BOTTOM - 39;
   ui_text_center(y, "with thanks to", UF_12, full ? GFX_RED : GFX_BLACK);
-  ui_text_center(y + 13, "Elektor", UF_12, GFX_BLACK);
-  ui_text_center(y + 26, "STMicroelectronics", UF_12, GFX_BLACK);
+  ui_text_center(y + 13, "STMicroelectronics", UF_12, GFX_BLACK);
+  ui_text_center(y + 26, "Elektor", UF_12, GFX_BLACK);
 
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, K_NONE, { "UNLOCK", UK_NORMAL, -1 } };
   if (vault_state() == VAULT_NONE) k[4].label = "SETUP";
@@ -797,25 +797,26 @@ static void go_idle(void)
  * a power bank (no host) still works on its own. */
 static void usb_loss_check(uint32_t now)
 {
-  static bool armed;
+  static bool armed, lost;
   static uint32_t lost_ms;
   if (vault_state() != VAULT_UNLOCKED) {
     armed = false;
-    lost_ms = 0;
+    lost = false;
     return;
   }
   if (usb_is_configured()) {
     armed = true;
-    lost_ms = 0;
+    lost = false;
     return;
   }
   if (!armed || !u.set.usb_lock) return;
-  if (lost_ms == 0u) {
-    lost_ms = now | 1u;
+  if (!lost) {
+    lost = true;      /* a flag, not lost_ms == 0: "now | 1" could lie 1 ms in the future and */
+    lost_ms = now;    /* make now - lost_ms wrap to 4294967295 within the same millisecond */
   } else if ((now - lost_ms) > USB_LOST_LOCK_MS) {
     console_printf("[ui] USB host gone for %lu ms: lock\n", (unsigned long)(now - lost_ms));
     armed = false;
-    lost_ms = 0;
+    lost = false;
     ui_lock();
   }
 }

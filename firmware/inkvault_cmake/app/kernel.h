@@ -41,6 +41,9 @@ void kernel_start_app(void (*loop)(void)) __attribute__((noreturn));
 bool kernel_app_started(void);
 /* Kernel calls made so far (console). */
 uint32_t kernel_calls(void);
+/* The most frequent kernel calls as (number, count) pairs into out (bytes / 8 pairs), highest
+ * first; reset clears the counts afterwards. Returns the number of pairs. */
+uint32_t kernel_call_top(uint32_t *out, uint32_t bytes, bool reset);
 
 /* Kernel calls for the application (kapi.h). */
 void kernel_usb_irq(bool on);          /* enable / disable the USB interrupt */

@@ -148,6 +148,7 @@ KAPI(104, tamp_last,                0)
 KAPI(105, kernel_stack_report,      2, K_W(0, 4), K_W(1, 4))
 KAPI(106, kernel_app_started,       0)
 KAPI(107, kernel_calls,             0)
+KAPI(172, kernel_call_top,          3, K_WL(0, 1, 0))
 /* caller's key and buffers only (selftest bench / gcm) */
 KAPI(120, crypto_gcm_encrypt,       8, K_R(0, CRYPTO_KEY256), K_R(1, CRYPTO_GCM_NONCE), K_RLO(2, 3, 0), K_RL(4, 6, 0),
                                        K_WL(5, 6, 0), K_W(7, CRYPTO_GCM_TAG))

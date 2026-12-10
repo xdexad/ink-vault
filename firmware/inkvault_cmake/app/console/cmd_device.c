@@ -316,9 +316,32 @@ static uint32_t sbx_ok(void *arg)
 }
 #endif
 
+/* Kernel call names by number (kapi.h), for 'mpu calls'. */
+#define KAPI(no, name, ...) [no] = #name,
+static const char *const kcall_names[256] = {
+#include "kapi.h"
+};
+#undef KAPI
+
+static void mpu_calls(bool reset)
+{
+  static uint32_t top[2 * 12];
+  uint32_t n = kernel_call_top(top, sizeof(top), reset);
+  console_printf("kernel calls by number since the last 'mpu calls reset' (%lu in all):\n",
+                 (unsigned long)kernel_calls());
+  for (uint32_t i = 0; i < n; i++) {
+    const char *name = kcall_names[top[2u * i] & 0xFFu];
+    console_printf("  %3lu %-26s %lu\n", (unsigned long)top[2u * i], name ? name : "?", (unsigned long)top[2u * i + 1u]);
+  }
+}
+
 void cmd_mpu(int argc, char **argv)
 {
   char line[64];
+  if (argc > 1 && strcmp(argv[1], "calls") == 0) {
+    mpu_calls(argc > 2 && strcmp(argv[2], "reset") == 0);
+    return;
+  }
 #if INKVAULT_DEV_COMMANDS
   if (argc > 2 && strcmp(argv[1], "test") == 0) {
     if (strcmp(argv[2], "ramexec") == 0) {

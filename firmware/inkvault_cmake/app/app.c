@@ -163,7 +163,7 @@ static const console_cmd_t commands[] = {
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },
   { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
-  { "mpu",   INKVAULT_DEV_COMMANDS ? "[test ramexec|nullwrite|sandbox ..] memory protection regions" : "memory protection regions",
+  { "mpu",   INKVAULT_DEV_COMMANDS ? "[calls [reset]|test ramexec|nullwrite|sandbox ..] memory protection, kernel calls" : "[calls [reset]] memory protection, kernel calls",
              cmd_mpu },
   { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
                                    : "[clear] last fault, stack use", fault_cmd },
@@ -285,11 +285,17 @@ void app_run(void)
 /* The main loop (unprivileged). */
 static void app_loop(void)
 {
+  uint32_t last_ms = 0;
   for (;;) {
     uint32_t t0 = cycles_now(), tl = t0, tn;
     uint32_t td[8];
 #define LOOP_TASK(i) do { tn = cycles_now(); td[i] = tn - tl; tl = tn; } while (0)
-    if (pvd_poll()) {
+    /* Tasks that only look at state (each a kernel call or several) run once per
+     * millisecond; the loop passes about ten times per millisecond when idle. */
+    uint32_t now_ms = HAL_GetTick();
+    bool tick = (now_ms != last_ms);
+    last_ms = now_ms;
+    if (tick && pvd_poll()) {
       ui_lock_power();
       console_puts("\n[pvd] supply below 2.9 V: locked\n");
     }
@@ -299,7 +305,7 @@ static void app_loop(void)
     LOOP_TASK(1);
     console_poll();
     LOOP_TASK(2);
-    ui_tick();
+    if (tick) ui_tick();
     LOOP_TASK(3);
     display_poll();
     LOOP_TASK(4);
@@ -308,7 +314,7 @@ static void app_loop(void)
     usb_poll();
     LOOP_TASK(6);
     link_poll();
-    ramdisk_gate_poll();
+    if (tick) ramdisk_gate_poll();
     LOOP_TASK(7);
 #undef LOOP_TASK
     uint32_t dt = cycles_now() - t0;

@@ -289,6 +289,7 @@ uint32_t kc_exc;            /* the application's EXC_RETURN */
 static uint32_t *kc_frame;  /* the application's exception frame */
 static bool kc_active;
 static uint32_t ncalls;
+static uint32_t ncount[256];   /* kernel calls per number (console: mpu calls) */
 static bool app_started;
 
 void kcall_tramp(void) __attribute__((naked, noreturn));
@@ -377,6 +378,7 @@ uint32_t svc_dispatch(uint32_t *f, uint32_t exc)
     kc_exc = exc;
     kc_active = true;
     ncalls++;
+    ncount[no]++;
     __set_CONTROL(__get_CONTROL() & ~CONTROL_nPRIV_Msk);     /* Thread mode privileged */
     return 1u;
   }
@@ -543,6 +545,27 @@ bool kernel_app_started(void)
 uint32_t kernel_calls(void)
 {
   return ncalls;
+}
+
+uint32_t kernel_call_top(uint32_t *out, uint32_t bytes, bool reset)
+{
+  /* The most frequent kernel calls as (number, count) pairs, highest first. */
+  uint32_t n = bytes / 8u, got = 0;
+  uint32_t taken[256 / 32] = { 0 };
+  for (; got < n; got++) {
+    uint32_t best = 0, best_no = 0;
+    for (uint32_t i = 1; i < 256u; i++) {
+      if ((taken[i / 32u] & (1u << (i % 32u))) == 0u && ncount[i] > best) { best = ncount[i]; best_no = i; }
+    }
+    if (best == 0u) break;
+    taken[best_no / 32u] |= 1u << (best_no % 32u);
+    out[2u * got] = best_no;
+    out[2u * got + 1u] = best;
+  }
+  if (reset) {
+    for (uint32_t i = 0; i < 256u; i++) ncount[i] = 0u;
+  }
+  return got;
 }
 
 void kernel_usb_irq(bool on)

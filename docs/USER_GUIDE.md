@@ -55,7 +55,7 @@ does not count.
    CN13.
 2. The **boot** screen shows a short self-test for about three seconds: crypto known-answer tests, TOTP test
    vectors, the hardware key, the clock, USB and the vault. It should end with `> self-test passed`. A
-   failed self-test blocks unlocking. The lines at the bottom thank Elektor and STMicroelectronics.
+   failed self-test blocks unlocking. The lines at the bottom thank STMicroelectronics and Elektor.
 3. Without a vault the device shows **no vault yet**. Press **CREATE** (B4).
 4. Enter a new 6-symbol PIN on the grid (section 4). The symbols are hex: `0–9` and `A–F`. The status bar
    shows `1/2`; then enter the same PIN again (`2/2`). If the two entries differ, the screen says

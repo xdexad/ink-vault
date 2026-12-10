@@ -348,7 +348,24 @@ static void handle_frame(void)
   }
 }
 
+static void link_housekeeping(void);
+static void link_read_frames(void);
+
 void link_poll(void)
+{
+  /* Housekeeping (status bar, fill and pairing state, DFU request) once per millisecond: each
+   * step is a kernel call, and the loop passes ~10 times per millisecond. Frames are read below
+   * on every pass. */
+  static uint32_t last_ms;
+  uint32_t now_ms = HAL_GetTick();
+  if (now_ms != last_ms) {
+    last_ms = now_ms;
+    link_housekeeping();
+  }
+  link_read_frames();
+}
+
+static void link_housekeeping(void)
 {
 #if INKVAULT_SECURE_LINK
   ui_set_agent(usb_cdc_connected(USB_CDC_LINK) ? (link_secure_paired() ? 2u : 1u) : 0u);   /* status bar: plain / encrypted link */
@@ -375,6 +392,10 @@ void link_poll(void)
     boot_enter_dfu();
     dfu_at_ms = 0;   /* only reached if not possible */
   }
+}
+
+static void link_read_frames(void)
+{
   uint8_t buf[64];
   size_t got;
   while ((got = usb_cdc_read(USB_CDC_LINK, buf, sizeof(buf))) > 0u) {
