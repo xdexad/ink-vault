@@ -81,12 +81,14 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
 /* One decryption: bit (1 << tag) set for every stored field, and the title
  * (truncated to max bytes, not NUL-terminated; title may be NULL). */
 vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen);
-/* Several fields with one decryption: for each want, len = field length (0 if absent or longer than max). */
+/* Several fields with one decryption: for each want, len = field length (0 if absent; a field longer
+ * than max gives 0, or its first max bytes with cut set). */
 typedef struct {
   uint8_t tag;
   void *out;
   uint16_t max;
   uint16_t len;
+  bool cut;
 } entry_want_t;
 vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count);
 /* Read one field of an entry; *len = 0 if absent. */

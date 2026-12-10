@@ -58,7 +58,7 @@ enum { BADGE_NONE = 0, BADGE_VPN, BADGE_SSH };
 static void card_info(uint16_t id, uint16_t i)
 {
   char num[20], e[8];
-  entry_want_t w[2] = { { FIELD_CARD_NUMBER, num, sizeof(num), 0 }, { FIELD_CARD_EXPIRY, e, sizeof(e), 0 } };
+  entry_want_t w[2] = { { FIELD_CARD_NUMBER, num, sizeof(num), 0, false }, { FIELD_CARD_EXPIRY, e, sizeof(e), 0, false } };
   bool ok = entry_fields(id, w, 2) == VLOG_OK;
   uint16_t l = w[0].len;
   if (ok && l >= 4u) {
@@ -101,8 +101,8 @@ static void build(void)
     char *t = v.title[v.count];
     char url[48];
     uint8_t ex[4];
-    entry_want_t w[3] = { { FIELD_TITLE, t, TITLE_LEN, 0 }, { FIELD_URL, url, sizeof(url) - 1u, 0 },
-                          { FIELD_EXPIRES, ex, sizeof(ex), 0 } };   /* one decryption for all three */
+    entry_want_t w[3] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
+                          { FIELD_EXPIRES, ex, sizeof(ex), 0, false } };   /* one decryption for all three */
     if (entry_fields(id, w, 3) != VLOG_OK || w[0].len == 0u) {
       snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
     } else {

@@ -239,7 +239,7 @@ static uint16_t entry_host_title(uint16_t id, char *host, size_t max, char *titl
 {
   char url[URL_MAX], full[URL_MAX];
   host[0] = '\0';
-  entry_want_t w[2] = { { FIELD_URL, url, sizeof(url) - 1u, 0 }, { FIELD_TITLE, title, (uint16_t)(tmax - 1u), 0 } };
+  entry_want_t w[2] = { { FIELD_URL, url, sizeof(url) - 1u, 0, false }, { FIELD_TITLE, title, (uint16_t)(tmax - 1u), 0, true } };   /* cut, as entry_summary() */
   if (title) title[0] = '\0';
   if (entry_fields(id, w, title ? 2u : 1u) != VLOG_OK) return 0;
   if (title) title[w[1].len] = '\0';

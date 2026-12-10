@@ -73,7 +73,7 @@ typedef enum {
 vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t max, uint16_t *len);
 typedef struct { uint8_t tag; uint16_t len; const void *data; } entry_field_desc_t;
 vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count);
-typedef struct { uint8_t tag; void *out; uint16_t max; uint16_t len; } entry_want_t;
+typedef struct { uint8_t tag; void *out; uint16_t max; uint16_t len; bool cut; } entry_want_t;
 vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count);
 vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen);
 

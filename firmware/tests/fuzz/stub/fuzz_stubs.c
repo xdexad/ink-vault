@@ -198,10 +198,15 @@ vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count)
 {
   vlog_result_t r = VLOG_OK;
   for (uint32_t k = 0; k < count; k++) {
+    uint8_t tmp[256];
+    uint16_t l = 0;
     want[k].len = 0;
-    vlog_result_t e = entry_field(id, (entry_field_t)want[k].tag, want[k].out, want[k].max, &want[k].len);
+    vlog_result_t e = entry_field(id, (entry_field_t)want[k].tag, tmp, sizeof(tmp), &l);
     if (e == VLOG_ERR_LOCKED || e == VLOG_ERR_NOT_FOUND) r = e;
-    else if (e != VLOG_OK) want[k].len = 0;
+    else if (e == VLOG_OK && (l <= want[k].max || want[k].cut)) {
+      want[k].len = l <= want[k].max ? l : want[k].max;
+      memcpy(want[k].out, tmp, want[k].len);
+    }
   }
   return r;
 }

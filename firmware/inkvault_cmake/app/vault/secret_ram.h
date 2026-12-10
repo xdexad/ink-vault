@@ -3,7 +3,7 @@
  * and blocks access to it until the tamper flag is cleared. Only state that
  * holds secrets goes there: the vault key, the RAM disk, decrypted entries and
  * records (entries, backup, AES-GCM work buffer), the backup key and words,
- * the encrypted-link session keys and decrypted requests, pending link
+ * the encrypted-link session keys, received frames and decrypted requests, pending link
  * requests, fill values, the typing queue, the generator's password and the
  * smart-card state. The stack, the interrupt state and everything else stay in
  * SRAM1, so the firmware can still run its tamper response while SRAM2 is

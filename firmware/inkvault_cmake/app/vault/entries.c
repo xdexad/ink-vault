@@ -148,9 +148,10 @@ vlog_result_t entry_fields(uint16_t id, entry_want_t *want, uint32_t count)
     uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
     if (i + 3u + l > n) break;
     for (uint32_t k = 0; k < count; k++) {
-      if (want[k].tag == t && want[k].len == 0u && l <= want[k].max) {
-        memcpy(want[k].out, &plain[i + 3], l);
-        want[k].len = l;
+      if (want[k].tag == t && want[k].len == 0u && (l <= want[k].max || want[k].cut)) {
+        uint16_t c = l <= want[k].max ? l : want[k].max;
+        memcpy(want[k].out, &plain[i + 3], c);
+        want[k].len = c;
       }
     }
     i += 3u + l;

@@ -40,10 +40,10 @@
 #define ENC_MAX      (COBS_MAX_ENCODED(FRAME_MAX))
 
 
-static uint8_t rx_enc[ENC_MAX];
+static uint8_t rx_enc[ENC_MAX] SECRET_RAM;          /* plain frames may carry passwords */
 static uint32_t rx_len;
 static bool rx_overflow;
-static uint8_t frame[FRAME_MAX];
+static uint8_t frame[FRAME_MAX] SECRET_RAM;
 static uint8_t resp[RESP_MAX];
 static uint8_t tx_enc[COBS_MAX_ENCODED(RESP_MAX) + 1u];
 static link_stats_t stats;
@@ -330,6 +330,7 @@ static void handle_frame(void)
   last_cmd = frame[0];
   uint32_t t0 = HAL_GetTick();
   dispatch(frame, plen);
+  crypto_wipe(frame, n);
   uint32_t dt = HAL_GetTick() - t0;
   if (dt > stats.slowest_ms) {
     stats.slowest_ms = dt;
@@ -369,6 +370,7 @@ void link_poll(void)
         } else if (rx_len > 0u) {
           handle_frame();
         }
+        crypto_wipe(rx_enc, rx_len);
         rx_len = 0;
         rx_overflow = false;
       } else if (rx_len < sizeof(rx_enc)) {

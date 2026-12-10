@@ -184,11 +184,22 @@ static uint8_t parse_put(const uint8_t *p, uint16_t len, put_req_t *r)
   r->type = p[2];
   if (r->type == ENTRY_KEY || r->type > ENTRY_CARD) return LINK_ERR_VALUE;
   r->gen = gen;
+  /* The fields and at most one generate marker (80 00) must cover the request exactly, and every
+   * value passes the same checks again: a parser gone wrong can neither hide nor add a field. */
+  bool marker = false;
   uint16_t end = 3;                                /* fields are in order and do not overlap */
-  for (uint8_t k = 0; k < count; k++) {
+  for (uint8_t k = 0; k <= count; k++) {
+    uint32_t next = k < count ? (uint32_t)off[k] - 2u : len;
+    if ((k < count && off[k] < 2u) || next > len) return LINK_ERR_VALUE;
+    if (next == (uint32_t)end + 2u && !marker && gen && p[end] == LINK_FIELD_GEN_PASSWORD && p[end + 1u] == 0u) {
+      marker = true;
+      end = (uint16_t)(end + 2u);
+    }
+    if (next != end) return LINK_ERR_VALUE;
+    if (k == count) break;
     uint8_t t = tag[k], l = flen[k];
-    if (off[k] < end + 2u || (uint32_t)off[k] + l > len || p[off[k] - 2u] != t || p[off[k] - 1u] != l ||
-        t == LINK_FIELD_GEN_PASSWORD) {
+    if ((uint32_t)off[k] + l > len || p[off[k] - 2u] != t || p[off[k] - 1u] != l ||
+        t == LINK_FIELD_GEN_PASSWORD || !put_field_ok(t, &p[off[k]], l)) {
       return LINK_ERR_VALUE;
     }
     uint32_t bit = (t < 32u) ? 1uL << t : 0u;
@@ -202,6 +213,7 @@ static uint8_t parse_put(const uint8_t *p, uint16_t len, put_req_t *r)
     if (l) { r->set_tags |= bit; r->id_set |= ibit; } else { r->del_tags |= bit; r->id_del |= ibit; }
     end = (uint16_t)(off[k] + l);
   }
+  if (gen != marker) return LINK_ERR_VALUE;
   r->count = count;
   if (r->gen && ((r->set_tags | r->del_tags) & (1uL << FIELD_PASSWORD))) return LINK_ERR_VALUE;
   uint8_t old_type = 0;

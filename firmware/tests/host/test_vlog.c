@@ -339,8 +339,8 @@ int main(void)
     uint16_t eid = 0;
     CHECK(entry_write(&eid, ENTRY_PASSWORD, fd, 3) == VLOG_OK && eid != 0u, "entry_fields: write");
     char url[32], title[4], user[8];
-    entry_want_t w[3] = { { FIELD_URL, url, sizeof(url), 9 }, { FIELD_TITLE, title, sizeof(title), 9 },
-                          { FIELD_USER, user, sizeof(user), 9 } };
+    entry_want_t w[3] = { { FIELD_URL, url, sizeof(url), 9, false }, { FIELD_TITLE, title, sizeof(title), 9, false },
+                          { FIELD_USER, user, sizeof(user), 9, false } };
     CHECK(entry_fields(eid, w, 3) == VLOG_OK, "entry_fields: read");
     CHECK(w[0].len == 19u && memcmp(url, "https://example.org", 19) == 0, "entry_fields: url");
     CHECK(w[1].len == 0u, "entry_fields: a field longer than max gives 0");
@@ -349,6 +349,10 @@ int main(void)
     w[1].out = url;
     w[1].max = sizeof(url);
     CHECK(entry_fields(eid, &w[1], 1) == VLOG_OK && w[1].len == 7u && memcmp(url, "Example", 7) == 0, "entry_fields: title");
+    w[1].out = title;
+    w[1].max = sizeof(title);
+    w[1].cut = true;
+    CHECK(entry_fields(eid, &w[1], 1) == VLOG_OK && w[1].len == 4u && memcmp(title, "Exam", 4) == 0, "entry_fields: cut");
     CHECK(entry_fields(eid + 1u, w, 1) == VLOG_ERR_NOT_FOUND && w[0].len == 0u, "entry_fields: missing entry");
     unlocked = false;
   }
