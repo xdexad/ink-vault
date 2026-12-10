@@ -49,6 +49,8 @@ void ui_lock(void);
 void ui_lock_power(void);
 /* Name of the current screen (console). */
 const char *ui_screen_name(void);
+/* Console: the slowest frame drawn on each screen since boot. */
+void ui_print_draw_times(void);
 /* Open an entry by id (unlocked only; FULL refresh). */
 bool ui_open_entry(uint16_t id);
 /* Re-read the entry list (after console changes). */

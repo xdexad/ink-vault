@@ -25,7 +25,22 @@ static bool ready(void)
   a.key = k;
   a.last = 0;
   uint8_t b[AUDIT_REC_MAX];
-  for (uint16_t i = 0; i < AUDIT_SLOTS; i++) {
+  /* The newest record holds the highest number: find it by the log's sequence numbers and decrypt only
+   * that one (decrypting all slots took ~40 ms with a full log, the first time history was drawn). */
+  uint16_t newest = vlog_newest(AUDIT_ID_FIRST, AUDIT_SLOTS);
+  if (newest != 0u) {
+    uint8_t type = 0;
+    uint16_t len = 0;
+    if (vlog_audit_get(newest, &type, b, sizeof(b), &len) == VLOG_OK && type == VLOG_TYPE_AUDIT && len >= 4u) {
+      uint32_t no = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+      if (no % AUDIT_SLOTS == (uint32_t)(newest - AUDIT_ID_FIRST)) {   /* in its own slot: trusted */
+        a.last = no;
+        crypto_wipe(b, sizeof(b));
+        return true;
+      }
+    }
+  }
+  for (uint16_t i = 0; i < AUDIT_SLOTS; i++) {                     /* fallback: every slot */
     uint8_t type = 0;
     uint16_t len = 0;
     if (vlog_audit_get((uint16_t)(AUDIT_ID_FIRST + i), &type, b, sizeof(b), &len) == VLOG_OK && type == VLOG_TYPE_AUDIT &&

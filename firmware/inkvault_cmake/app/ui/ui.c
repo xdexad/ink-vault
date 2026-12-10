@@ -28,10 +28,13 @@
 #define BOOT_SHOW_MS       3000u
 #define USB_LOST_LOCK_MS   1500u   /* the host is gone this long -> lock */
 
-static const char *const screen_names[UI_SCREEN_COUNT] = {
+static const char *const screen_names[] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
   "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup", "history", "idle", "qr", "game",
+  "pairs",
 };
+/* one name per screen: a missing one would be a NULL handed to printf */
+_Static_assert(sizeof(screen_names) / sizeof(screen_names[0]) == UI_SCREEN_COUNT, "a name for every ui screen");
 
 static struct {
   ui_screen_t screen;
@@ -537,7 +540,29 @@ static void render_message(void)
 /* ------------------------------------------------------------------ */
 /* Renderer callbacks for the display service                          */
 
+static uint16_t draw_max_us[UI_SCREEN_COUNT];   /* slowest frame per screen ('ui draw') */
+
+static void ui_render_screen(bool full);
+
 static void ui_render(bool full)
+{
+  uint32_t c0 = DWT->CYCCNT;
+  ui_screen_t sc = u.screen;
+  ui_render_screen(full);
+  uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000u);
+  if (us > draw_max_us[sc]) draw_max_us[sc] = (uint16_t)(us > 0xFFFFu ? 0xFFFFu : us);
+}
+
+void ui_print_draw_times(void)
+{
+  console_puts("draw max per screen (us):");
+  for (int i = 0; i < UI_SCREEN_COUNT; i++) {
+    if (draw_max_us[i]) console_printf(" %s %u", screen_names[i], (unsigned)draw_max_us[i]);
+  }
+  console_puts("\n");
+}
+
+static void ui_render_screen(bool full)
 {
   gfx_clear(GFX_WHITE);
   switch (u.screen) {
@@ -904,6 +929,7 @@ void ui_init(bool crypto_ok)
   make_fingerprint();
   buttons_set_double_mask(0);          /* no double clicks in the UI: instant SHORT */
   display_set_renderer(ui_render, ui_wants_full);
+  display_set_screen_namer(ui_screen_name);
   if (power_woke_from_standby()) {
     /* The panel still shows the sleep screen: use it as the old image and
      * go straight to the lock screen with a fast PARTIAL refresh. */

@@ -8,6 +8,7 @@
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py enroll     # QR on screen -> device TOTP entry -> deleted again
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py gate        # app gate locked / ok, pin_off
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
+    IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py put        # entry add / change / delete, malformed PUTs refused
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
                                          # pairing, encrypted vault + fill, resume without a code (v5),
@@ -324,6 +325,85 @@ print("@@RESULT " + json.dumps({"count": len(dev.entries()), "gone": eid not in 
 '''
 
 
+PUT_BODY = r'''
+import struct
+from inkvault_agent.link import wire
+from inkvault_agent.link.device import LinkError
+r = {"refused": {}, "steps": []}
+dev.session()
+before = len(dev.entries())
+def raw(name, payload):
+    try:
+        dev._confirmed(wire.CMD_PUT, payload)
+        r["refused"][name] = "ACCEPTED"
+    except LinkError as e:
+        r["refused"][name] = str(e)
+hdr = struct.pack("<HB", 0, 1)
+raw("truncated field", hdr + bytes([1, 10]) + b"abc")
+raw("control byte in password", hdr + bytes([1, 3]) + b"Bad" + bytes([3, 4]) + b"pw\x09x")
+raw("same field twice", hdr + bytes([1, 3]) + b"One" + bytes([1, 3]) + b"Two")
+raw("card number fails Luhn", struct.pack("<HB", 0, 6) + bytes([1, 4]) + b"Card" + bytes([45, 16]) +
+    b"4111111111111112" + bytes([46, 5]) + b"12/30")
+raw("key record type", struct.pack("<HB", 0, 4) + bytes([1, 3]) + b"Key")
+raw("generate marker with a value", hdr + bytes([1, 3]) + b"Gen" + bytes([0x80, 1]) + b"x")
+raw("no title", hdr + bytes([2, 4]) + b"user")
+eid = dev.put(0, 1, [(1, b"Sandbox check"), (2, b"tester"), (3, b"Pw-for-the-check-1"), (4, b"https://check.localhost"),
+                     (13, struct.pack("<I", 1924992000))])
+r["steps"].append(["add login", eid])
+eid2 = dev.put(eid, 0, [(5, b"a note"), (4, b"")])
+r["steps"].append(["change login", eid2 == eid])
+cid = dev.put(0, 6, [(1, b"Sandbox card"), (44, b"TEST HOLDER"), (45, b"4111111111111111"), (46, b"12/30")])
+r["steps"].append(["add card", cid])
+gid = dev.put(0, 1, [(1, b"Sandbox generated"), (0x80, b"")])
+r["steps"].append(["add generated", gid])
+titles = {e[0]: e[3] for e in dev.entries()}
+r["titles"] = [titles.get(eid), titles.get(cid), titles.get(gid)]
+for x in (eid, cid, gid):
+    dev.delete(x)
+r["count"] = [before, len(dev.entries())]
+print("@@RESULT " + json.dumps(r), flush=True)
+'''
+
+
+def check_put(uart):
+    """Entry add / change / delete over the link (PUT structure checks run in the sandbox): seven
+    malformed requests refused at once, three valid ones confirmed with B4 and deleted again."""
+    uart.cmd("ui open 1", 1.0)            # a screen that accepts link requests (after a console unlock)
+    uart.cmd("press 1", 1.0)
+    calls0 = sandbox_calls(uart)
+    res, presses, lines = remote_py(PUT_BODY, uart, timeout=240)
+    if not res:
+        print("\n".join(lines[-10:]))
+        return 1
+    bad = []
+    for name, err in sorted(res["refused"].items()):
+        print("refused %-30s %s" % (name, err))
+        if err == "ACCEPTED":
+            bad.append("accepted: " + name)
+    print("steps:", json.dumps(res["steps"]), "| titles", json.dumps(res["titles"]), "| holds", presses)
+    if res["titles"] != ["Sandbox check", "Sandbox card", "Sandbox generated"]:
+        bad.append("entries not stored as sent")
+    if res["count"][0] != res["count"][1]:
+        bad.append("entry count %d -> %d" % tuple(res["count"]))
+    calls1 = sandbox_calls(uart)
+    print("sandbox calls: %s -> %s" % (calls0, calls1))
+    if calls0 is not None and calls1 is not None and calls1 - calls0 < 10:
+        bad.append("PUT parsing did not run in the sandbox")
+    for b in bad:
+        print("FAIL", b)
+    print("PUT checks:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def sandbox_calls(uart):
+    for ln in uart.cmd("mpu", 0.8).splitlines():
+        if "sandbox" in ln and "calls" in ln:
+            digits = [w for w in ln.replace(",", " ").split() if w.isdigit()]
+            if digits:
+                return int(digits[-1])
+    return None
+
+
 def check_enroll(uart):
     """DevHub's 2FA settings page shows an otpauth QR -> enroll -> device asks -> new TOTP entry
     bound to devhub.localhost -> deleted again (the demo vault stays as it was)."""
@@ -347,8 +427,28 @@ def check_enroll(uart):
 
 def check_gate(uart):
     """inkvaultd's gate follows the device: locked -> 'locked' (vault/fills refused), unlocked -> 'ok';
-    pin_off reported on the debug build."""
+    pin_off reported on the debug build. Starts inkvaultd (systemd user unit) when it is not running and
+    stops it again afterwards, so the check also runs unattended."""
     bad = []
+    started = False
+    if not board.daemon_status():
+        print("inkvaultd not running: starting it for this check")
+        ssh("export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start inkvaultd", timeout=30)
+        started = True
+        end = time.time() + 30
+        while time.time() < end and not (board.daemon_status().get("gate") or {}).get("state"):
+            time.sleep(2.0)
+        if not board.daemon_status():
+            print("FAIL inkvaultd did not start (systemctl --user status inkvaultd)")
+            return 1
+    try:
+        return _gate_steps(uart, bad)
+    finally:
+        if started:
+            ssh("export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop inkvaultd", timeout=30)
+
+
+def _gate_steps(uart, bad):
     for step in ("unlocked", "locked", "unlocked again"):
         if step == "locked":
             lock(uart)
@@ -536,7 +636,8 @@ def check_secure(uart, shot=None):
 
 
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
-          "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure}
+          "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
+          "put": check_put}
 
 
 def main():

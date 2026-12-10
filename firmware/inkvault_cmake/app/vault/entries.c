@@ -5,9 +5,10 @@
 #include <string.h>
 
 #include "crypto.h"
+#include "secret_ram.h"
 
-static uint8_t plain[VLOG_MAX_DATA];
-static uint8_t merged[VLOG_MAX_DATA];
+static uint8_t plain[VLOG_MAX_DATA] SECRET_RAM;
+static uint8_t merged[VLOG_MAX_DATA] SECRET_RAM;
 
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count)
 {

@@ -28,7 +28,10 @@
 #include "entries.h"
 #include "main.h"
 #include "otp.h"
+#include "put_scan.h"
 #include "pwgen.h"
+#include "sandbox.h"
+#include "secret_ram.h"
 #include "rtc_clock.h"
 #include "settings.h"
 #include "ui.h"
@@ -47,7 +50,7 @@
 #define TIME_GRANT_MS       15000u   /* SET_TIME accepted after a confirmed request */
 #define TIME_FREE_DELTA_S   300      /* smaller clock corrections need no confirmation */
 #define TIME_GRANT_SLACK_S  2        /* the granted SET_TIME must be the shown time (+ elapsed) */
-#define MAX_FIELDS          16u
+#define MAX_FIELDS          PUT_MAX_FIELDS
 #define LIST_TITLE_MAX      48u
 
 typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE, OP_DFU, OP_PAIR, OP_SETTING } op_t;
@@ -74,7 +77,7 @@ static struct {
   bool dfu_go;                        /* the owner allowed ENTER_DFU */
   bool pair_go;                       /* the owner confirmed the SAS */
   uint16_t out_max;                   /* LIST / GET response limit (0 = LINK_MAX_PAYLOAD) */
-} s;
+} s SECRET_RAM;
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
@@ -155,73 +158,51 @@ typedef struct {
   uint16_t id_set, id_del;            /* identity tags 32..47 */
 } put_req_t;
 
-#define LINK_TAG_EXPIRES 13u   /* FIELD_EXPIRES in entries.h (kept numeric for the fuzz stubs) */
-
-/* A typed value never holds a control byte (Enter, Tab, Backspace, Esc ...). */
-static bool printable(const uint8_t *v, uint8_t len)
-{
-  for (uint8_t i = 0; i < len; i++) if (v[i] < 0x20u || v[i] == 0x7Fu) return false;
-  return true;
-}
-
-static bool field_ok(uint8_t tag, const uint8_t *v, uint8_t len)
-{
-  /* removing a field; a title is required; the pending / previous passwords are device-only */
-  if (len == 0u) return tag != FIELD_TITLE && tag != FIELD_PW_NEW && tag != FIELD_PW_OLD && tag != FIELD_CARD_LAST4;
-  switch (tag) {
-    case FIELD_TITLE:       return len <= 64u;
-    case FIELD_USER:
-    case FIELD_PASSWORD:    return printable(v, len);
-    case FIELD_URL:
-    case FIELD_NOTES:
-    case FIELD_AUTOTYPE:    return true;
-    case FIELD_TOTP_SECRET: return len >= 10u && len <= OTP_SECRET_MAX;
-    case FIELD_TOTP_DIGITS: return len == 1u && v[0] >= 6u && v[0] <= 8u;
-    case FIELD_TOTP_PERIOD: return len == 2u && get16(v) >= 10u && get16(v) <= 300u;
-    case FIELD_TOTP_ALGO:   return len == 1u && v[0] <= OTP_SHA512;
-    case FIELD_ID_PROFILE:  return len == 1u && v[0] >= 1u && v[0] <= 2u;
-    case FIELD_CARD_HOLDER: return len <= 64u && printable(v, len);                /* payment card */
-    case FIELD_CARD_NUMBER: return fill_card_number_ok((const char *)v, len);     /* digits + Luhn */
-    case FIELD_CARD_EXPIRY: return fill_card_expiry_ok((const char *)v, len);     /* "MM/YY" */
-    case LINK_TAG_EXPIRES: {   /* exactly 4 bytes, 2000-01-01 .. 2100-01-01 */
-      if (len != 4u) return false;
-      uint32_t t = (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
-      return t >= 946684800uL && t <= 4102444800uL;
-    }
-    default:                return tag >= FIELD_ID_GIVEN && tag <= FIELD_ID_NUMBER && len <= 64u && printable(v, len);
-  }
-}
-
-/* Request: id u16, type u8, then fields [tag u8][len u8][value]. */
+/* Request: id u16, type u8, then fields [tag u8][len u8][value]. The field list is walked and
+ * each value checked by put_scan() in the unprivileged sandbox, on a copy (put_scan.h); here the
+ * result is checked against the request again (offsets, tags, lengths, no duplicates) and the
+ * rules that need the vault are applied. r->f[].data point into p. */
 static uint8_t parse_put(const uint8_t *p, uint16_t len, put_req_t *r)
 {
   memset(r, 0, sizeof(*r));
-  if (len < 3u) return LINK_ERR_LENGTH;
+  if (len < 3u || len > LINK_MAX_PAYLOAD) return LINK_ERR_LENGTH;
+  put_scan_t *sc = (put_scan_t *)sandbox_data();
+  memset(sc, 0, sizeof(*sc));
+  sc->len = len;
+  memcpy(sc->in, p, len);
+  uint32_t st = sandbox_call(put_scan, sc);
+  uint8_t count = sc->count, tag[PUT_MAX_FIELDS], flen[PUT_MAX_FIELDS];
+  uint16_t off[PUT_MAX_FIELDS];
+  bool gen = sc->gen != 0u;
+  memcpy(tag, sc->tag, sizeof(tag));
+  memcpy(flen, sc->flen, sizeof(flen));
+  memcpy(off, sc->off, sizeof(off));
+  crypto_wipe(sc, sizeof(*sc));                    /* the copy may hold a password */
+  if (st != LINK_OK) return st == LINK_ERR_LENGTH ? LINK_ERR_LENGTH : LINK_ERR_VALUE;
+  if (count > MAX_FIELDS) return LINK_ERR_VALUE;   /* never trust the result */
   r->id = get16(p);
   r->type = p[2];
   if (r->type == ENTRY_KEY || r->type > ENTRY_CARD) return LINK_ERR_VALUE;
-  for (uint16_t i = 3; i < len;) {
-    if (i + 2u > len) return LINK_ERR_LENGTH;
-    uint8_t tag = p[i], l = p[i + 1];
-    if (i + 2u + l > len) return LINK_ERR_LENGTH;
-    if (tag == LINK_FIELD_GEN_PASSWORD) {
-      if (l != 0u) return LINK_ERR_VALUE;
-      r->gen = true;
-    } else {
-      uint32_t bit = (tag < 32u) ? 1uL << tag : 0u;
-      uint16_t ibit = (tag >= 32u && tag < 48u) ? (uint16_t)(1u << (tag - 32u)) : 0u;
-      if (!field_ok(tag, &p[i + 2], l) || r->count >= MAX_FIELDS || ((r->set_tags | r->del_tags) & bit) ||
-          ((r->id_set | r->id_del) & ibit)) {
-        return LINK_ERR_VALUE;
-      }
-      r->f[r->count].tag = tag;
-      r->f[r->count].len = l;
-      r->f[r->count].data = &p[i + 2];
-      r->count++;
-      if (l) { r->set_tags |= bit; r->id_set |= ibit; } else { r->del_tags |= bit; r->id_del |= ibit; }
+  r->gen = gen;
+  uint16_t end = 3;                                /* fields are in order and do not overlap */
+  for (uint8_t k = 0; k < count; k++) {
+    uint8_t t = tag[k], l = flen[k];
+    if (off[k] < end + 2u || (uint32_t)off[k] + l > len || p[off[k] - 2u] != t || p[off[k] - 1u] != l ||
+        t == LINK_FIELD_GEN_PASSWORD) {
+      return LINK_ERR_VALUE;
     }
-    i = (uint16_t)(i + 2u + l);
+    uint32_t bit = (t < 32u) ? 1uL << t : 0u;
+    uint16_t ibit = (t >= 32u && t < 48u) ? (uint16_t)(1u << (t - 32u)) : 0u;
+    if ((bit == 0u && ibit == 0u) || ((r->set_tags | r->del_tags) & bit) || ((r->id_set | r->id_del) & ibit)) {
+      return LINK_ERR_VALUE;
+    }
+    r->f[k].tag = t;
+    r->f[k].len = l;
+    r->f[k].data = &p[off[k]];
+    if (l) { r->set_tags |= bit; r->id_set |= ibit; } else { r->del_tags |= bit; r->id_del |= ibit; }
+    end = (uint16_t)(off[k] + l);
   }
+  r->count = count;
   if (r->gen && ((r->set_tags | r->del_tags) & (1uL << FIELD_PASSWORD))) return LINK_ERR_VALUE;
   uint8_t old_type = 0;
   if (r->id != 0u && !vlog_exists(r->id, &old_type, NULL)) return LINK_ERR_NOT_FOUND;
@@ -263,7 +244,7 @@ static void field_words(uint32_t mask, bool gen, char *out, size_t max)
     { FIELD_TITLE, "title" }, { FIELD_USER, "user" }, { FIELD_PASSWORD, "pass" }, { FIELD_URL, "url" },
     { FIELD_NOTES, "note" }, { FIELD_TOTP_SECRET, "otp" }, { FIELD_TOTP_DIGITS, "dig" },
     { FIELD_TOTP_PERIOD, "per" }, { FIELD_TOTP_ALGO, "alg" }, { FIELD_AUTOTYPE, "auto" },
-    { LINK_TAG_EXPIRES, "exp" },
+    { FIELD_EXPIRES, "exp" },
   };
   size_t n = 0;
   out[0] = '\0';
@@ -687,7 +668,7 @@ static uint8_t cmd_list(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *
  * Fields that do not fit are left out (flag LINK_EF_TRUNCATED). */
 static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
-  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, LINK_TAG_EXPIRES, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
+  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, FIELD_EXPIRES, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
                                  FIELD_TOTP_ALGO, FIELD_ID_PROFILE, FIELD_ID_GIVEN, FIELD_ID_FAMILY, FIELD_ID_FULL,
                                  FIELD_ID_STREET, FIELD_ID_CITY, FIELD_ID_POSTAL, FIELD_ID_COUNTRY, FIELD_ID_PHONE,
                                  FIELD_ID_EMAIL, FIELD_CARD_HOLDER };

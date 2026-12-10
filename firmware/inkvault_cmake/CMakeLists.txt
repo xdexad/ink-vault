@@ -40,6 +40,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/link_vault.c
   app/link/link_fill.c
   app/link/fill_policy.c
+  app/link/put_scan.c
   app/vault/autotype.c
   app/link/link_secure.c
   app/link/link_pairs.c
@@ -142,7 +143,7 @@ option(INKVAULT_NEW_PASSWORD "change password: generated new_password, confirmed
 option(INKVAULT_CCID "USB smart-card reader (CCID + PIV, slot 9A P-256)" OFF)
 if(INKVAULT_CCID)
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_port_fw.c)
+    app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_scan.c app/ccid/piv_port_fw.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
 endif()
 # Falling-blocks game in the unlocked main menu (app/games/), just for fun; off by default.

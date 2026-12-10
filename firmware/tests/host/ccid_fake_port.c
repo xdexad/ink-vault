@@ -1,5 +1,6 @@
 /* Fake platform for the smart-card host tests and fuzz targets, see ccid_fake_port.h. */
 #include "ccid_fake_port.h"
+#include "piv_scan.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -114,3 +115,15 @@ void piv_port_guid(uint8_t guid[16])
 
 void piv_port_wipe(void *p, size_t len) { memset(p, 0, len); }
 
+
+/* The parsers run directly on the test host (on the device: in the sandbox). */
+void *piv_port_scan_area(void)
+{
+  static piv_scan_t area;
+  return &area;
+}
+
+uint32_t piv_port_scan(piv_scan_fn fn, void *arg)
+{
+  return fn(arg);
+}

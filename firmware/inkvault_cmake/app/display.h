@@ -13,6 +13,9 @@ typedef bool (*display_full_fn)(void);
 
 void display_init(void);
 void display_set_renderer(display_render_fn render_fn, display_full_fn wants_full);
+/* Name of the screen being drawn (for the slowest-frame line of 'info'). */
+typedef const char *(*display_name_fn)(void);
+void display_set_screen_namer(display_name_fn name_fn);
 /* Ask for a redraw; full forces a FULL refresh. */
 void display_request(bool full);
 /* Fast B/W cleanup instead of a FULL (~1.6 s): clears the ghost of a secret without red. */

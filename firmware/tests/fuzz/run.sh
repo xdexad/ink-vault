@@ -63,14 +63,18 @@ if [ -s "$OUT/hoststatus_extract.inc" ]; then
 else
   echo "FAIL: link_vault_host_status() not found in link_vault.c"; status=1
 fi
+# PUT structure check (app/link/put_scan.c), the part of PUT parsing that runs in the sandbox
+gcc "${CFLAGS[@]}" -I"$APP/link" -I"$APP/vault" -I"$APP/otp" "$HERE/fuzz_put.c" "$HERE/driver.c" \
+  "$APP/link/put_scan.c" "$APP/link/fill_policy.c" -o "$OUT/fuzz_put" \
+  && FUZZ_ITERS="$ITERS" FUZZ_MAXLEN=400 ./fuzz_put || status=1
 # Smart-card mode: CCID + PIV + DER with the fake test platform (OpenSSL), when the code is there
 if [ -d "$APP/ccid" ] && [ -f "$HERE/../host/ccid_fake_port.c" ]; then
-  CCID_SRC=("$HERE/../host/ccid_fake_port.c" "$APP/ccid/ccid.c" "$APP/ccid/piv.c" "$APP/ccid/piv_der.c")
-  if gcc "${CFLAGS[@]}" -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" "$HERE/fuzz_ccid.c" "$HERE/driver.c" \
+  CCID_SRC=("$HERE/../host/ccid_fake_port.c" "$APP/ccid/ccid.c" "$APP/ccid/piv.c" "$APP/ccid/piv_der.c" "$APP/ccid/piv_scan.c")
+  if gcc "${CFLAGS[@]}" -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/fuzz_ccid.c" "$HERE/driver.c" \
        "${CCID_SRC[@]}" -lcrypto -o "$OUT/fuzz_ccid" 2> ccid_build.log; then
     # Known bug check: GENERAL AUTHENTICATE without data once read
     # uninitialised locals. While it is open the random run would only find it again: report OPEN, skip.
-    gcc -std=c11 -g -O1 -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" "$HERE/ccid_ga_lc0.c" \
+    gcc -std=c11 -g -O1 -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/ccid_ga_lc0.c" \
       "${CCID_SRC[@]}" -lcrypto -o "$OUT/ccid_ga_lc0"
     ga_nodata=ok
     ./ccid_ga_lc0 > ccid_ga_lc0.log 2>&1 || ga_nodata=open

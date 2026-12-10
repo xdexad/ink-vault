@@ -53,6 +53,7 @@ static uint16_t used[NPAGES];      /* bytes up to the last programmed unit */
 static uint16_t live[NPAGES];      /* bytes of current records in the page */
 static int active = -1;            /* page receiving new records (absolute) */
 static uint32_t seq_max;
+static uint32_t entry_gen;         /* +1 whenever the set of entries may have changed (not audit / system) */
 static uint32_t gc_runs, bad_records;
 static uint8_t buf[REC_MAX];       /* one record (flash image) */
 static uint32_t dbg_last_off, dbg_last_seq, dbg_last_id;
@@ -151,6 +152,7 @@ static void consider(uint32_t page, uint32_t off, const rec_hdr_t *h, uint32_t s
   if (e->off != 0u) {
     live[pidx(page_of(e->off))] = (uint16_t)(live[pidx(page_of(e->off))] - REC_SIZE(e->len));
   }
+  if (h->id < VLOG_ID_ENTRY_END) entry_gen++;
   e->off = off;
   e->seq = h->seq;
   e->len = h->len;
@@ -161,6 +163,7 @@ static void consider(uint32_t page, uint32_t off, const rec_hdr_t *h, uint32_t s
 
 void vlog_reset(void)
 {
+  entry_gen++;                                 /* never reset: readers compare it */
   memset(idx, 0, sizeof(idx));
   memset(used, 0, sizeof(used));
   memset(live, 0, sizeof(live));
@@ -391,6 +394,19 @@ vlog_result_t vlog_get(uint16_t id, uint8_t *type, void *out, uint16_t max, uint
   return get_any(id, type, out, max, len);
 }
 
+uint16_t vlog_newest(uint16_t first, uint16_t count)
+{
+  uint16_t best = 0;
+  uint32_t best_seq = 0;
+  for (uint32_t id = first; id < (uint32_t)first + count && id < VLOG_MAX_IDS; id++) {
+    if (present((uint16_t)id) && idx[id].seq > best_seq) {
+      best_seq = idx[id].seq;
+      best = (uint16_t)id;
+    }
+  }
+  return best;
+}
+
 vlog_result_t vlog_audit_put(uint16_t id, uint8_t type, const void *data, uint16_t len)
 {
   if (id < VLOG_ID_ENTRY_END || id >= VLOG_ID_SYSTEM) return VLOG_ERR_NOT_FOUND;
@@ -532,6 +548,7 @@ void vlog_get_stats(vlog_stats_t *st)
   }
   st->gc_runs = gc_runs;
   st->seq = seq_max;
+  st->entry_gen = entry_gen;
   st->bad_records = bad_records;
   st->txn_seq = txn_seq;
   st->staged = txn_on ? txn_count : 0u;

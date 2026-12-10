@@ -150,6 +150,8 @@ static struct {
 } d;
 
 static uint32_t render_last_us, render_max_us;
+static const char *render_max_on = "-";          /* the screen that took render_max_us */
+static display_name_fn renderer_name;
 
 static void render_screen(bool full);
 
@@ -160,7 +162,11 @@ static void render(bool full)
   render_screen(full);
   uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000u);
   render_last_us = us;
-  if (us > render_max_us) render_max_us = us;
+  if (us > render_max_us) {
+    render_max_us = us;
+    static const char *const other[] = { "ui", "pattern", "blank", "restore" };
+    render_max_on = (d.screen == DISP_UI && renderer_name != NULL) ? renderer_name() : other[d.screen];
+  }
 }
 
 static void render_screen(bool full)
@@ -447,6 +453,11 @@ void display_set_renderer(display_render_fn render_fn, display_full_fn wants_ful
   renderer_wants_full = wants_full;
 }
 
+void display_set_screen_namer(display_name_fn name_fn)
+{
+  renderer_name = name_fn;
+}
+
 void display_user_input(void)
 {
   d.last_activity_ms = HAL_GetTick();
@@ -483,8 +494,8 @@ bool display_busy(void)
 
 void display_print_info(void)
 {
-  console_printf("draw     last %lu us, max %lu us (frame buffer only)\n", (unsigned long)render_last_us,
-                 (unsigned long)render_max_us);
+  console_printf("draw     last %lu us, max %lu us on %s (frame buffer only)\n", (unsigned long)render_last_us,
+                 (unsigned long)render_max_us, render_max_on);
   console_printf("epd      %s, BUSY %s, full %lu, fast %lu (since full %lu), last %lu ms, auto-full %s\n",
                  d.epd_ok ? "ok" : "ERROR", epd_busy_pin() ? "high" : "low", (unsigned long)d.full_count,
                  (unsigned long)d.partial_count, (unsigned long)d.partial_since_full,

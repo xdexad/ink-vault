@@ -35,6 +35,7 @@
 #include "usb_cdc.h"
 #include "usb_core.h"
 #include "vault.h"
+#include "secret_ram.h"
 
 typedef enum { S_NONE = 0, S_COMMITTED, S_ASK, S_PAIRED } sstate_t;
 
@@ -49,7 +50,7 @@ static struct {
   bool pair_poll_due;                  /* the outcome POLL may still come plain */
   bool proven;                         /* the owner confirmed it, or an authentic frame came */
   uint8_t pk[LINK_PAIR_KEY_LEN];       /* pair key of a pairing waiting for the owner */
-} x;
+} x SECRET_RAM;
 
 static bool ever_paired;               /* since boot; survives wipe() on purpose */
 static bool refusal_poll_due;          /* a refused pairing: its outcome POLL (4) may still come plain */
@@ -189,7 +190,7 @@ uint8_t link_secure_open(uint8_t seq, const uint8_t *p, uint16_t len, uint8_t *i
   uint16_t n = (uint16_t)(len - 4u - CRYPTO_GCM_TAG);
   uint8_t nonce[CRYPTO_GCM_NONCE], aad[2] = { LINK_CMD_SECURE, seq };
   nonce_of(0u, c, nonce);
-  static uint8_t plain[LINK_MAX_PAYLOAD];
+  static uint8_t plain[LINK_MAX_PAYLOAD] SECRET_RAM;
   if (!crypto_gcm_decrypt(x.k_hd, nonce, aad, sizeof(aad), p + 4, plain, n, p + 4 + n)) return LINK_ERR_FRAME;
   if (c == 0xFFFFFFFFuL) {                                /* exhausted — only an authentic frame */
     crypto_wipe(plain, sizeof(plain));                    /* ends the session (no unauthenticated teardown) */
@@ -215,7 +216,7 @@ bool link_secure_seal(uint8_t seq, uint32_t req_ctr, uint8_t status, const uint8
   uint8_t nonce[CRYPTO_GCM_NONCE], aad[6] = { (uint8_t)(LINK_CMD_SECURE | 0x80u), seq, 0, 0, 0, 0 };
   put32le(&aad[2], req_ctr);                              /* bound to its request */
   nonce_of(1u, c, nonce);
-  static uint8_t plain[LINK_MAX_PAYLOAD];
+  static uint8_t plain[LINK_MAX_PAYLOAD] SECRET_RAM;
   plain[0] = status;
   if (dlen) memcpy(plain + 1, data, dlen);
   put32le(out, c);

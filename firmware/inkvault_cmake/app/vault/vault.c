@@ -195,12 +195,14 @@ vault_result_t vault_wipe(void)
   vlog_reset();
   memset(&cur, 0, sizeof(cur));
   state = VAULT_NONE;
+  /* page by page, and on to the next page if one fails: a page that cannot be erased (flash error,
+   * or write / hide protection placed there by mistake) must not leave the pages after it intact */
+  vault_result_t r = VAULT_OK;
   for (uint32_t p = 0; p < VAULT_PAGES; p++) {
-    if (!nvm_is_erased(p * NVM_PAGE_SIZE, NVM_PAGE_SIZE) && nvm_erase_page(p) != NVM_OK) {
-      return VAULT_ERR_FLASH;
-    }
+    if (nvm_is_erased(p * NVM_PAGE_SIZE, NVM_PAGE_SIZE)) continue;
+    if (nvm_erase_page(p) != NVM_OK || !nvm_is_erased(p * NVM_PAGE_SIZE, NVM_PAGE_SIZE)) r = VAULT_ERR_FLASH;
   }
-  return VAULT_OK;
+  return r;
 }
 
 vault_result_t vault_create(const char *pin)

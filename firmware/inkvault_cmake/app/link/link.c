@@ -32,6 +32,7 @@
 #include "rtc_clock.h"
 #include "usb.h"
 #include "ui.h"
+#include "secret_ram.h"
 
 #define HDR_LEN      4u                                   /* cmd, seq, len16 */
 #define FRAME_MAX    (HDR_LEN + LINK_MAX_PAYLOAD + 2u)    /* request: + CRC */
@@ -234,7 +235,7 @@ static void dispatch(const uint8_t *f, uint16_t plen)
   uint16_t olen = 0;
 
 #if INKVAULT_SECURE_LINK
-  static uint8_t inner[LINK_MAX_PAYLOAD], sealed[LINK_MAX_PAYLOAD];
+  static uint8_t inner[LINK_MAX_PAYLOAD] SECRET_RAM, sealed[LINK_MAX_PAYLOAD] SECRET_RAM;
   if (cmd == LINK_CMD_SECURE) {
     uint8_t icmd = 0;
     uint16_t ilen = 0, slen = 0;

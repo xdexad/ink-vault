@@ -237,7 +237,7 @@ void app_run(void)
   console_puts("[tamp] tamper detection on: HSE clock, RTC overflow, crypto fault\n");
   mpu_init();           /* after fault_init: a violation is a MemManage fault -> fault trap */
   console_printf("[mpu] %u regions: code read-only, RAM and vault flash never executed, OTP read-only, "
-                 "unprivileged sandbox for link frames\n",
+                 "unprivileged sandbox for computer data\n",
                  (unsigned)MPU_REGIONS_USED);
   pvd_init();
   console_printf("[pvd] supply monitor on (lock below 2.9 V), VDD %s\n", pvd_low() ? "LOW" : "ok");

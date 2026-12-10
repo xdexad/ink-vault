@@ -844,7 +844,7 @@ static void render_ask(void)
   ui_text(UI_MARGIN, 136, "asked by the", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, 149, "computer. not you?", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, 162, "press DENY.", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, 186, "hold B4 for 1 s", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, 186, "hold B4 (0.7 s)", UF_12, GFX_BLACK);   /* buttons.c long_ms */
   ui_text(UI_MARGIN, 199, "to allow", UF_12, GFX_BLACK);
   keys("DENY", NULL, NULL, "ALLOW", true);
 }

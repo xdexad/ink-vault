@@ -298,6 +298,34 @@ int main(void)
   for (uint16_t id = 1; id <= 100; id++) all = all && holds(id, 1, 3900);
   CHECK(all, "failed restore: old vault intact after reboot");
 
+  /* 10. vlog_newest: the slot written last, by sequence number, also after GC and a reboot (audit ring). */
+  wipe_all();
+  unlocked = true;
+  CHECK(vlog_newest(VLOG_ID_ENTRY_END, 64) == 0u, "newest: empty range");
+  r = VLOG_OK;
+  for (int i = 0; i < 700 && r == VLOG_OK; i++) {           /* 700 ring writes over 64 slots, GC rounds */
+    r = vlog_audit_put((uint16_t)(VLOG_ID_ENTRY_END + i % 64), 2, data, make(1, 9, 1500));
+  }
+  vlog_get_stats(&st);
+  CHECK(r == VLOG_OK && st.gc_runs > 0u, "newest: ring writes with GC");
+  CHECK(vlog_newest(VLOG_ID_ENTRY_END, 64) == VLOG_ID_ENTRY_END + 699 % 64, "newest: the last slot written");
+  reboot();
+  CHECK(vlog_newest(VLOG_ID_ENTRY_END, 64) == VLOG_ID_ENTRY_END + 699 % 64, "newest: same after reboot");
+  for (uint16_t id = 1; id <= 5; id++) CHECK(vlog_put(id, 1, data, make(id, 3, 50)) == VLOG_OK, "newest: entries");
+  CHECK(vlog_newest(1, 5) == 5u, "newest: entry 5");
+  CHECK(vlog_delete(5) == VLOG_OK && vlog_newest(1, 5) == 4u, "newest: a deleted one is skipped");
+  {
+    vlog_stats_t a, b;
+    vlog_get_stats(&a);
+    CHECK(vlog_audit_put(VLOG_ID_ENTRY_END, 2, data, make(1, 9, 40)) == VLOG_OK, "entry_gen: audit write");
+    CHECK(vlog_sys_put(data, make(9, 9, 40)) == VLOG_OK, "entry_gen: system write");
+    vlog_get_stats(&b);
+    CHECK(b.entry_gen == a.entry_gen && b.seq != a.seq, "entry_gen: audit / system writes leave it");
+    CHECK(vlog_put(2, 1, data, make(2, 4, 50)) == VLOG_OK, "entry_gen: entry change");
+    vlog_get_stats(&b);
+    CHECK(b.entry_gen != a.entry_gen, "entry_gen: an entry change moves it");
+  }
+
   /* 9. Locked: no transaction. */
   unlocked = false;
   CHECK(vlog_txn_begin() == VLOG_ERR_LOCKED, "locked: no begin");

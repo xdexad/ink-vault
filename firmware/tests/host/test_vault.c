@@ -31,9 +31,12 @@ static int last_prog_failed = -1;     /* "failed" byte of the last state record 
 #define REC_SIZE        96u
 #define REC_FAILED_OFF  8u                     /* magic u32, seq u32, failed u8 */
 
+static int stuck_page = -1;           /* this page refuses to erase (write-protected / faulty) */
+
 nvm_status_t nvm_erase_page(uint32_t page)
 {
   if (page >= NVM_PAGES) return NVM_ERR_RANGE;
+  if ((int)page == stuck_page) return NVM_ERR_FLASH;
   memset(flash + page * NVM_PAGE_SIZE, 0xFF, NVM_PAGE_SIZE);
   n_erases++;
   return NVM_OK;
@@ -364,6 +367,22 @@ int main(void)
   vault_init(true);
   CHECK(vault_state() == VAULT_NONE, "boot after the cut: wipe finished, no vault");
   CHECK(bank_erased(), "boot after the cut: bank erased");
+
+  /* One page cannot be erased: the wipe reports it but still erases every other page. */
+  CHECK(vault_create(PIN_OK) == VAULT_OK, "create for the stuck-page wipe");
+  for (uint32_t p = 2; p < NVM_PAGES; p++) flash[p * NVM_PAGE_SIZE + 5u] = 0x00;   /* data in every page */
+  stuck_page = 10;
+  CHECK(vault_wipe() == VAULT_ERR_FLASH, "stuck page: wipe reports the flash error");
+  {
+    bool others = true;
+    for (uint32_t p = 0; p < NVM_PAGES; p++) {
+      if (p != 10u && !nvm_is_erased(p * NVM_PAGE_SIZE, NVM_PAGE_SIZE)) others = false;
+    }
+    CHECK(others, "stuck page: all other pages erased, also those after it");
+  }
+  stuck_page = -1;
+  CHECK(vault_wipe() == VAULT_OK && bank_erased(), "stuck page released: wipe completes");
+  vault_init(true);
 
   /* No crypto (self-test failed): nothing is allowed. */
   vault_init(false);

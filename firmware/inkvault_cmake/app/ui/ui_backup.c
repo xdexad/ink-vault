@@ -16,6 +16,7 @@
 #include "ui_internal.h"
 #include "vault.h"
 #include "wordlist.h"
+#include "secret_ram.h"
 
 #define QUIZ_ROUNDS 2u
 
@@ -32,7 +33,7 @@ static struct {
   uint8_t right;                       /* quadrant of the right answer */
   uint8_t shown;                       /* progress shown (percent) */
   char label[4][7];
-} b;
+} b SECRET_RAM;
 
 static bool rng(void *buf, size_t len) { return crypto_random(buf, len); }
 

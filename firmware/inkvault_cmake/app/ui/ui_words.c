@@ -12,6 +12,7 @@
 #include "crypto.h"
 #include "ui_internal.h"
 #include "wordlist.h"
+#include "secret_ram.h"
 
 #define DEPTH_MAX 8u
 
@@ -22,7 +23,7 @@ static struct {
   uint8_t word;                        /* words done */
   uint16_t idx[BACKUP_WORDS];
   char label[4][7];                    /* soft keys (first letters) */
-} w;
+} w SECRET_RAM;
 
 void ui_words_reset(void)
 {

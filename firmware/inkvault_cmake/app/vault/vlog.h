@@ -70,6 +70,7 @@ typedef struct {
   uint32_t erased_pages;
   uint32_t gc_runs;
   uint32_t seq;            /* last record seq */
+  uint32_t entry_gen;      /* changes whenever an entry record changes (audit / system writes leave it) */
   uint32_t bad_records;    /* torn / corrupt records seen by the scan */
   uint32_t txn_seq;        /* seq of the newest restore commit (0 = none) */
   uint32_t staged;         /* staged records of the open transaction */
@@ -97,6 +98,9 @@ uint16_t vlog_next(uint16_t after);
 /* Audit ring records (ids VLOG_ID_ENTRY_END..VLOG_ID_SYSTEM-1), encrypted like an entry. */
 vlog_result_t vlog_audit_put(uint16_t id, uint8_t type, const void *data, uint16_t len);
 vlog_result_t vlog_audit_get(uint16_t id, uint8_t *type, void *buf, uint16_t max, uint16_t *len);
+/* The id in [first, first + count) whose current record was written last (highest sequence number;
+ * garbage collection keeps it), 0 if none. Reads only the index, nothing is decrypted. */
+uint16_t vlog_newest(uint16_t first, uint16_t count);
 vlog_result_t vlog_sys_put(const void *data, uint16_t len);
 vlog_result_t vlog_sys_get(void *buf, uint16_t max, uint16_t *len);
 bool vlog_sys_exists(void);

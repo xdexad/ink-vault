@@ -9,6 +9,7 @@
 #include "mx_hash.h"
 #include "mx_rng.h"
 #include "mx_saes.h"
+#include "secret_ram.h"
 
 #define TIMEOUT_MS  100u
 
@@ -147,7 +148,7 @@ bool crypto_hmac_sha512(const void *key, size_t key_len, const void *data, size_
  * i.e. up to 3 bytes past the end of the buffers, and those bytes enter the
  * GHASH (st-errata.md IV-ERR-010). Data is therefore processed in a work
  * buffer that is zero-padded to a 16-byte multiple. */
-static uint8_t gcm_work[GCM_DATA_MAX] __attribute__((aligned(4)));
+static uint8_t gcm_work[GCM_DATA_MAX] SECRET_RAM;
 
 /* Diagnostics: step (1 config, 2 key, 3 swap, 4 data, 5 tag, 6 compare) and HAL status of the last failure. */
 static volatile uint32_t last_err;

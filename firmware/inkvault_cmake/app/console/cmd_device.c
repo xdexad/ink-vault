@@ -350,7 +350,7 @@ void cmd_mpu(int argc, char **argv)
 #endif
   console_printf("mpu      %s\n", mpu_enabled() ? "on (privileged default map for the rest)" : "OFF");
   for (uint32_t n = 0; mpu_region_str(n, line, sizeof(line)); n++) console_printf("  %s\n", line);
-  console_printf("sandbox  %lu unprivileged calls (link frame decoding)\n", (unsigned long)sandbox_calls());
+  console_printf("sandbox  %lu unprivileged calls (link frames, PUT and smart-card data parsing)\n", (unsigned long)sandbox_calls());
 }
 
 #if INKVAULT_DEV_COMMANDS
@@ -513,6 +513,7 @@ void cmd_ui(int argc, char **argv)
     if (!ui_set_full_refresh(m)) console_puts("ui full rare|normal|off\n");
   }
   else if (strcmp(sub, "lock") == 0) ui_lock();
+  else if (strcmp(sub, "draw") == 0) { ui_print_draw_times(); return; }
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
     if (!ui_open_entry((uint16_t)atoi(argv[2]))) console_puts("vault is locked\n");
@@ -534,7 +535,7 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "

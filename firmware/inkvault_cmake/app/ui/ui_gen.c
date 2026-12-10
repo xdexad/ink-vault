@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "ui_internal.h"
 #include "vault.h"
+#include "secret_ram.h"
 
 /* Length steps of the options editor (B4 cycles through them). */
 static const uint8_t len_steps[] = { 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 64 };
@@ -27,7 +28,7 @@ static struct {
   bool have;
   bool failed;
   uint8_t opt;           /* cursor in the options editor */
-} g;
+} g SECRET_RAM;
 
 static bool rng(void *buf, size_t len) { return crypto_random(buf, len); }
 

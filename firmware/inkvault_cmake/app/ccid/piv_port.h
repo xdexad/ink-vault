@@ -51,4 +51,11 @@ bool piv_port_random(void *buf, size_t len);
 void piv_port_guid(uint8_t guid[16]);
 void piv_port_wipe(void *p, size_t len);
 
+/* Parsers of the computer's command data (piv_scan.h) run through this. The firmware runs fn(arg)
+ * unprivileged in the sandbox, whose data area is piv_port_scan_area() (at least sizeof(piv_scan_t)
+ * bytes); the test platform calls it directly. */
+typedef uint32_t (*piv_scan_fn)(void *arg);
+void *piv_port_scan_area(void);
+uint32_t piv_port_scan(piv_scan_fn fn, void *arg);
+
 #endif /* PIV_PORT_H */

@@ -5,6 +5,8 @@
 
 #include "piv_der.h"
 #include "piv_port.h"
+#include "piv_scan.h"
+#include "secret_ram.h"
 
 #define SW_OK              0x9000u
 #define SW_WRONG_LENGTH    0x6700u
@@ -32,7 +34,7 @@
 #define ALG_ECC_P256       0x11u
 #define PIN_REF            0x80u
 
-#define CHAIN_MAX          (PIV_CERT_MAX + 32u)   /* PUT DATA of a certificate */
+#define CHAIN_MAX          PIV_SCAN_MAX           /* PUT DATA of a certificate */
 #define RESP_MAX           (PIV_CERT_MAX + 16u)   /* GET DATA of a certificate */
 
 static const uint8_t PIV_AID[11] = { 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00 };
@@ -55,7 +57,7 @@ static struct {
   uint8_t hash[32];
   uint8_t newpin[PIV_PIN_LEN];
   uint16_t le;
-} p;
+} p SECRET_RAM;
 
 /* ------------------------------------------------------------------ */
 
@@ -148,6 +150,24 @@ static uint16_t obj_cert(uint8_t *o)
 /* ------------------------------------------------------------------ */
 /* commands */
 
+/* Run one of the piv_scan.h parsers on a copy of the command data (on the device: unprivileged,
+ * in the sandbox). Returns its status word, 0 with *off / *vlen checked against lc. */
+static uint16_t scan(piv_scan_fn fn, const uint8_t *d, uint16_t lc, uint16_t *off, uint16_t *vlen)
+{
+  if (lc > PIV_SCAN_MAX) return SW_WRONG_LENGTH;
+  piv_scan_t *sc = (piv_scan_t *)piv_port_scan_area();
+  memset(sc, 0, sizeof(*sc));
+  sc->len = lc;
+  memcpy(sc->in, d, lc);
+  uint32_t r = piv_port_scan(fn, sc);
+  *off = sc->off;
+  *vlen = sc->vlen;
+  piv_port_wipe(sc, sizeof(*sc));
+  if (r != 0u) return (r == SW_FUNC_NOT_SUPP || r == SW_WRONG_LENGTH) ? (uint16_t)r : SW_WRONG_DATA;
+  if ((uint32_t)*off + *vlen > lc) return SW_WRONG_DATA;      /* never trust the result */
+  return 0;
+}
+
 static uint16_t cmd_select(const uint8_t *d, uint16_t lc, uint8_t p1)
 {
   if (p1 != 0x04u) return SW_NOT_FOUND;
@@ -176,12 +196,12 @@ static uint16_t cmd_select(const uint8_t *d, uint16_t lc, uint8_t p1)
 static uint16_t cmd_get_data(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
   if (p1 != 0x3Fu || p2 != 0xFFu) return SW_WRONG_P1P2;
-  uint16_t t = 0;
-  const uint8_t *v = NULL;
-  uint16_t vl = 0;
-  if (der_get(d, lc, &t, &v, &vl) == 0u || t != 0x5Cu || vl == 0u || vl > 3u) return SW_WRONG_DATA;
+  uint16_t off = 0, vl = 0;
+  uint16_t r = scan(piv_scan_get_data, d, lc, &off, &vl);
+  if (r != 0u) return r;
+  if (vl == 0u || vl > 3u) return SW_WRONG_DATA;
   uint32_t tag = 0;
-  for (uint16_t i = 0; i < vl; i++) tag = (tag << 8) | v[i];
+  for (uint16_t i = 0; i < vl; i++) tag = (tag << 8) | d[off + i];
   if (tag == 0x7Eu) {
     p.resp_len = obj_discovery(p.resp);
   } else if (tag == 0x5FC102u) {
@@ -279,12 +299,10 @@ static uint16_t cmd_change_ref(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_
 static uint16_t cmd_generate(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
   if (p1 != 0x00u || p2 != SLOT_9A) return SW_WRONG_P1P2;
-  const uint8_t *ac;
-  uint16_t acl;
-  const uint8_t *alg;
-  uint16_t algl;
-  if (!der_find(d, lc, 0xACu, &ac, &acl) || !der_find(ac, acl, 0x80u, &alg, &algl) || algl != 1u) return SW_WRONG_DATA;
-  if (alg[0] != ALG_ECC_P256) return SW_WRONG_DATA;
+  uint16_t off = 0, algl = 0;
+  uint16_t r = scan(piv_scan_generate, d, lc, &off, &algl);
+  if (r != 0u) return r;
+  if (algl != 1u || d[off] != ALG_ECC_P256) return SW_WRONG_DATA;
   if (!load()) return SW_MEMORY;
   p.op = PIV_OP_GENERATE;
   return 0;                               /* pending */
@@ -293,26 +311,14 @@ static uint16_t cmd_generate(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t 
 static uint16_t cmd_put_data(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
   if (p1 != 0x3Fu || p2 != 0xFFu) return SW_WRONG_P1P2;
-  const uint8_t *tv;
-  uint16_t tl;
-  const uint8_t *obj;
-  uint16_t ol;
-  if (!der_find(d, lc, 0x5Cu, &tv, &tl) || !der_find(d, lc, 0x53u, &obj, &ol)) return SW_WRONG_DATA;
-  static const uint8_t cert9a[] = { 0x5F, 0xC1, 0x05 };
-  if (tl != 3u || memcmp(tv, cert9a, 3) != 0) return SW_FUNC_NOT_SUPP;
-  const uint8_t *cert;
-  uint16_t cl;
-  if (!der_find(obj, ol, 0x70u, &cert, &cl) || cl == 0u || cl > PIV_CERT_MAX) return SW_WRONG_DATA;
-  const uint8_t *in = NULL;
-  uint16_t inl = 0, t = 0;
-  if (der_get(cert, cl, &t, &in, &inl) != cl || t != 0x30u) return SW_WRONG_DATA;   /* one DER SEQUENCE */
-  const uint8_t *comp;
-  uint16_t compl_;
-  if (der_find(obj, ol, 0x71u, &comp, &compl_) && compl_ == 1u && comp[0] != 0u) return SW_WRONG_DATA;  /* gzip */
+  uint16_t off = 0, cl = 0;
+  uint16_t r = scan(piv_scan_put_data, d, lc, &off, &cl);
+  if (r != 0u) return r;
+  if (cl == 0u || cl > PIV_CERT_MAX || d[off] != 0x30u) return SW_WRONG_DATA;
   if (!load()) return SW_MEMORY;
   if (!p.slot.has_key) return SW_COND_NOT_SAT;
   /* keep the certificate in the chain buffer until the owner decides */
-  memmove(p.chain, cert, cl);
+  memmove(p.chain, d + off, cl);
   p.chain_len = cl;
   p.op = PIV_OP_CERT;
   return 0;
@@ -323,29 +329,14 @@ static uint16_t cmd_general_auth(const uint8_t *d, uint16_t lc, uint8_t p1, uint
   if (p2 != SLOT_9A || p1 != ALG_ECC_P256) return SW_WRONG_P1P2;
   /* strict template: the data is exactly one 7C TLV holding exactly
    * one empty 82 (response wanted) and one 81 with a 32-byte digest */
-  uint16_t t = 0;
-  const uint8_t *dyn = NULL;
-  uint16_t dl = 0;
-  /* der_get() returns 0 for no data, so lc == 0 must be refused first */
-  if (lc == 0u || der_get(d, lc, &t, &dyn, &dl) != lc || t != 0x7Cu) return SW_WRONG_DATA;
-  const uint8_t *chal = NULL;
-  bool have82 = false;
-  uint16_t off = 0;
-  while (off < dl) {
-    const uint8_t *v = NULL;
-    uint16_t vl = 0;
-    uint16_t sz = der_get(dyn + off, (uint16_t)(dl - off), &t, &v, &vl);
-    if (sz == 0u) return SW_WRONG_DATA;
-    if (t == 0x82u && vl == 0u && !have82) have82 = true;
-    else if (t == 0x81u && vl == 32u && chal == NULL) chal = v;
-    else return SW_WRONG_DATA;
-    off = (uint16_t)(off + sz);
-  }
-  if (!have82 || chal == NULL) return SW_WRONG_DATA;
+  uint16_t off = 0, vl = 0;
+  uint16_t r = scan(piv_scan_auth, d, lc, &off, &vl);
+  if (r != 0u) return r;
+  if (vl != 32u) return SW_WRONG_DATA;
   if (!load()) return SW_MEMORY;
   if (!p.slot.has_key) return SW_COND_NOT_SAT;
   if (!p.verified) return SW_SECURITY;
-  memcpy(p.hash, chal, 32);
+  memcpy(p.hash, d + off, 32);
   p.op = PIV_OP_SIGN;
   return 0;
 }

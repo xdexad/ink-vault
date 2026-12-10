@@ -116,7 +116,7 @@ static void build(void)
     v.count++;
   }
   if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
-  v.seq = st.seq;
+  v.seq = st.entry_gen;
   v.valid = true;
 }
 
@@ -124,7 +124,7 @@ static void ensure_cache(void)
 {
   vlog_stats_t st;
   vlog_get_stats(&st);
-  if (!v.valid || st.seq != v.seq) build();
+  if (!v.valid || st.entry_gen != v.seq) build();   /* a fill's history record does not rebuild the list */
 }
 
 void ui_vault_on_unlock(void)

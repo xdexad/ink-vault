@@ -1,9 +1,13 @@
 /* SECRET_RAM places a buffer in SRAM2 (section .sram2, see the linker script).
  * SRAM2 is a TAMP "device secret": a tamper detection erases it in hardware
- * and blocks access to it until the tamper flag is cleared. Only buffers that
- * hold secrets go there (vault key, RAM disk); the stack, the interrupt state
- * and everything else stay in SRAM1, so the firmware can still run its
- * tamper response while SRAM2 is blocked.
+ * and blocks access to it until the tamper flag is cleared. Only state that
+ * holds secrets goes there: the vault key, the RAM disk, decrypted entries and
+ * records (entries, backup, AES-GCM work buffer), the backup key and words,
+ * the encrypted-link session keys and decrypted requests, pending link
+ * requests, fill values, the typing queue, the generator's password and the
+ * smart-card state. The stack, the interrupt state and everything else stay in
+ * SRAM1, so the firmware can still run its tamper response while SRAM2 is
+ * blocked. Buffers placed here must be zero-initialised (no initialiser).
  *
  * The section is not zeroed by the start-up code (it must not touch SRAM2
  * before tamp_init() has cleared a pending tamper flag); tamp_init() zeroes

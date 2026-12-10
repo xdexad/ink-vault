@@ -14,6 +14,8 @@
 #include "entries.h"
 #include "main.h"
 #include "mx_pka.h"
+#include "piv_scan.h"
+#include "sandbox.h"
 #include "vault.h"
 #include "vlog.h"
 
@@ -242,4 +244,17 @@ void piv_port_guid(uint8_t guid[16])
 void piv_port_wipe(void *p, size_t len)
 {
   crypto_wipe(p, len);
+}
+
+/* The command data parsers run unprivileged in the sandbox (piv_scan.h, sandbox.h). */
+_Static_assert(sizeof(piv_scan_t) <= SANDBOX_DATA_SIZE, "PIV parser data fits the sandbox");
+
+void *piv_port_scan_area(void)
+{
+  return sandbox_data();
+}
+
+uint32_t piv_port_scan(piv_scan_fn fn, void *arg)
+{
+  return sandbox_call(fn, arg);
 }

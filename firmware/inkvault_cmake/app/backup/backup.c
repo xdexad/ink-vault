@@ -11,6 +11,7 @@
 #include "version.h"
 #include "vlog.h"
 #include "wordlist.h"
+#include "secret_ram.h"
 
 #define HDR_MAGIC     "IVB1"
 #define HDR_VERSION   1u
@@ -77,7 +78,7 @@ static struct {
   uint32_t iters, count;
   uint8_t u[CRYPTO_SHA256_LEN];
   uint8_t t[CRYPTO_SHA256_LEN];
-} kdf;
+} kdf SECRET_RAM;
 
 void backup_kdf_abort(void)
 {
@@ -193,7 +194,7 @@ bool backup_key_exists(void)
 static struct {
   bool pending;
   uint8_t salt[BACKUP_SALT_LEN];
-} setup;
+} setup SECRET_RAM;
 
 bool backup_setup_start(const uint16_t idx[BACKUP_WORDS])
 {
@@ -219,8 +220,8 @@ backup_result_t backup_key_store(void)
 /* Records                                                             */
 
 /* Shared by export and restore (only one runs at a time). */
-static uint8_t ent[5u + VLOG_MAX_DATA];     /* [id u16][type u8][len u16][TLV] */
-static uint8_t chunk[BACKUP_CHUNK];
+static uint8_t ent[5u + VLOG_MAX_DATA] SECRET_RAM;     /* [id u16][type u8][len u16][TLV] */
+static uint8_t chunk[BACKUP_CHUNK] SECRET_RAM;
 
 static void nonce_of(const uint8_t prefix[PREFIX_LEN], uint32_t index, uint8_t n[CRYPTO_GCM_NONCE])
 {
@@ -299,7 +300,7 @@ static struct {
   uint8_t last[BACKUP_REC_MAX];        /* the record made last (may be asked again) */
   uint16_t last_len;
   bool last_final;
-} ex;
+} ex SECRET_RAM;
 
 bool backup_export_active(void) { return ex.active && !ex.finished; }
 
@@ -433,7 +434,7 @@ static struct {
   uint16_t need, got;
   uint16_t count;
   uint32_t seen[(VLOG_ID_ENTRY_END + 31u) / 32u];
-} rs;
+} rs SECRET_RAM;
 
 bool backup_restore_active(void) { return rs.active && !(rs.pass == 1u && rs.pass_done); }
 bool backup_restore_has_key(void) { return rs.active && rs.key_ok; }
