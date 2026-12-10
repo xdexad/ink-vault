@@ -232,6 +232,12 @@ static void render_boot(bool full)
   ui_text(UI_MARGIN, y + 13, ">", UF_12, GFX_BLACK);
   gfx_fill_rect(UI_MARGIN + 12, y + 14, 6, 11, GFX_BLACK);
 
+  /* Acknowledgement above the soft keys (red only on a three-colour FULL refresh). */
+  y = UI_BOTTOM - 39;
+  ui_text_center(y, "with thanks to", UF_12, full ? GFX_RED : GFX_BLACK);
+  ui_text_center(y + 13, "Elektor", UF_12, GFX_BLACK);
+  ui_text_center(y + 26, "STMicroelectronics", UF_12, GFX_BLACK);
+
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, K_NONE, { "UNLOCK", UK_NORMAL, -1 } };
   if (vault_state() == VAULT_NONE) k[4].label = "SETUP";
   ui_softkeys(k);
