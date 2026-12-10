@@ -395,6 +395,76 @@ def check_put(uart):
     return 1 if bad else 0
 
 
+IMPORT_BODY = r"""
+import struct
+from inkvault_agent.link import wire, csv_import
+from inkvault_agent.link.device import LinkError
+r = {"steps": []}
+dev.session()
+before = len(dev.entries())
+text = "name,url,username,password,note\n" + "".join(
+    "Import check %d,https://import%d.localhost,tester%d,Import-Pw-%d,synthetic\n" % (i, i, i, i) for i in range(1, 4))
+fmt, entries, skipped = csv_import.parse(text)
+pend = []
+added, dup = csv_import.import_entries(dev, entries, out=lambda *_: None, on_pending=lambda: pend.append(1))
+r["steps"].append(["import", fmt, added, len(pend)])
+# the grant is used up: the next new entry needs its own confirmation again
+st, d = dev.exchange(wire.CMD_PUT, struct.pack("<HB", 0, 1) + bytes([1, 5]) + b"Extra")
+r["steps"].append(["after grant", st])
+if st == wire.PENDING:
+    dev.exchange(wire.CMD_CANCEL)
+# a change is never covered by a grant
+dev.import_begin(2)
+mine = {e[3]: e[0] for e in dev.entries() if e[3].startswith("Import check")}
+st, d = dev.exchange(wire.CMD_PUT, struct.pack("<HB", mine["Import check 1"], 0) + bytes([5, 3]) + b"chg")
+r["steps"].append(["change under grant", st])
+if st == wire.PENDING:
+    dev.exchange(wire.CMD_CANCEL)
+r["steps"].append(["bad count", dev.exchange(wire.CMD_IMPORT, struct.pack("<H", 0))[0],
+                   dev.exchange(wire.CMD_IMPORT, struct.pack("<H", 251))[0]])
+r["titles"] = sorted(mine)
+for x in mine.values():
+    dev.delete(x)
+r["count"] = [before, len(dev.entries())]
+r["audit"] = [a["result"] for a in dev.audit()[-6:]]
+print("@@RESULT " + json.dumps(r), flush=True)
+"""
+
+
+def check_import(uart):
+    """CSV import: three synthetic logins with ONE confirmation (IMPORT), then the grant is used up
+    (the next new entry asks again), a change under a grant still asks, counts 0 and 251 refused;
+    the entries are deleted again."""
+    uart.cmd("ui open 1", 1.0)
+    uart.cmd("press 1", 1.0)
+    res, presses, lines = remote_py(IMPORT_BODY, uart, timeout=240)
+    if not res:
+        print("\n".join(lines[-10:]))
+        return 1
+    print("steps:", json.dumps(res["steps"]), "| titles", json.dumps(res["titles"]), "| holds", presses,
+          "| audit", json.dumps(res["audit"]))
+    st = {x[0]: x[1:] for x in res["steps"]}
+    bad = []
+    if st["import"] != ["chrome", 3, 1]:
+        bad.append("import: expected 3 added with 1 confirmation, got %s" % st["import"])
+    if st["after grant"] != [7]:
+        bad.append("a new entry after the grant was not confirmed")
+    if st["change under grant"] != [7]:
+        bad.append("a change under a grant was not confirmed")
+    if st["bad count"] != [5, 5]:
+        bad.append("import counts 0 / 251 not refused: %s" % st["bad count"])
+    if res["titles"] != ["Import check 1", "Import check 2", "Import check 3"]:
+        bad.append("entries not stored")
+    if res["count"][0] != res["count"][1]:
+        bad.append("entry count %d -> %d" % tuple(res["count"]))
+    if "import" not in res["audit"]:
+        bad.append("no import record in the audit log")
+    for b in bad:
+        print("FAIL", b)
+    print("import checks:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def sandbox_calls(uart):
     for ln in uart.cmd("mpu", 0.8).splitlines():
         if "sandbox" in ln and "calls" in ln:
@@ -637,7 +707,7 @@ def check_secure(uart, shot=None):
 
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
-          "put": check_put}
+          "put": check_put, "import": check_import}
 
 
 def main():

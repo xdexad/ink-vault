@@ -19,7 +19,7 @@ from .devicemgr import NotConnected
 from .vault import VaultError, link, parse_otpauth, put_request, url_to_site
 
 OP_KINDS = ("session", "refresh", "put", "delete", "totp", "lock", "pair", "demo", "backup", "restore",
-            "settings", "setting", "audit")
+            "settings", "setting", "audit", "import")
 SETTING_NAMES = ("mode", "autolock_s", "sleep_s", "tz_min", "full_refresh", "leds", "idle_s", "host_info",
                  "usb_lock")
 BACKUP_NAME = re.compile(r"^inkvault-backup-\d{8}-\d{6}\.pbbak$")
@@ -178,6 +178,42 @@ class Ops:
             link.put(dev, eid, etype, fields, on_pending=self._on_pending)
             self._load(dev)
             return "2FA saved on the device."
+        return job
+
+    def _prep_import(self, body):
+        """CSV export of a browser or password manager: new entries with one confirmation on the device per
+        250 (IMPORT, firmware 0.14). The text is parsed here and dropped; only titles reach the log."""
+        from inkvault_agent.link import csv_import
+        text = body.get("csv")
+        if not isinstance(text, str) or not text.strip():
+            raise VaultError("no CSV text")
+        try:
+            fmt, entries, skipped = csv_import.parse(text)
+        except (csv_import.ImportError_, ValueError) as e:
+            raise VaultError(str(e))
+        finally:
+            body.pop("csv", None)
+        if not entries:
+            raise VaultError("no logins to import (%d rows skipped)" % len(skipped))
+        for n, title, why in skipped:
+            self.bus.publish("log", {"msg": "import: row %d %s skipped: %s" % (n, title, why)})
+
+        def out(line):
+            self.bus.publish("log", {"msg": "import: " + line})
+            if line.startswith("added"):
+                self._emit(state="running", message="Importing: " + line[7:])
+
+        def pending():
+            self._emit(state="device", message="Confirm on the device: IMPORT ENTRIES? hold B4 (B1 cancels).")
+
+        def job(dev):
+            added, dup = csv_import.import_entries(dev, entries, out=out, on_pending=pending)
+            entries.clear()
+            self._load(dev)
+            msg = "%s export: %d new entries added" % (fmt.capitalize(), added)
+            if dup or skipped:
+                msg += ", %d already on the device, %d rows skipped (see the log)" % (len(dup), len(skipped))
+            return msg + ". Delete the CSV file now: it holds the passwords in plain text."
         return job
 
     def _prep_lock(self, body):

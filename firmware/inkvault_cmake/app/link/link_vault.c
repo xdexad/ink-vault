@@ -35,6 +35,7 @@
 #include "rtc_clock.h"
 #include "settings.h"
 #include "ui.h"
+#include "usb.h"
 #include "vault.h"
 #include "vlog.h"
 #ifndef INKVAULT_AUDIT
@@ -48,12 +49,15 @@
 #define WORDS_TIMEOUT_MS    600000u  /* restore: entering the six words */
 #define KDF_SLICE_MS        25u      /* key derivation work per main-loop pass */
 #define TIME_GRANT_MS       15000u   /* SET_TIME accepted after a confirmed request */
+#define IMPORT_MAX          250u     /* entries one import confirmation may add */
+#define IMPORT_IDLE_MS      60000u   /* an import grant ends after this long without a PUT */
 #define TIME_FREE_DELTA_S   300      /* smaller clock corrections need no confirmation */
 #define TIME_GRANT_SLACK_S  2        /* the granted SET_TIME must be the shown time (+ elapsed) */
 #define MAX_FIELDS          PUT_MAX_FIELDS
 #define LIST_TITLE_MAX      48u
 
-typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE, OP_DFU, OP_PAIR, OP_SETTING } op_t;
+typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE, OP_DFU, OP_PAIR, OP_SETTING,
+               OP_IMPORT } op_t;
 typedef enum { RS_CONFIRM = 0, RS_WORDS, RS_KDF } restore_phase_t;
 typedef enum { ST_IDLE = 0, ST_WAITING, ST_DONE } op_state_t;
 
@@ -77,6 +81,11 @@ static struct {
   bool dfu_go;                        /* the owner allowed ENTER_DFU */
   bool pair_go;                       /* the owner confirmed the SAS */
   uint16_t out_max;                   /* LIST / GET response limit (0 = LINK_MAX_PAYLOAD) */
+  struct {                            /* import grant: new entries without a confirmation each */
+    bool on;
+    uint16_t total, left, added;
+    uint32_t last_ms;                 /* the grant or the last PUT under it */
+  } imp;
 } s SECRET_RAM_APP;
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -287,11 +296,17 @@ static void title_of(const put_req_t *r, uint16_t id, char *out, size_t max)
   out[n] = '\0';
 }
 
-static uint8_t cmd_put(const uint8_t *p, uint16_t len)
+static uint8_t put_imported(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen);
+
+static uint8_t cmd_put(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
   put_req_t r;
   uint8_t st = parse_put(p, len, &r);
   if (st != LINK_OK) return st;
+  if (r.id == 0u && s.imp.on && s.imp.left > 0u) {
+    crypto_wipe(&r, sizeof(r));
+    return put_imported(p, len, out, olen);
+  }
   if (r.id) {                       /* a smart-card key record is never changed over the link */
     uint8_t cur_type = 0;
     if (vlog_exists(r.id, &cur_type, NULL) && cur_type == ENTRY_KEY) return LINK_ERR_DENIED;
@@ -344,12 +359,14 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len)
   return st;
 }
 
-static void exec_put(void)
+/* Store a PUT request (parsed again: the copy in s.req or the frame itself); *id is the new or
+ * changed id, title the entry's title for the screen. */
+static uint8_t put_now(const uint8_t *p, uint16_t len, uint16_t *id, char *title, size_t tmax)
 {
   put_req_t r;
   char pw[PWGEN_OUT_MAX];
   size_t pwlen = 0;
-  uint8_t st = parse_put(s.req, s.req_len, &r);
+  uint8_t st = parse_put(p, len, &r);
   if (st == LINK_OK && r.gen) {
     pwgen_opts_t o;
     ui_gen_get_options(&o);
@@ -362,14 +379,77 @@ static void exec_put(void)
       st = LINK_ERR_DEVICE;
     }
   }
-  uint16_t id = r.id;
-  if (st == LINK_OK) st = vlog_status(entry_update(&id, r.type, r.f, r.count));
-  char title[24];
-  title_of(&r, id, title, sizeof(title));
+  *id = r.id;
+  if (st == LINK_OK) st = vlog_status(entry_update(id, r.type, r.f, r.count));
+  title_of(&r, *id, title, tmax);
   crypto_wipe(pw, sizeof(pw));
   crypto_wipe(&r, sizeof(r));
+  return st;
+}
+
+static void exec_put(void)
+{
+  char title[24];
+  uint16_t id = 0;
+  uint8_t st = put_now(s.req, s.req_len, &id, title, sizeof(title));
   finish(st, id);
   ui_link_done(st == LINK_OK ? "entry saved" : "save FAILED", title, true);
+}
+
+/* ------------------------------------------------------------------ */
+/* IMPORT: one confirmation for up to IMPORT_MAX new entries           */
+
+/* The grant ends: used up, idle, locked, port closed, cancelled or replaced. One audit record. */
+static void import_end(const char *why)
+{
+  if (!s.imp.on) return;
+  s.imp.on = false;
+#if INKVAULT_AUDIT
+  char t[24];
+  snprintf(t, sizeof(t), "%u of %u added", (unsigned)s.imp.added, (unsigned)s.imp.total);
+  audit_add(AUDIT_IMPORT, 0, 0, "", t, NULL, 0, s.imp.added, 0, why);
+#endif
+  char m2[24];
+  snprintf(m2, sizeof(m2), "%u entries added", (unsigned)s.imp.added);
+  ui_link_notice("import ended", m2);
+}
+
+/* Request: count u16 (1..IMPORT_MAX). Only additions: a PUT with id 0 under the grant is stored
+ * at once; changes, deletes and everything else are still confirmed one by one. */
+static uint8_t cmd_import(const uint8_t *p, uint16_t len)
+{
+  if (len != 2u) return LINK_ERR_LENGTH;
+  uint16_t n = get16(p);
+  if (n == 0u || n > IMPORT_MAX) return LINK_ERR_VALUE;
+  import_end("replaced");
+  char l0[22];
+  snprintf(l0, sizeof(l0), "%u new entries", (unsigned)n);
+  const char *lines[5] = { l0, "from this computer.", "only additions:", "nothing changed or", "deleted." };
+  return start(OP_IMPORT, p, len, "IMPORT ENTRIES?", lines);
+}
+
+/* PUT of a new entry while an import grant is open: stored without a screen of its own. */
+static uint8_t put_imported(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;     /* another question is on the screen */
+  char title[24];
+  uint16_t id = 0;
+  uint8_t st = put_now(p, len, &id, title, sizeof(title));
+  crypto_wipe(title, sizeof(title));
+  if (st != LINK_OK) return st;
+  s.imp.left--;
+  s.imp.added++;
+  s.imp.last_ms = HAL_GetTick();
+  put16(out, id);
+  *olen = 2;
+  if (s.imp.left == 0u) {
+    import_end("done");
+  } else if (s.imp.added == 1u || (s.imp.added % 10u) == 0u) {
+    char m2[24];
+    snprintf(m2, sizeof(m2), "%u of %u", (unsigned)s.imp.added, (unsigned)s.imp.total);
+    ui_link_notice("importing", m2);
+  }
+  return LINK_OK;
 }
 
 /* ------------------------------------------------------------------ */
@@ -893,6 +973,7 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
         ui_link_done(NULL, NULL, false);
       }
       backup_abort();
+      import_end("cancelled");
       return LINK_OK;
     default:
       break;
@@ -905,7 +986,8 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
   switch (cmd) {
     case LINK_CMD_LIST:   return cmd_list(p, len, out, olen);
     case LINK_CMD_GET:    return cmd_get(p, len, out, olen);
-    case LINK_CMD_PUT:    return cmd_put(p, len);
+    case LINK_CMD_PUT:    return cmd_put(p, len, out, olen);
+    case LINK_CMD_IMPORT: return cmd_import(p, len);
     case LINK_CMD_DELETE: return cmd_delete(p, len);
     case LINK_CMD_BACKUP: return cmd_backup(len);
     case LINK_CMD_BACKUP_READ: return cmd_backup_read(p, len, out, olen);
@@ -925,9 +1007,12 @@ void link_vault_poll(void)
     s.session = false;
     if (was_unlocked) backup_abort();                      /* the vault locked: forget transfers */
     was_unlocked = false;
+    import_end("locked");
   } else {
     was_unlocked = true;
   }
+  if (s.imp.on && !usb_cdc_connected(USB_CDC_LINK)) import_end("port closed");
+  if (s.imp.on && (HAL_GetTick() - s.imp.last_ms) > IMPORT_IDLE_MS) import_end("timed out");
   if (s.state != ST_WAITING) return;
   if (s.op == OP_RESTORE && s.phase != RS_CONFIRM) {
     restore_poll();
@@ -975,6 +1060,14 @@ void link_vault_poll(void)
       break;
     case OP_SETTING:
       exec_setting();
+      break;
+    case OP_IMPORT:
+      s.imp.on = true;
+      s.imp.total = s.imp.left = get16(s.req);
+      s.imp.added = 0;
+      s.imp.last_ms = HAL_GetTick();
+      finish(LINK_OK, 0);
+      ui_link_done("import allowed", "new entries only", true);
       break;
     case OP_PAIR:
       s.pair_go = true;

@@ -170,6 +170,36 @@ class OpsStateTests(unittest.TestCase):
         self.assertEqual(ops.state()["current"]["sas"], "123456")
 
 
+class ImportOpTests(unittest.TestCase):
+    CSV = "name,url,username,password\nA,https://a.example,u,pa\nB,https://b.example,u,pb\n"
+
+    def _ops(self, dev):
+        from inkvault_app.ops import Ops
+
+        class Devices:
+            def use(self, kind, job):
+                return job(dev)
+        ops = Ops(Bus(), Devices())
+        ops._load = lambda d: None
+        return ops
+
+    def test_import_one_confirmation_and_text_dropped(self):
+        from inkvault_agent.tests.test_csv_import import FakeDevice
+        dev = FakeDevice()
+        ops = self._ops(dev)
+        body = {"csv": self.CSV}
+        ok, msg = ops.start("import", body)
+        self.assertTrue(ok, msg)
+        self.assertNotIn("csv", body)                                   # the request body does not keep the text
+        self.assertTrue(wait(lambda: ops.current is None))
+        self.assertEqual((len(dev.puts), dev.confirmations), (2, 1))
+
+    def test_import_refuses_bad_input(self):
+        ops = self._ops(None)
+        self.assertFalse(ops.start("import", {"csv": "a,b\n1,2\n"})[0])
+        self.assertFalse(ops.start("import", {})[0])
+
+
 class MiscRegressionTests(unittest.TestCase):
     def test_mock_conn_takes_the_flow_grant(self):                       # no-hardware demo: one hold per sign-in
         import inspect

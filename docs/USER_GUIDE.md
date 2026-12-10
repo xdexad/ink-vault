@@ -341,6 +341,7 @@ the device is busy, so go back to the entry list and try again.
 |---|---|
 | ALLOW HOST? | the app starts a session. The screen lists what it may read: titles, user names, URLs, names, addresses, the end of a card number; never passwords, 2FA seeds or notes |
 | ADD ENTRY? / CHANGE ENTRY? / DELETE ENTRY? | an entry is added, edited or deleted from the app |
+| IMPORT ENTRIES? | the computer imports passwords (section 10a): one question for up to 250 **new** entries. While it lasts, nothing can be changed or deleted without its own question |
 | SET CLOCK? | a clock change larger than a small allowance; shows the old and new time |
 | EXPORT BACKUP? | the app asks for an encrypted backup ("the computer gets only ciphertext") |
 | RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
@@ -386,6 +387,27 @@ The encrypted link is set up once per computer (builds without `SECURE=OFF`). Fr
 
 After that the computer is listed under menu → computers and reopens the encrypted link by itself after every
 unlock. Until the first pairing, fill screens say `link PLAIN`. Forgetting is done on the device (section 8.9).
+
+## 10a. Importing passwords from a browser or another password manager
+
+Export the passwords as a CSV file (Chrome / Edge / Brave: Settings → Passwords → Export; Firefox: Passwords →
+⋯ → Export; Safari: File → Export → Passwords; Bitwarden: Tools → Export vault → .csv; KeePassXC: Database →
+Export → CSV). Then, on the computer with the unlocked device attached:
+
+```bash
+cd host
+python3 -m inkvault_agent.link import-csv ~/Downloads/passwords.csv --dry-run   # what would be added
+python3 -m inkvault_agent.link import-csv ~/Downloads/passwords.csv
+```
+
+The device shows **IMPORT ENTRIES?** with the number of new entries; **hold B4** once. The entries are added
+one after the other ("importing k of n" on the screen) and history lists one "import" record. Entries whose title
+is already on the device are skipped (running the import again adds nothing twice); several logins of the same
+site get the user name in the title. A user name or password outside plain ASCII is skipped and listed, because
+the device types with a US keyboard layout. TOTP codes in otpauth:// form (Bitwarden, Safari, KeePassXC) come
+along. Notes longer than about 200 bytes are shortened.
+
+**Delete the CSV file afterwards**: it holds every password in plain text.
 
 ## 11. Restoring a backup
 

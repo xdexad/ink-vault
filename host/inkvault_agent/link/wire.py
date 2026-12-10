@@ -14,6 +14,8 @@ CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 
 CMD_LOCK, CMD_POLL, CMD_CANCEL = 0x06, 0x07, 0x08
 CMD_SESSION, CMD_LIST, CMD_GET, CMD_PUT, CMD_DELETE = 0x10, 0x11, 0x12, 0x13, 0x14
 CMD_BACKUP, CMD_BACKUP_READ, CMD_RESTORE, CMD_RESTORE_WRITE = 0x15, 0x16, 0x17, 0x18
+CMD_IMPORT = 0x19           # count u16: one confirmation for that many new entries (firmware 0.14)
+IMPORT_MAX = 250
 CMD_FILL_BEGIN, CMD_FILL_FIELD, CMD_FILL_END = 0x20, 0x21, 0x22
 SUBMIT_INDEX = 0xFF        # FILL_FIELD index: the submit key (Enter) alone, once, after all fields
 CMD_FILL_CONTINUE = 0x25   # next guarded chunk of a secret field: fill_id, index, chunk
@@ -99,6 +101,7 @@ CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32
 # status byte
 OK, FRAME, DENIED, VALUE, BUSY, PENDING, LOCKED, NO_SESSION, NOT_FOUND = 0, 3, 4, 5, 6, 7, 8, 9, 10
 NO_FILL, NOT_PAIRED = 16, 17
+UNKNOWN = 1                 # unknown command (older firmware)
 STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "denied",
           5: "bad value", 6: "busy (another request or the device screen is busy)", 7: "pending",
           8: "vault locked: unlock it on the device", 9: "no session", 10: "no such entry",
@@ -444,7 +447,8 @@ def decode_caps(flags):
 
 # -- audit log (AUDIT_READ 0x23) -----------------------------------------------------------------
 AUDIT_RESULTS = {1: "typed", 2: "partial", 3: "nothing", 4: "refused", 5: "blocked", 6: "no_entry",
-                 7: "timeout", 8: "step", 9: "moved", 10: "manual", 11: "pw_saved", 12: "pw_kept"}
+                 7: "timeout", 8: "step", 9: "moved", 10: "manual", 11: "pw_saved", 12: "pw_kept",
+                 13: "import"}
 KIND_NAMES = {v: k for k, v in KINDS.items()}
 
 

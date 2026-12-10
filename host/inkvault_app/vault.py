@@ -411,6 +411,7 @@ class MockVault:
         self.confirm, self.screen = confirm, screen
         self.unlocked, self.session_open, self.paired = True, False, False
         self.pair_known = False           # the device keeps this computer's pair key (v5)
+        self.import_left = 0              # IMPORT grant: new entries without a question each
         self._mu = threading.Lock()
         self._next = 1
         self._items = {}
@@ -486,6 +487,16 @@ class MockVault:
                 out[k] = dict(v) if isinstance(v, dict) else v
         return out
 
+    def import_begin(self, count, on_pending=None):
+        """Like Device.import_begin: one question for `count` new entries."""
+        self._need()
+        if not 1 <= count <= wire.IMPORT_MAX:
+            raise LinkError(wire.STATUS[5], 5)
+        self._ask(["IMPORT ENTRIES?", "%d new entries" % count, "only additions:", "nothing changed or deleted"],
+                  on_pending)
+        self.import_left = count
+        return True
+
     def put(self, eid, etype, fields, on_pending=None):
         self._need()
         f = dict(fields)
@@ -515,8 +526,11 @@ class MockVault:
                 if {"title": T_TITLE, "user": T_USER, "site": T_URL, "new password": T_GENERATE,
                     "2FA": T_TOTP_SECRET, "profile": wire.IDENTITY_TAGS["profile"], "expiry": T_EXPIRES,
                     "holder": T_CARD_HOLDER, "card number": T_CARD_NUMBER, "card expiry": T_CARD_EXPIRY}[k] in f]
-        self._ask(["NEW ENTRY" if not eid else "CHANGE ENTRY", title[:26], TYPE_NAMES[t],
-                   "set: " + (", ".join(what) or "fields")], on_pending)
+        if not eid and self.import_left > 0:
+            self.import_left -= 1                            # under an IMPORT grant: no question
+        else:
+            self._ask(["NEW ENTRY" if not eid else "CHANGE ENTRY", title[:26], TYPE_NAMES[t],
+                       "set: " + (", ".join(what) or "fields")], on_pending)
         with self._mu:
             it = dict(old) if eid else {"type": t, "flags": 0}
             it["type"] = t
@@ -571,6 +585,7 @@ class MockVault:
     def lock(self):
         self.unlocked = False
         self.session_open = False
+        self.import_left = 0
         self.paired = False               # the encrypted session ends with the lock; the pair key stays
         self.screen(["LOCKED", "enter the PIN to unlock"])
 

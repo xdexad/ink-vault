@@ -84,6 +84,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x16 | BACKUP_READ | `index u32` | record `index` of the running backup (v3) |
 | 0x17 | RESTORE | the 60-byte header of a backup | — after confirmation (and the words, if needed) (v3) |
 | 0x18 | RESTORE_WRITE | `pass u8`, `index u32`, record | `done u8`, `entries u16` (v3) |
+| 0x19 | IMPORT | `count u16` (1–250) | — after confirmation; then `count` PUTs with `id = 0` need none (firmware 0.14, see "Import") |
 | 0x20 | FILL_BEGIN | fill request, see "Fill" | 7 → POLL → `fill_id u8`, `n u8`, `tlen u8`, title; refused: 4 + `reason u8` (v4) |
 | 0x21 | FILL_FIELD | `fill_id u8`, `index u8`, `after u8` | 7 → POLL → `typed u8` (v4) |
 | 0x22 | FILL_END | `fill_id u8` | — (v4) |
@@ -174,6 +175,19 @@ bit 6 GET: some public fields did not fit the response, bit 7 LIST: record could
 - A field must appear at most once; unknown tags and out-of-range values are rejected (status 5).
 - One request carries at most 256 bytes, so a single PUT holds at most ~250 bytes of fields. Longer
   notes need a later protocol extension.
+
+### Import (firmware 0.14)
+
+IMPORT asks the owner once for a number of new entries: the device shows "IMPORT ENTRIES?" with the count
+and "only additions: nothing changed or deleted"; the owner holds B4 (POLL 0) or presses B1 (POLL 4). While
+the grant is open, a PUT with `id = 0` is stored at once and answered `0` + `id u16` (no POLL); the idle
+screen shows "importing k of n" now and then. A PUT with `id ≠ 0`, DELETE and every other request are
+confirmed as always. The grant ends after `count` additions, 60 s without a PUT, CANCEL, a new IMPORT, a
+lock or when the port closes; one audit record (result 13 `import`, title "k of n added", note why it
+ended) is written then. A count of 0 or above 250 is status 5. Firmware before 0.14 answers 1 (unknown
+command): the host then confirms every entry on its own (`Device.import_begin()` returns False).
+Python: `python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]` (Chrome / Edge, Firefox,
+Safari, Bitwarden, KeePassXC CSV exports; `inkvault_agent/link/csv_import.py`).
 
 ### LIST and GET
 
@@ -543,7 +557,7 @@ as many as fit the frame; no records = up to date. Record (little endian):
 | 4 | `no` running number |
 | 4 | `time` unix UTC |
 | 1 | flags: bit 0 time valid (RTC set) |
-| 1 | result: 1 typed, 2 partial, 3 nothing, 4 refused, 5 blocked, 6 no_entry, 7 timeout, 8 step (flow page), 9 moved, 10 manual (typed from the device menu), 11 pw_saved, 12 pw_kept |
+| 1 | result: 1 typed, 2 partial, 3 nothing, 4 refused, 5 blocked, 6 no_entry, 7 timeout, 8 step (flow page), 9 moved, 10 manual (typed from the device menu), 11 pw_saved, 12 pw_kept, 13 import (an import grant ended) |
 | 1 | reason (refusal reason 1–7, 0 none) |
 | 1 | kind (1 login, 2 totp, 3 change_password, 4 identity_form, 5 card_form, 0 device menu) |
 | 1 | step (flow page number) |

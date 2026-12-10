@@ -3,6 +3,11 @@
     python3 -m inkvault_agent.link info [--mock]
     python3 -m inkvault_agent.link fill PLAN.json [--mock] [--delay S] [--yes]
     python3 -m inkvault_agent.link load-vault [--vault host/demo_vault.json] [--base demo.example]
+    python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]
+
+`import-csv` adds the logins of a browser or password manager CSV export (Chrome, Edge, Firefox, Safari,
+Bitwarden, KeePassXC) with one confirmation on the device per 250 entries; entries whose title is already
+on the device are skipped. Delete the export file afterwards: it holds every password in plain text.
 
 `fill` sends the plan, waits for the owner's decision on the device and then types every
 non-"other" field in plan order, waiting --delay seconds before each one (time to focus the
@@ -18,21 +23,43 @@ from . import Device, LinkError, MockDevice, Refused, wire
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m inkvault_agent.link")
-    ap.add_argument("cmd", choices=["info", "fill", "load-vault"])
-    ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin)")
+    ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv"])
+    ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file")
     ap.add_argument("--mock", action="store_true", help="MockDevice with host/demo_vault.json")
     ap.add_argument("--vault", help="mock vault file")
     ap.add_argument("--yes", action="store_true", help="mock: allow without asking")
     ap.add_argument("--port", help="serial port of the device (default: find it)")
     ap.add_argument("--delay", type=float, default=1.0, help="seconds before each field")
     ap.add_argument("--base", help="load-vault: demo domain for the *.localhost URLs (e.g. a public demo domain)")
+    ap.add_argument("--dry-run", action="store_true", help="import-csv: list what would be added, change nothing")
     a = ap.parse_args(argv)
+
+    if a.cmd == "import-csv":
+        if not a.plan or a.mock:
+            ap.error("import-csv needs a CSV file and the device")
+        from . import csv_import
+        try:
+            fmt, entries, skipped = csv_import.read(a.plan)
+        except (OSError, UnicodeDecodeError, csv_import.ImportError_) as e:
+            print("error: %s" % e)
+            return 1
+        print("%s export: %d logins, %d rows skipped" % (fmt, len(entries), len(skipped)))
+        for n, title, why in skipped:
+            print("skip   row %d %s: %s" % (n, title, why))
 
     dev = MockDevice(vault=a.vault, approve=True if a.yes else "ask") if a.mock else Device.open(a.port)
     try:
         if a.cmd == "info":
             for k, v in dev.info().items():
                 print("%-14s %s" % (k, v))
+            return 0
+        if a.cmd == "import-csv":
+            added, dup = csv_import.import_entries(
+                dev, entries, dry_run=a.dry_run,
+                on_pending=lambda: print("  confirm on the device: hold B4", flush=True))
+            print("%d entries added, %d already there or too long" % (added, len(dup)))
+            if not a.dry_run:
+                print("now delete %s: it holds the passwords in plain text" % a.plan)
             return 0
         if a.cmd == "load-vault":
             if a.mock:

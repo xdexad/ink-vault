@@ -86,7 +86,8 @@ class _MockConn:
     """Wraps a MockDevice: every call fails once the mock board is 'unplugged'; vault commands,
     lock and pairing go to the board's MockVault."""
 
-    STORE_CALLS = ("session", "entries", "get", "put", "delete", "lock", "pair", "resume", "backup", "restore")
+    STORE_CALLS = ("session", "entries", "get", "put", "delete", "lock", "pair", "resume", "backup", "restore",
+                   "import_begin")
 
     def __init__(self, board, dev):
         self._board, self._dev = board, dev

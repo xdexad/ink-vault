@@ -151,6 +151,6 @@ const char *audit_result_name(uint8_t result)
 {
   static const char *const names[] = { "?", "typed", "partly typed", "nothing typed", "refused", "BLOCKED",
                                        "no entry", "timed out", "flow step", "sign-in moved", "typed (device)",
-                                       "new pw saved", "old pw kept" };
+                                       "new pw saved", "old pw kept", "import" };
   return result < sizeof(names) / sizeof(names[0]) ? names[result] : "?";
 }

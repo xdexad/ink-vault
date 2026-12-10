@@ -212,14 +212,16 @@ function renderOp() {
   const inVault = o && ["put", "delete", "totp"].includes(o.kind);
   $("dev-confirm").hidden = !(onDevice && !inVault && o.kind !== "pair");
   $("e-confirm").hidden = !(onDevice && inVault);
-  for (const id of ["e-save", "e-delete", "e-otp-btn", "v-add", "v-allow"]) $(id).disabled = !!o;
+  for (const id of ["e-save", "e-delete", "e-otp-btn", "v-add", "v-allow", "v-import"]) $(id).disabled = !!o;
+  if (o && o.kind === "import" && o.message) showNote("v-note", o.message, false);
   if (o && o.kind === "pair") renderPair(o);
   renderDevice();
 }
 
 function finishOp(o) {
   const bad = o.state === "failed";
-  const target = ["put", "delete", "totp"].includes(o.kind) ? "e-note" : (o.kind === "pair" ? "pair-note" : "dev-note");
+  const target = ["put", "delete", "totp"].includes(o.kind) ? "e-note"
+    : o.kind === "pair" ? "pair-note" : o.kind === "import" ? "v-note" : "dev-note";
   const n = $(target);
   n.hidden = false;
   n.textContent = o.message;
@@ -1025,6 +1027,18 @@ document.addEventListener("DOMContentLoaded", () => {
     showNote("e-note", "");
     const r = await post("/api/op/delete", { id: e.id });
     if (!r.ok) showNote("e-note", r.message || r.error, true);
+  });
+  $("v-import").addEventListener("click", () => $("v-import-file").click());
+  $("v-import-file").addEventListener("change", async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";                       // the file is read once and not kept by the page
+    if (!f) return;
+    if (f.size > 1000000) { showNote("v-note", "The file is larger than 1 MB.", true); return; }
+    showNote("v-note", "Reading " + f.name + " …");
+    let text = await f.text();
+    const r = await post("/api/op/import", { csv: text });
+    text = "";
+    if (!r.ok) showNote("v-note", r.message || r.error, true);
   });
   $("e-otp-btn").addEventListener("click", async () => {
     const e = currentEntry();

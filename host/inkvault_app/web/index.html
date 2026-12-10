@@ -157,7 +157,10 @@
         <div class="list-tools">
           <input type="search" id="v-search" placeholder="search title or site" autocomplete="off" spellcheck="false">
           <button type="button" class="btn primary" id="v-add">+ Add</button>
+          <button type="button" class="btn" id="v-import" title="Chrome, Edge, Firefox, Safari, Bitwarden or KeePassXC CSV export">Import CSV</button>
+          <input type="file" id="v-import-file" accept=".csv,text/csv" hidden>
         </div>
+        <p class="small note" id="v-note" hidden></p>
         <div id="v-locked" class="empty-state" hidden>
           <p><b id="v-locked-h">No access yet</b></p>
           <p class="muted" id="v-locked-t">The device shows entry titles to this computer only after you allow it there.</p>

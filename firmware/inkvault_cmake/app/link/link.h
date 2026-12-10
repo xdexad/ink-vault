@@ -26,6 +26,7 @@
 #define LINK_CMD_BACKUP_READ 0x16u  /* v3: record n of the running backup */
 #define LINK_CMD_RESTORE    0x17u   /* v3: start a restore from a header (confirmed, words) */
 #define LINK_CMD_RESTORE_WRITE 0x18u /* v3: pass u8, index u32, record: check / apply */
+#define LINK_CMD_IMPORT     0x19u   /* v5: count u16: one confirmation for that many new entries */
 #define LINK_CMD_FILL_BEGIN 0x20u   /* v4: fill request (policy + owner) */
 #define LINK_CMD_FILL_FIELD 0x21u   /* v4: type one allowed field */
 #define LINK_CMD_FILL_END   0x22u   /* v4: end the fill */

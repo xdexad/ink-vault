@@ -39,6 +39,7 @@ typedef enum {
   AUDIT_MANUAL,         /* typed from the device menu without a computer request */
   AUDIT_PW_SAVED,       /* the owner confirmed the new password, it replaced the old one */
   AUDIT_PW_KEPT,        /* the owner said the site did not take it, the old one stays */
+  AUDIT_IMPORT,         /* an import grant ended: title "k of n added", note why it ended */
 } audit_result_t;
 
 typedef struct {

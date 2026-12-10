@@ -1,6 +1,7 @@
 """Load the synthetic demo vault (host/demo_vault.json) into the device over the link.
 
-Every new entry is confirmed on the device (hold B4). Entries whose title already exists
+The new entries are confirmed once on the device (IMPORT, firmware 0.14; before that every new
+entry is confirmed on its own, hold B4). Entries whose title already exists
 are skipped, so the loader can be run again. Identity profiles need firmware with entry
 type 5; on older firmware they are skipped with a note.
 """
@@ -51,6 +52,7 @@ def load(dev, path=None, identities=None, out=print, on_pending=None, base=None)
     dev.session(on_pending=on_pending)
     have = {title for _, _, _, title in dev.entries()}
     added = 0
+    todo = []
     for e in vault:
         if e["title"] in have:
             out("skip   %-16s (already on the device)" % e["title"])
@@ -59,6 +61,10 @@ def load(dev, path=None, identities=None, out=print, on_pending=None, base=None)
         if spec is None or (e.get("type") == "identity" and identities is False):
             out("skip   %-16s (type %s not supported)" % (e["title"], e.get("type")))
             continue
+        todo.append((e, spec))
+    if len(todo) > 1 and hasattr(dev, "import_begin"):
+        dev.import_begin(min(len(todo), wire.IMPORT_MAX), on_pending=on_pending)   # False on older firmware
+    for e, spec in todo:
         try:
             eid = dev.put(0, spec[0], spec[1], on_pending=on_pending)
         except Exception as ex:                                   # noqa: BLE001 - report and go on
