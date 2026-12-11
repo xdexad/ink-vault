@@ -128,6 +128,17 @@ int main(void)
     settings_unpack_ext(0x7Fu, &b);             /* every other field set: order stays off */
     CHECK(!b.sort_az);
   }
+  {                                             /* theme (third byte, bit 0): light by default */
+    settings_t a, b;
+    settings_defaults(&a);
+    CHECK(!a.dark && settings_pack_ext2(&a) == 0u);
+    a.dark = true;
+    CHECK(settings_pack_ext2(&a) == 1u);
+    settings_unpack_ext2(settings_pack_ext2(&a), &b);
+    CHECK(b.dark);
+    settings_unpack_ext2(0u, &b);               /* older records: light */
+    CHECK(!b.dark);
+  }
   printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
   return failures ? 1 : 0;
 }

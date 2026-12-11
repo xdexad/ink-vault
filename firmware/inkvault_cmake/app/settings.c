@@ -40,6 +40,7 @@ void settings_defaults(settings_t *s)
   s->usb_lock = true;
   s->host_info = true;
   s->sort_az = false;
+  s->dark = false;
   pwgen_defaults(&s->gen);
 }
 
@@ -117,6 +118,16 @@ void settings_unpack_ext(uint8_t b, settings_t *s)
   s->usb_lock = (b & 0x20u) == 0u;
   s->host_info = (b & 0x40u) == 0u;
   s->sort_az = (b & 0x80u) != 0u;
+}
+
+uint8_t settings_pack_ext2(const settings_t *s)
+{
+  return s->dark ? 1u : 0u;
+}
+
+void settings_unpack_ext2(uint8_t b, settings_t *s)
+{
+  s->dark = (b & 1u) != 0u;
 }
 
 const char *settings_full_str(uint8_t mode)

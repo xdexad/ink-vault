@@ -23,7 +23,7 @@ typedef struct __attribute__((packed)) {
   uint32_t seq;
   uint8_t failed;
   uint8_t version;
-  uint8_t flags;
+  uint8_t settings_ext2;   /* third settings byte (settings.h); was an unused flags byte, 0 in old records */
   uint8_t settings_ext;    /* second settings byte (settings.h); was reserved, 0 in old records */
   uint32_t crc;            /* CRC-32 of the record with this field = 0 */
   uint8_t salt[16];
@@ -308,6 +308,7 @@ vault_result_t vault_change_pin(const char *new_pin)
   memset(&rec, 0, sizeof(rec));
   rec.settings = cur.settings;
   rec.settings_ext = cur.settings_ext;
+  rec.settings_ext2 = cur.settings_ext2;
   vault_result_t res = wrap(&rec, p, vk) ? (append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH) : VAULT_ERR_CRYPTO;
   crypto_wipe(p, sizeof(p));
   return res;
@@ -318,24 +319,25 @@ uint32_t vault_settings(void)
   return state == VAULT_NONE ? 0u : cur.settings;
 }
 
-uint8_t vault_settings_ext(void)
+uint16_t vault_settings_ext(void)
 {
-  return state == VAULT_NONE ? 0u : cur.settings_ext;
+  return state == VAULT_NONE ? 0u : (uint16_t)(cur.settings_ext | (uint16_t)cur.settings_ext2 << 8);
 }
 
-vault_result_t vault_save_settings2(uint32_t settings, uint8_t ext)
+vault_result_t vault_save_settings2(uint32_t settings, uint16_t ext)
 {
   if (state == VAULT_NONE) return VAULT_ERR_STATE;
-  if (settings == cur.settings && ext == cur.settings_ext) return VAULT_OK;
+  if (settings == cur.settings && ext == vault_settings_ext()) return VAULT_OK;
   state_rec_t rec = cur;                  /* same key, salt, counter: only the settings change */
   rec.settings = settings;
-  rec.settings_ext = ext;
+  rec.settings_ext = (uint8_t)ext;
+  rec.settings_ext2 = (uint8_t)(ext >> 8);
   return append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH;
 }
 
 vault_result_t vault_save_settings(uint32_t settings)
 {
-  return vault_save_settings2(settings, state == VAULT_NONE ? 0u : cur.settings_ext);
+  return vault_save_settings2(settings, vault_settings_ext());
 }
 
 const char *vault_result_name(vault_result_t r)

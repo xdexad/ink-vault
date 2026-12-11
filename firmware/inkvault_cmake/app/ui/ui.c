@@ -106,6 +106,7 @@ ui_screen_t ui_current(void) { return u.screen; }
 static void update_leds(void)
 {
   display_set_full_mode(u.set.full_refresh);          /* applied together with every settings change */
+  display_set_invert(u.set.dark);
   bool unlocked = (vault_state() == VAULT_UNLOCKED);
   leds_set(LED_BLUE, !u.set.leds ? LED_OFF : unlocked ? LED_ON : LED_HEARTBEAT);
   /* the red typing warning blinks even with the LEDs switched off */
@@ -832,6 +833,8 @@ void ui_set_host_info(bool on) { u.set.host_info = on; ui_settings_mark(); (void
 bool ui_host_info(void) { return u.set.host_info; }
 void ui_set_sort_az(bool on) { u.set.sort_az = on; ui_settings_mark(); (void)ui_settings_commit(true); ui_redraw(); }
 bool ui_sort_az(void) { return u.set.sort_az; }
+void ui_set_dark(bool on) { u.set.dark = on; ui_settings_mark(); (void)ui_settings_commit(true); }
+bool ui_dark(void) { return u.set.dark; }
 
 void ui_idle_now(void) { u.idle_now = true; }
 uint16_t ui_idle_timeout(void) { return settings_idle_s[u.set.idle]; }
@@ -964,7 +967,9 @@ settings_t *ui_settings(void) { return &u.set; }
 void ui_settings_load(void)
 {
   (void)settings_unpack(vault_settings(), &u.set);
-  settings_unpack_ext(vault_settings_ext(), &u.set);
+  uint16_t ext = vault_settings_ext();
+  settings_unpack_ext((uint8_t)ext, &u.set);
+  settings_unpack_ext2((uint8_t)(ext >> 8), &u.set);
   u.set_dirty = false;
   ui_gen_reload_options();
   update_leds();
@@ -981,7 +986,8 @@ bool ui_settings_commit(bool store)
   update_leds();
   if (!store || !u.set_dirty) return true;
   if (vault_state() == VAULT_NONE) return true;       /* kept in RAM until a vault exists */
-  if (vault_save_settings2(settings_pack(&u.set), settings_pack_ext(&u.set)) != VAULT_OK) return false;
+  uint16_t ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
+  if (vault_save_settings2(settings_pack(&u.set), ext) != VAULT_OK) return false;
   u.set_dirty = false;
   return true;
 }

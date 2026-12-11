@@ -570,6 +570,9 @@ void cmd_ui(int argc, char **argv)
   else if (strcmp(sub, "sleep") == 0 && argc > 2) ui_set_sleep((uint16_t)atoi(argv[2]));
   else if (strcmp(sub, "usblock") == 0 && argc > 2) ui_set_usb_lock(strcmp(argv[2], "off") != 0);
   else if (strcmp(sub, "hostinfo") == 0 && argc > 2) ui_set_host_info(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "theme") == 0 && argc > 2 && (strcmp(argv[2], "dark") == 0 || strcmp(argv[2], "light") == 0)) {
+    ui_set_dark(strcmp(argv[2], "dark") == 0);
+  }
   else if (strcmp(sub, "order") == 0 && argc > 2 && (strcmp(argv[2], "az") == 0 || strcmp(argv[2], "added") == 0)) {
     ui_set_sort_az(strcmp(argv[2], "az") == 0);
   }
@@ -619,14 +622,14 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | order az|added | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | order az|added | theme light|dark | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "
-                 "usb lock %s, host info %s, list order %s\n",
+                 "usb lock %s, host info %s, list order %s, theme %s\n",
                  ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
                  ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
-                 ui_host_info() ? "on" : "off", ui_sort_az() ? "A-Z" : "added");
+                 ui_host_info() ? "on" : "off", ui_sort_az() ? "A-Z" : "added", ui_dark() ? "dark" : "light");
   console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
                  vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
 }

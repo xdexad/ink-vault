@@ -58,9 +58,10 @@ bool vault_key_id(uint8_t id[4]);
 uint32_t vault_settings(void);
 /* Store a new settings word (vault locked or unlocked; one state record). */
 vault_result_t vault_save_settings(uint32_t settings);
-/* Second settings byte (settings_pack_ext), 0 = defaults; save both in one state record. */
-uint8_t vault_settings_ext(void);
-vault_result_t vault_save_settings2(uint32_t settings, uint8_t ext);
+/* Second (low byte, settings_pack_ext) and third (high byte, settings_pack_ext2) settings bytes, 0 = defaults;
+ * saved together with the settings word in one state record. */
+uint16_t vault_settings_ext(void);
+vault_result_t vault_save_settings2(uint32_t settings, uint16_t ext);
 
 const char *vault_result_name(vault_result_t r);
 const char *vault_state_name(vault_state_t s);

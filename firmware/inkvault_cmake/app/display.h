@@ -22,6 +22,9 @@ void display_request(bool full);
 void display_request_clean(void);
 /* Ghosting cleanup policy: 0 rare (200 partials / 10 min idle), 1 normal (50 / 2 min), 2 off. */
 void display_set_full_mode(uint8_t mode);
+/* Dark theme: the black/white plane is inverted on the way to the panel (red is kept). */
+void display_set_invert(bool on);
+bool display_inverted(void);
 /* Call from the main loop. */
 void display_poll(void);
 /* A button was used (activity timer, stops the restore cycle). */

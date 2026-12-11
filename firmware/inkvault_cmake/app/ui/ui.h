@@ -42,6 +42,8 @@ void ui_set_host_info(bool on);           /* host status on the idle screen */
 bool ui_host_info(void);
 void ui_set_sort_az(bool on);             /* entry list in A-Z title order */
 bool ui_sort_az(void);
+void ui_set_dark(bool on);                /* dark theme (white on black) */
+bool ui_dark(void);
 /* Entry list in the on-screen order (console `ui list`): ids of the first `max` rows, total returned;
  * the title of row i (shown on the screen anyway, never a secret) and the selected row. */
 uint16_t ui_vault_list(uint16_t *ids, uint16_t max);

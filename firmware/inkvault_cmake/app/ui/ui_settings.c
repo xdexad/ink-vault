@@ -26,6 +26,7 @@ enum {
   ROW_USBLOCK,
   ROW_HOSTINFO,
   ROW_ORDER,
+  ROW_THEME,
   ROW_CLOCK,
   ROW_PIN,
   ROW_VERSION,
@@ -80,6 +81,7 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
     case ROW_USBLOCK:  *key = "usb lock";   snprintf(val, max, "%s", s->usb_lock ? "on" : "off"); break;
     case ROW_HOSTINFO: *key = "host info";  snprintf(val, max, "%s", s->host_info ? "on" : "off"); break;
     case ROW_ORDER:    *key = "list order"; snprintf(val, max, "%s", s->sort_az ? "A-Z" : "added"); break;
+    case ROW_THEME:    *key = "theme";      snprintf(val, max, "%s", s->dark ? "dark" : "light"); break;
     case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
     default: break;
@@ -101,6 +103,7 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_USBLOCK]  = { "lock when the", "computer unplugged", "or sleeps (1.5 s)" },
     [ROW_HOSTINFO] = { "idle screen shows", "CPU/RAM and app", "notices (codes only)" },
     [ROW_ORDER]    = { "entry list: A-Z by", "title, or in the", "order of adding" },
+    [ROW_THEME]    = { "light: black on", "white; dark: white", "on black" },
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
   };
@@ -109,7 +112,7 @@ static void row_help(uint8_t row, const char *l[3])
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_ORDER || row == ROW_PIN || row == ROW_VERSION;
+  return row <= ROW_THEME || row == ROW_PIN || row == ROW_VERSION;
 }
 
 void ui_settings_render(bool full)
@@ -173,6 +176,7 @@ static void change(uint8_t row)
     case ROW_USBLOCK:  s->usb_lock = !s->usb_lock; break;
     case ROW_HOSTINFO: s->host_info = !s->host_info; break;
     case ROW_ORDER:    s->sort_az = !s->sort_az; break;
+    case ROW_THEME:    s->dark = !s->dark; break;
     default: return;
   }
   ui_settings_mark();

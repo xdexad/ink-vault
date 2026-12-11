@@ -27,6 +27,7 @@ typedef struct {
   bool usb_lock;         /* lock when the USB host goes away (second settings byte, bit 5 = off) */
   bool host_info;        /* show host status / notifications on the idle screen (bit 6 = off) */
   bool sort_az;          /* entry list in A-Z title order (bit 7 = on); off = the order the entries were added */
+  bool dark;             /* dark theme: white on black (third settings byte, bit 0) */
 } settings_t;
 
 /* Full (flashing, ~21 s) refreshes that clean up ghosting: rare is the default
@@ -57,6 +58,9 @@ bool settings_unpack(uint32_t w, settings_t *s);
  * the order the entries were added). */
 uint8_t settings_pack_ext(const settings_t *s);
 void settings_unpack_ext(uint8_t b, settings_t *s);
+/* The third settings byte: bit 0 dark theme; 0 in older records (light). */
+uint8_t settings_pack_ext2(const settings_t *s);
+void settings_unpack_ext2(uint8_t b, settings_t *s);
 const char *settings_full_str(uint8_t mode);
 
 /* "2 min", "off", "+01:00" ... */

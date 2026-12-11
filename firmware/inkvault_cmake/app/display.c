@@ -127,6 +127,7 @@ static struct {
   bool dirty;
   bool want_full;
   const char *full_cause;       /* why the next FULL refresh happens (logged) */
+  bool invert;                  /* dark theme */
   uint8_t clean_phase;          /* fast B/W cleanup: 1 = inverted partial next, 2 = normal partial next */
   bool epd_ok;
   bool auto_full;               /* idle / count based FULL refresh enabled (console `epd auto`) */
@@ -300,6 +301,9 @@ void display_poll(void)
     d.clean_phase = 0;
   }
   render(mode == EPD_REFRESH_FULL);
+  if (d.invert) {                       /* dark theme: white on black; red stays red (red wins) */
+    for (size_t i = 0; i < sizeof(fb_bw); i++) fb_bw[i] = (uint8_t)~fb_bw[i];
+  }
   if (d.clean_phase == 1u) {            /* fast cleanup, first pass: every pixel flips */
     for (size_t i = 0; i < sizeof(fb_bw); i++) fb_bw[i] = (uint8_t)~fb_bw[i];
   }
@@ -446,6 +450,18 @@ void display_set_full_mode(uint8_t mode)
     case 2u:  d.full_every = 0u; d.full_idle_ms = 0u; break;                                       /* off */
     default:  d.full_every = 200u; d.full_idle_ms = 10u * 60u * 1000u; break;                      /* rare */
   }
+}
+
+void display_set_invert(bool on)
+{
+  if (on == d.invert) return;
+  d.invert = on;
+  d.dirty = true;                       /* every pixel flips: a partial refresh redraws all */
+}
+
+bool display_inverted(void)
+{
+  return d.invert;
 }
 
 void display_set_renderer(display_render_fn render_fn, display_full_fn wants_full)

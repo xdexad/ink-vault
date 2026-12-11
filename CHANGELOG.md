@@ -8,6 +8,9 @@
   (case ignored; equal titles in the order they were added) instead of the order the entries were added. The
   selection stays on its entry when the order changes. Stored in the free bit 7 of the second settings byte,
   so a vault made with 0.14 opens with the order it had. The settings screen now scrolls (13 rows).
+- **Dark theme** (settings → theme, console `ui theme light|dark`): every screen white on black; red stays red.
+  The black/white plane is inverted on its way to the panel, so every screen gets it. Stored in the state
+  record's spare byte (0 in older records: light).
 - **Letter jump**: holding MENU (B3) on the entry list jumps to the next initial letter. Console `ui list` prints
   the list in its on-screen order.
 - **firewall**, a second game (`GAMES=ON`): a cannon at the bottom fires at malware marching down in rows, behind

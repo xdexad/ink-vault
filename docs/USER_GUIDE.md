@@ -356,6 +356,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | full refresh | rare; normal, off | flashing cleanup of e-paper ghosting: rare = after 200 partial refreshes or 10 min idle, normal = after 50 or 2 min, off = never for cleanup (screens with red still refresh fully) |
 | usb lock | on, off | lock when the computer is unplugged or sleeps (1.5 s) |
 | host info | on, off | idle and lock screens show the computer's CPU / memory and app notices (numbers and fixed codes only) |
+| theme | light, dark | dark: white on black on every screen (red stays red). Console: `ui theme light\|dark` |
 | list order | added, A-Z | the entry list in the order the entries were added, or A-Z by title (case ignored; equal titles in the order they were added). Console: `ui order az\|added` |
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |

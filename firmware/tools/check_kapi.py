@@ -29,7 +29,7 @@ PURE = {
     'backup_result_name', 'nvm_status_name', 'otp_algo_name', 'otp_algo_parse',
     'rtc_unix_to_datetime', 'rtc_datetime_to_unix',                 # calendar arithmetic
     'settings_full_str', 'settings_seconds_str', 'settings_tz_str', 'settings_pack', 'settings_unpack',
-    'settings_pack_ext', 'settings_unpack_ext', 'settings_defaults',
+    'settings_pack_ext', 'settings_unpack_ext', 'settings_pack_ext2', 'settings_unpack_ext2', 'settings_defaults',
     'settings_autolock_s', 'settings_idle_s', 'settings_sleep_s',   # const tables (flash)
     'entry_expiry_days', 'audit_decode', 'backup_words_phrase',
     'sandbox_data', 'sandbox_base', 'mpu_app_ram_start', 'mpu_app_ram_end', 'mpu_kernel_ram_addr',
