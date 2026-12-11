@@ -495,7 +495,7 @@ class Device:
         raise LinkError("audit log: too many pages")
 
     def import_begin(self, count, on_pending=None):
-        """Ask the owner once for `count` (1..250) new entries: the device shows "IMPORT ENTRIES?" and
+        """Ask the owner once for `count` (1..250) new entries: the device shows "IMPORT?" and
         the owner holds B4. Until the count is used up, 60 s pass without a PUT, the vault locks or the
         port closes, put(0, ...) adds an entry without its own confirmation; changes and deletes are
         still confirmed one by one. Returns False on firmware without IMPORT (before 0.14)."""

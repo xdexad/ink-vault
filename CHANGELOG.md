@@ -8,7 +8,7 @@ Firmware and desktop app 0.14.0. A vault made with 0.13 opens unchanged; paired 
 
 - **Password import.** CSV exports of Chrome / Edge / Brave, Firefox, Safari, Bitwarden and KeePassXC are
   imported from the desktop app (Vault → Import CSV) or the command line
-  (`python3 -m inkvault_agent.link import-csv FILE.csv`). The device asks once, "IMPORT ENTRIES?", for up to
+  (`python3 -m inkvault_agent.link import-csv FILE.csv`). The device asks once, "IMPORT?", for up to
   250 new entries; changes and deletions are still confirmed one by one. Entries already on the device are
   skipped, TOTP secrets in otpauth form come along, and the device logs one "import" record. The demo vault
   loader uses the same single confirmation. Link command `IMPORT` (0x19), see `firmware/LINK_PROTOCOL.md`.

@@ -492,7 +492,7 @@ class MockVault:
         self._need()
         if not 1 <= count <= wire.IMPORT_MAX:
             raise LinkError(wire.STATUS[5], 5)
-        self._ask(["IMPORT ENTRIES?", "%d new entries" % count, "only additions:", "nothing changed or deleted"],
+        self._ask(["IMPORT?", "%d new entries" % count, "only additions:", "nothing changed or deleted"],
                   on_pending)
         self.import_left = count
         return True

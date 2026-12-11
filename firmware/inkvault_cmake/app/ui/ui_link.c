@@ -838,7 +838,11 @@ static void render_ask(void)
 {
   ui_status_bar("computer", "request", false);
   gfx_rect(4, 18, UI_W - 8, 26, GFX_BLACK);
-  ui_text_center(24, l.head, UF_14B, GFX_BLACK);
+  if (ui_text_w(l.head, UF_14B) <= UI_W - 12) {
+    ui_text_center(24, l.head, UF_14B, GFX_BLACK);
+  } else {                                             /* "UPDATE FIRMWARE?": the bold font is too wide */
+    ui_text_center(25, l.head, UF_12, GFX_BLACK);
+  }
   for (int i = 0; i < LINES; i++) ui_text(UI_MARGIN, 52 + 14 * i, l.line[i], UF_12, GFX_BLACK);
   ui_hline_dotted(UI_MARGIN, 128, UI_W - 2 * UI_MARGIN);
   ui_text(UI_MARGIN, 136, "asked by the", UF_12, GFX_BLACK);

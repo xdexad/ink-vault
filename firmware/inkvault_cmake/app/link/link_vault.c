@@ -425,7 +425,7 @@ static uint8_t cmd_import(const uint8_t *p, uint16_t len)
   char l0[22];
   snprintf(l0, sizeof(l0), "%u new entries", (unsigned)n);
   const char *lines[5] = { l0, "from this computer.", "only additions:", "nothing changed or", "deleted." };
-  return start(OP_IMPORT, p, len, "IMPORT ENTRIES?", lines);
+  return start(OP_IMPORT, p, len, "IMPORT?", lines);
 }
 
 /* PUT of a new entry while an import grant is open: stored without a screen of its own. */

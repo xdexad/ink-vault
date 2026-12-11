@@ -204,7 +204,7 @@ class Ops:
                 self._emit(state="running", message="Importing: " + line[7:])
 
         def pending():
-            self._emit(state="device", message="Confirm on the device: IMPORT ENTRIES? hold B4 (B1 cancels).")
+            self._emit(state="device", message="Confirm on the device: IMPORT? hold B4 (B1 cancels).")
 
         def job(dev):
             added, dup = csv_import.import_entries(dev, entries, out=out, on_pending=pending)

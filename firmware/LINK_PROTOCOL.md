@@ -178,7 +178,7 @@ bit 6 GET: some public fields did not fit the response, bit 7 LIST: record could
 
 ### Import (firmware 0.14)
 
-IMPORT asks the owner once for a number of new entries: the device shows "IMPORT ENTRIES?" with the count
+IMPORT asks the owner once for a number of new entries: the device shows "IMPORT?" with the count
 and "only additions: nothing changed or deleted"; the owner holds B4 (POLL 0) or presses B1 (POLL 4). While
 the grant is open, a PUT with `id = 0` is stored at once and answered `0` + `id u16` (no POLL); the idle
 screen shows "importing k of n" now and then. A PUT with `id ≠ 0`, DELETE and every other request are

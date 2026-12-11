@@ -362,7 +362,7 @@ the device is busy, so go back to the entry list and try again.
 |---|---|
 | ALLOW HOST? | the app starts a session. The screen lists what it may read: titles, user names, URLs, names, addresses, the end of a card number; never passwords, 2FA seeds or notes |
 | ADD ENTRY? / CHANGE ENTRY? / DELETE ENTRY? | an entry is added, edited or deleted from the app |
-| IMPORT ENTRIES? | the computer imports passwords (section 10a): one question for up to 250 **new** entries. While it lasts, nothing can be changed or deleted without its own question |
+| IMPORT? | the computer imports passwords (section 10a): one question for up to 250 **new** entries. While it lasts, nothing can be changed or deleted without its own question |
 | SET CLOCK? | a clock change larger than a small allowance; shows the old and new time |
 | EXPORT BACKUP? | the app asks for an encrypted backup ("the computer gets only ciphertext") |
 | RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
@@ -421,7 +421,7 @@ python3 -m inkvault_agent.link import-csv ~/Downloads/passwords.csv --dry-run   
 python3 -m inkvault_agent.link import-csv ~/Downloads/passwords.csv
 ```
 
-The device shows **IMPORT ENTRIES?** with the number of new entries; **hold B4** once. The entries are added
+The device shows **IMPORT?** with the number of new entries; **hold B4** once. The entries are added
 one after the other ("importing k of n" on the screen) and history lists one "import" record. Entries whose title
 is already on the device are skipped (running the import again adds nothing twice); several logins of the same
 site get the user name in the title. A user name or password outside plain ASCII is skipped and listed, because

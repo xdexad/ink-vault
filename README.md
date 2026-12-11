@@ -104,6 +104,19 @@ second to load, then they loop. ↓
 </tr>
 </table>
 
+## Moving in and checking passwords (0.14)
+
+<table>
+<tr>
+<td align="center"><img src="media/screens/2026-12-11_import.png" width="128" alt="IMPORT? request: one question for many new entries"></td>
+<td align="center"><img src="media/screens/2026-12-11_password-check.png" width="128" alt="Password check: weak and reused passwords by title"></td>
+</tr>
+<tr>
+<td align="center"><sub>a browser's CSV export:<br>one question, additions only</sub></td>
+<td align="center"><sub>weak and reused passwords,<br>compared inside the kernel</sub></td>
+</tr>
+</table>
+
 ```mermaid
 sequenceDiagram
     actor You
