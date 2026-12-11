@@ -4,7 +4,8 @@
 #   release/build.sh            version from host/inkvault_app/__init__.py
 #   VERSION=0.2.0 release/build.sh
 #
-# Contents: install.sh, README.md (the project README, images linked to GitHub), docs/PROJECT.md, LICENSE, VERSION, host/inkvault_app, host/inkvault_agent,
+# Contents: install.sh, README.md (the project README, images linked to GitHub), CHANGELOG.md, docs/INSTALL.md,
+# docs/USER_GUIDE.md, LICENSE, VERSION, host/inkvault_app, host/inkvault_agent,
 # host/tools/{ai_setup.sh,llm_server.sh}, host/demo_vault.json (synthetic), demo/ (demo sites). No tests, caches,
 # models, logs or machine-specific tools; the build refuses if a home path, a private key or a real-looking card
 # number shows up in the package. Needs only bash, coreutils, tar, gzip, sha256sum, python3 (no rsync).
@@ -25,8 +26,8 @@ copy_tree() {   # copy_tree <dir under ROOT> <dest parent>: without tests, cache
     tar -C "$ROOT" --exclude='__pycache__' --exclude='*.pyc' --exclude='tests' -cf - "$1" | tar -C "$2" -xf -
 }
 mkdir -p "$PKG/docs" "$DIST"
-cp "$ROOT/release/install.sh" "$ROOT/LICENSE" "$PKG/"
-cp "$ROOT/docs/PROJECT.md" "$PKG/docs/"
+cp "$ROOT/release/install.sh" "$ROOT/LICENSE" "$ROOT/CHANGELOG.md" "$PKG/"
+cp "$ROOT/docs/INSTALL.md" "$ROOT/docs/USER_GUIDE.md" "$PKG/docs/"
 {   # README.md: the project README; images and other repository paths point to GitHub
     printf '<!-- InkVault desktop app %s. Project, source and firmware: https://github.com/xdexad/ink-vault -->\n\n' "$VERSION"
     sed -e 's#\(src\|srcset\)="\(design\|media\)/#\1="https://github.com/xdexad/ink-vault/raw/main/\2/#g' \
