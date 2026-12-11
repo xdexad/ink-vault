@@ -303,6 +303,13 @@ class OpsTests(unittest.TestCase):
         if ds.get("host_info") is not None:                 # idle-screen host info device switch
             self.assertEqual(self.op("setting", {"name": "host_info", "value": False})["state"], "done")
             self.assertIs(self.app.ops.device_settings["host_info"], False)
+        if ds.get("theme") is not None:                     # list order and theme (firmware 0.15)
+            self.assertEqual(self.op("setting", {"name": "theme", "value": "dark"})["state"], "done")
+            self.assertEqual(self.app.ops.device_settings["theme"], "dark")
+            self.assertEqual(self.op("setting", {"name": "list_order", "value": "az"})["state"], "done")
+            self.assertEqual(self.app.ops.device_settings["list_order"], "az")
+            self.assertFalse(self.app.ops.start("setting", {"name": "theme", "value": "blue"})[0])
+            self.assertFalse(self.app.ops.start("setting", {"name": "list_order", "value": True})[0])
         if ds.get("usb_lock") is not None:                  # USB lock: off is device-only
             self.assertFalse(self.app.ops.start("setting", {"name": "usb_lock", "value": False})[0])
             self.assertFalse(self.app.ops.start("setting", {"name": "usb_lock", "value": 1})[0])

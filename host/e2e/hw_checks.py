@@ -893,10 +893,46 @@ def check_order(uart):
     return 1 if bad else 0
 
 
+def check_settings(uart):
+    """Device settings over the link: SETTINGS_GET carries list order and theme; SETTINGS_SET changes each one
+    after a hold of B4 on the device (and a refusal with B1 keeps it); restores what it found."""
+    ensure_unlocked(uart)
+    res, _, lines = remote_py('import json\nprint("@@RESULT " + json.dumps(dev.settings()))', uart)
+    if not res or "theme" not in res:
+        print("settings read failed:", (lines or [""])[-3:])
+        return 1
+    print("settings   ", res)
+    bad = []
+    t0, o0 = res["theme"], res["list_order"]
+    t1, o1 = ("light" if t0 == "dark" else "dark"), ("added" if o0 == "az" else "az")
+    body = ('import json\nr = {}\nr["theme"] = dev.set_setting("theme", %r)["theme"]\n'
+            'r["list_order"] = dev.set_setting("list_order", %r)["list_order"]\nprint("@@RESULT " + json.dumps(r))')
+    res, presses, lines = remote_py(body % (t1, o1), uart)
+    if res != {"theme": t1, "list_order": o1} or presses != 2:
+        bad.append("set: %s after %d confirmations" % (res, presses))
+    st = uart.cmd("ui", 0.8)
+    if ("theme %s" % t1) not in st or ("list order %s" % ("A-Z" if o1 == "az" else "added")) not in st:
+        bad.append("console disagrees: %s" % st.strip().splitlines()[-1:])
+    body = ('import json\ntry:\n    dev.set_setting("theme", %r)\n    print("@@RESULT " + json.dumps("changed"))\n'
+            'except Exception as e:\n    print("@@RESULT " + json.dumps(str(e)))')
+    res, _, _ = remote_py(body % t0, uart, approve=False)
+    if res == "changed" or ("theme %s" % t1) not in uart.cmd("ui", 0.8):
+        bad.append("a refused change was applied: %s" % res)
+    body = ('import json\ndev.set_setting("theme", %r)\ndev.set_setting("list_order", %r)\n'
+            'print("@@RESULT " + json.dumps(dev.settings()))')
+    res, _, _ = remote_py(body % (t0, o0), uart)
+    if not res or res.get("theme") != t0 or res.get("list_order") != o0:
+        bad.append("restore: %s" % res)
+    for b in bad:
+        print("FAIL", b)
+    print("settings over the link:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
-          "order": check_order}
+          "order": check_order, "settings": check_settings}
 
 
 def main():

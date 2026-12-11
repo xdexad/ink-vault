@@ -797,7 +797,7 @@ function renderDeviceSettings() {
     f.disabled = !ds || !!o || !S.device.connected || !gateOk();
   }
   $("ds-idle-row").hidden = !!ds && (ds.idle_s === undefined || ds.idle_s === null);   // idle screen timeout: firmware ≥ 0.6.1
-  for (const k of ["host_info", "usb_lock"]) {                 // idle-screen info, USB lock: newer firmware only
+  for (const k of ["host_info", "usb_lock", "list_order", "theme"]) {   // newer firmware only
     $("ds-" + k + "-row").hidden = !!ds && (ds[k] === undefined || ds[k] === null);
   }
   const d = S.device;

@@ -11,6 +11,8 @@
 - **Dark theme** (settings → theme, console `ui theme light|dark`): every screen white on black; red stays red.
   The black/white plane is inverted on its way to the panel, so every screen gets it. Stored in the state
   record's spare byte (0 in older records: light).
+- **Desktop app**: device settings show and change the list order and the theme (link SETTINGS_GET / SET fields
+  10 and 11; each change still asks "CHANGE SETTING?" on the device). Hardware check `hw_checks.py settings`.
 - **Letter jump**: holding MENU (B3) on the entry list jumps to the next initial letter. Console `ui list` prints
   the list in its on-screen order.
 - **firewall**, a second game (`GAMES=ON`): a cannon at the bottom fires at malware marching down in rows, behind

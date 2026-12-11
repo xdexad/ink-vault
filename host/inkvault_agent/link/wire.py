@@ -52,7 +52,9 @@ AUTOLOCK_S = (30, 60, 120, 300, 600)      # 0 (off) only on the device
 SLEEP_S = (0, 60, 120, 300, 600)
 IDLE_S = (0, 60, 120, 300, 600)           # idle screen timeout (0 = off)
 SETTING_FIELDS = {"mode": 1, "autolock_s": 2, "sleep_s": 3, "tz_min": 4, "full_refresh": 5, "leds": 6, "idle_s": 7,
-                  "usb_lock": 8, "host_info": 9}
+                  "usb_lock": 8, "host_info": 9, "list_order": 10, "theme": 11}
+LIST_ORDER = ("added", "az")
+THEME = ("light", "dark")
 
 
 def encode_setting(name, value):
@@ -68,6 +70,14 @@ def encode_setting(name, value):
         if value not in FULL_REFRESH:
             raise PlanError("full_refresh: rare | normal | off")
         return bytes([f, FULL_REFRESH.index(value)])
+    if name == "list_order":
+        if value not in LIST_ORDER:
+            raise PlanError("list_order: added | az")
+        return bytes([f, LIST_ORDER.index(value)])
+    if name == "theme":
+        if value not in THEME:
+            raise PlanError("theme: light | dark")
+        return bytes([f, THEME.index(value)])
     if name in ("leds", "host_info"):
         return bytes([f, 1 if value else 0])
     if name == "usb_lock":
@@ -92,9 +102,11 @@ def decode_settings(d):
     idle = struct.unpack("<H", d[10:12])[0] if len(d) >= 12 else None    # None = older firmware
     usb_lock = bool(d[12]) if len(d) >= 14 else None                       # USB lock
     host_info = bool(d[13]) if len(d) >= 14 else None                      # host status on the idle screen
+    list_order = (LIST_ORDER[d[14]] if d[14] < 2 else "?") if len(d) >= 16 else None   # entry list order
+    theme = (THEME[d[15]] if d[15] < 2 else "?") if len(d) >= 16 else None             # light / dark
     return {"mode": "geek" if mode else "strict", "autolock_s": autolock, "sleep_s": sleep, "tz_min": tz,
             "full_refresh": FULL_REFRESH[full] if full < 3 else "?", "leds": bool(leds), "idle_s": idle,
-            "usb_lock": usb_lock, "host_info": host_info}
+            "usb_lock": usb_lock, "host_info": host_info, "list_order": list_order, "theme": theme}
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24
 CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32, 0x33
 

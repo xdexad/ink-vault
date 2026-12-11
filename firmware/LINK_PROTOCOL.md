@@ -90,7 +90,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x22 | FILL_END | `fill_id u8` | — (v4) |
 | 0x29 | HOST_STATUS | `ver u8 = 1`, `cpu u8`, `ram u8` (0–100, 255 unknown), `n u8` (0–4), n × {`code u8` 1–5, `arg u16`} | — (v4; see "Host status") |
 | 0x28 | FILL_STEP | `fill_id u8`, `dlen u8` + domain, `kind u8`, `n u8`, `indices[n]` | 0, or 4 + reason 6 (v4, flow grant) |
-| 0x26 | SETTINGS_GET | — | `ver 1`, `mode u8`, `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`, `leds u8`, `idle_s u16` (v4) |
+| 0x26 | SETTINGS_GET | — | `ver 1`, `mode u8`, `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`, `leds u8`, `idle_s u16`, `usb_lock u8`, `host_info u8`, `list_order u8`, `theme u8` (v4) |
 | 0x27 | SETTINGS_SET | `field u8`, value | 7 → device shows old → new, hold B4 → POLL 0 (v4) |
 | 0x25 | FILL_CONTINUE | `fill_id u8`, `index u8`, `chunk u8` | 7 → POLL → `typed u8`, `more u8` (v4, guarded typing) |
 | 0x23 | AUDIT_READ | `after u32` | `last u32` + `[len u8][record]…`, see "Audit log" (v4; needs a session) |
@@ -413,16 +413,16 @@ SETTINGS_GET (0x26) needs no session and returns nothing secret (also allowed pl
 `ver u8 = 1`, `mode u8` (0 strict, 1 geek), `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`
 (0 rare, 1 normal, 2 off), `leds u8`, `idle_s u16` (the idle screen, 0 = off; firmware without the idle screen ends after
 `leds`, Python then reports `idle_s` None), `usb_lock u8`, `host_info u8` (both None from older
-firmware).
+firmware), `list_order u8` (0 as added, 1 A-Z), `theme u8` (0 light, 1 dark) (both None before 0.15).
 
 SETTINGS_SET (0x27) `field u8` + value: 1 mode u8 0/1, 2 autolock_s u16 ∈ {30, 60, 120, 300, 600} (off only on
 the device), 3 sleep_s u16 ∈ {0, 60, 120, 300, 600}, 4 tz_min i16 (−720…840, step 15), 5 full_refresh u8 0–2,
 6 leds u8 0/1, 7 idle_s u16 ∈ {0, 60, 120, 300, 600}, 8 usb_lock u8 = 1 only (switching it off is
-device-only), 9 host_info u8 0/1. Needs a vault (8 otherwise); out-of-range → 5. Always shown as "CHANGE SETTING? <name> <old> ->
+device-only), 9 host_info u8 0/1, 10 list_order u8 0/1, 11 theme u8 0/1. Needs a vault (8 otherwise); out-of-range → 5. Always shown as "CHANGE SETTING? <name> <old> ->
 <new>" and confirmed with a hold of B4 (7 → POLL). After a pairing since boot (secure builds) only inside SECURE.
 PIN, wipe and autolock off are never changeable over the link. Python: `dev.settings()`, `dev.set_setting(name,
 value, on_pending=None)` (names autolock_s, sleep_s, tz_min, full_refresh "rare|normal|off", mode, leds, idle_s,
-usb_lock, host_info).
+usb_lock, host_info, list_order "added|az", theme "light|dark").
 
 the idle screen: after `idle_s` without a button and without a new screen, the unlocked device replaces any
 screen that may show vault content (entry, list, TOTP, generator, settings, menu, message, PIN entry) by a

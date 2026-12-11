@@ -21,7 +21,7 @@ from .vault import VaultError, link, parse_otpauth, put_request, url_to_site
 OP_KINDS = ("session", "refresh", "put", "delete", "totp", "lock", "pair", "demo", "backup", "restore",
             "settings", "setting", "audit", "import")
 SETTING_NAMES = ("mode", "autolock_s", "sleep_s", "tz_min", "full_refresh", "leds", "idle_s", "host_info",
-                 "usb_lock")
+                 "usb_lock", "list_order", "theme")
 BACKUP_NAME = re.compile(r"^inkvault-backup-\d{8}-\d{6}\.pbbak$")
 
 
@@ -276,7 +276,7 @@ class Ops:
         if name in ("leds", "host_info", "usb_lock"):
             if not isinstance(value, bool):
                 raise VaultError("%s: on or off" % name)
-        elif name in ("mode", "full_refresh"):
+        elif name in ("mode", "full_refresh", "list_order", "theme"):
             if not isinstance(value, str):
                 raise VaultError("%s: text value" % name)
         elif not isinstance(value, int) or isinstance(value, bool):

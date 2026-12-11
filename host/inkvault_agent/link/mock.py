@@ -215,7 +215,7 @@ class MockDevice:
         self._clock_used_s = 0.0
         self._settings = {"mode": "strict", "autolock_s": 120, "sleep_s": 300, "tz_min": 0,
                           "full_refresh": "rare", "leds": True, "idle_s": 300,
-                          "usb_lock": True, "host_info": True}
+                          "usb_lock": True, "host_info": True, "list_order": "added", "theme": "light"}
 
     def _log(self, result, reason, kind, domain, title, types, done, step, note):
         if self._locked:

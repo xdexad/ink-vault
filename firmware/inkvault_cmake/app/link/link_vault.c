@@ -814,10 +814,12 @@ static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
 /* ------------------------------------------------------------------ */
 /* SETTINGS_GET / SETTINGS_SET (v4, for the host app)                   */
 
-enum { SET_MODE = 1, SET_AUTOLOCK, SET_SLEEP, SET_TZ, SET_FULL, SET_LEDS, SET_IDLE, SET_USB_LOCK, SET_HOST_INFO };
+enum { SET_MODE = 1, SET_AUTOLOCK, SET_SLEEP, SET_TZ, SET_FULL, SET_LEDS, SET_IDLE, SET_USB_LOCK, SET_HOST_INFO,
+       SET_LIST_ORDER, SET_THEME };
 
 /* Response: version 1, mode u8 (0 strict, 1 geek), autolock_s u16, sleep_s u16, tz_min i16,
- * full_refresh u8 (0 rare, 1 normal, 2 off), leds u8, idle_s u16, usb_lock u8, host_info u8;
+ * full_refresh u8 (0 rare, 1 normal, 2 off), leds u8, idle_s u16, usb_lock u8, host_info u8,
+ * list_order u8 (0 added, 1 A-Z), theme u8 (0 light, 1 dark);
  * older firmware ends earlier.
  * Readable without a session: nothing secret. */
 static uint8_t cmd_settings_get(uint16_t len, uint8_t *out, uint16_t *olen)
@@ -833,7 +835,9 @@ static uint8_t cmd_settings_get(uint16_t len, uint8_t *out, uint16_t *olen)
   put16(&out[10], ui_idle_timeout());
   out[12] = ui_usb_lock() ? 1u : 0u;
   out[13] = ui_host_info() ? 1u : 0u;
-  *olen = 14;
+  out[14] = ui_sort_az() ? 1u : 0u;
+  out[15] = ui_dark() ? 1u : 0u;
+  *olen = 16;
   return LINK_OK;
 }
 
@@ -852,6 +856,8 @@ static void setting_str(uint8_t field, uint16_t v, char *out, size_t max)
     case SET_SLEEP:    settings_seconds_str(v, out, (unsigned)max); break;
     case SET_TZ:       settings_tz_str((int16_t)v, out, (unsigned)max); break;
     case SET_FULL:     snprintf(out, max, "%s", settings_full_str((uint8_t)v)); break;
+    case SET_LIST_ORDER: snprintf(out, max, "%s", v ? "A-Z" : "added"); break;
+    case SET_THEME:    snprintf(out, max, "%s", v ? "dark" : "light"); break;
     default:           snprintf(out, max, "%s", v ? "on" : "off"); break;
   }
 }
@@ -885,6 +891,8 @@ static uint8_t cmd_settings_set(const uint8_t *p, uint16_t len)
     /* The computer may only switch the USB-loss lock ON; off is device-only (like autolock off) */
     case SET_USB_LOCK: if (v != 1u) return LINK_ERR_VALUE; old = ui_usb_lock(); name = "usb lock"; break;
     case SET_HOST_INFO: if (v > 1u) return LINK_ERR_VALUE; old = ui_host_info(); name = "host info"; break;
+    case SET_LIST_ORDER: if (v > 1u) return LINK_ERR_VALUE; old = ui_sort_az(); name = "list order"; break;
+    case SET_THEME:    if (v > 1u) return LINK_ERR_VALUE; old = ui_dark(); name = "theme"; break;
     default:           return LINK_ERR_VALUE;
   }
   char a[16], b[16], l2[24];
@@ -909,6 +917,8 @@ static void exec_setting(void)
     case SET_IDLE:     ui_set_idle(v); break;
     case SET_USB_LOCK: ui_set_usb_lock(true); break;
     case SET_HOST_INFO: ui_set_host_info(v != 0u); break;
+    case SET_LIST_ORDER: ui_set_sort_az(v != 0u); break;
+    case SET_THEME:    ui_set_dark(v != 0u); break;
     default:           ui_set_leds(v != 0u); break;
   }
   finish(LINK_OK, 0);
