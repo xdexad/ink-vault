@@ -61,8 +61,53 @@ class FakeDevice:
         self.puts.append((etype, fields))
         return len(self.titles)
 
+ONEPASSWORD = """Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes
+Keystone,https://keystone.example,demo.user,Ks-Pass-31,otpauth://totp/K:d?secret=JBSWY3DPEHPK3PXP,false,false,,
+Old shop,https://old.example,demo.user,Old-Pass-2,,false,true,,
+"""
+
+PROTON = """type,name,url,email,username,password,note,totp,createTime,modifyTime,vault
+login,Mailwick,https://mailwick.example,demo@mailwick.example,,Mw-Pass-77,,JBSWY3DPEHPK3PXP,1,2,Personal
+alias,Alias,,a1@alias.example,,,,,1,2,Personal
+note,Wifi,,,,,the code,,1,2,Personal
+"""
+
+DASHLANE = """username,username2,username3,title,password,note,url,category,otpSecret
+,demo@dash.example,,Dash,Da-Pass-5,,https://dash.example,,JBSWY3DPEHPK3PXP
+"""
+
+LASTPASS = """url,username,password,totp,extra,name,grouping,fav
+https://termwell.example,demo,Tw-Pass-8,,a note,Termwell,Work,0
+http://sn,,,,the note,Secure note,Notes,0
+"""
+
 
 class TestParse(unittest.TestCase):
+    def test_1password_archived_skipped(self):
+        fmt, entries, skipped = csv_import.parse(ONEPASSWORD)
+        self.assertEqual(fmt, "1password")
+        self.assertEqual([e["title"] for e in entries], ["Keystone"])
+        self.assertEqual(entries[0]["totp"]["secret"], "JBSWY3DPEHPK3PXP")
+        self.assertEqual(skipped[0][2], "archived")
+
+    def test_protonpass_logins_and_email(self):
+        fmt, entries, skipped = csv_import.parse(PROTON)
+        self.assertEqual(fmt, "protonpass")
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["user"], "demo@mailwick.example")
+        self.assertEqual(entries[0]["totp"]["secret"], "JBSWY3DPEHPK3PXP")
+        self.assertEqual([r for _, _, r in skipped], ["not a login (alias)", "not a login (note)"])
+
+    def test_dashlane_and_lastpass(self):
+        fmt, entries, _ = csv_import.parse(DASHLANE)
+        self.assertEqual(fmt, "dashlane")
+        self.assertEqual((entries[0]["title"], entries[0]["user"]), ("Dash", "demo@dash.example"))
+        self.assertIn("totp", entries[0])
+        fmt, entries, skipped = csv_import.parse(LASTPASS)
+        self.assertEqual(fmt, "lastpass")
+        self.assertEqual((entries[0]["title"], entries[0]["notes"]), ("Termwell", "a note"))
+        self.assertEqual(skipped[0][2], "no password")
+
     def test_chrome(self):
         fmt, entries, skipped = csv_import.parse(CHROME)
         self.assertEqual(fmt, "chrome")

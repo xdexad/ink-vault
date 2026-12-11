@@ -8,6 +8,13 @@ Formats (recognised by the header line):
 - Bitwarden: folder, favorite, type, name, notes, fields, reprompt, login_uri, login_username,
   login_password, login_totp (only rows of type "login")
 - KeePassXC: Group, Title, Username, Password, URL, Notes, TOTP, ...
+- 1Password 8: Title, Url, Username, Password, OTPAuth, Favorite, Archived, Tags, Notes (archived rows
+  are skipped)
+- Proton Pass: type, name, url, email, username, password, note, totp, ... (only rows of type "login";
+  the e-mail address is the user name when the user name is empty)
+- Dashlane: username, username2, username3, title, password, note, url, category, otpSecret
+- LastPass: url, username, password, totp, extra, name, grouping, fav (secure notes have no password
+  and are skipped)
 - any other file with a header naming at least a password column and a title, name or URL column
 
 Each row becomes a password entry in the demo vault format (vault_loader.entry_fields): title, user,
@@ -38,11 +45,19 @@ FORMATS = {
                   "notes": "notes", "totp": "login_totp", "kind": "type"},
     "keepassxc": {"title": "title", "url": "url", "user": "username", "password": "password", "notes": "notes",
                   "totp": "totp", "group": "group"},
+    "1password": {"title": "title", "url": "url", "user": "username", "password": "password", "notes": "notes",
+                  "totp": "otpauth", "archived": "archived"},
+    "protonpass": {"title": "name", "url": "url", "user": "username", "email": "email", "password": "password",
+                   "notes": "note", "totp": "totp", "kind": "type"},
+    "dashlane": {"title": "title", "url": "url", "user": "username", "email": "username2", "password": "password",
+                 "notes": "note", "totp": "otpsecret"},
+    "lastpass": {"title": "name", "url": "url", "user": "username", "password": "password", "notes": "extra",
+                 "totp": "totp", "group": "grouping"},
 }
 GENERIC = {"title": ("title", "name", "entry", "account"), "url": ("url", "uri", "website", "login_uri", "site"),
            "user": ("username", "user", "login", "login_username", "email"),
            "password": ("password", "pass", "login_password"), "notes": ("notes", "note", "comments", "extra"),
-           "totp": ("totp", "otp", "otpauth", "login_totp")}
+           "totp": ("totp", "otp", "otpauth", "login_totp", "otpsecret")}
 
 
 class ImportError_(Exception):
@@ -59,6 +74,14 @@ def detect(header):
         return "firefox"
     if {"group", "title", "username", "password"} <= s:
         return "keepassxc"
+    if {"otpauth", "archived", "title", "username", "password"} <= s:
+        return "1password"
+    if {"type", "name", "email", "username", "password", "vault"} <= s:
+        return "protonpass"
+    if {"username2", "title", "password", "otpsecret"} <= s:
+        return "dashlane"
+    if {"extra", "grouping", "name", "username", "password"} <= s:
+        return "lastpass"
     if {"otpauth", "title", "url", "username", "password"} <= s:
         return "safari"
     if {"name", "url", "username", "password"} <= s:
@@ -147,11 +170,14 @@ def parse(text):
         if not any(c.strip() for c in row):
             continue
         kind = get(row, "kind").lower()
-        if fmt == "bitwarden" and kind not in ("", "login"):
+        if fmt in ("bitwarden", "protonpass") and kind not in ("", "login"):
             skipped.append((n, get(row, "title"), "not a login (%s)" % kind))
             continue
-        url, user, password = get(row, "url"), get(row, "user"), get(row, "password")
+        url, user, password = get(row, "url"), get(row, "user") or get(row, "email"), get(row, "password")
         title = get(row, "title") or _host(url) or url
+        if get(row, "archived").lower() in ("true", "1", "yes"):
+            skipped.append((n, title, "archived"))
+            continue
         if fmt == "keepassxc" and get(row, "group").lower().endswith("recycle bin"):
             skipped.append((n, title, "in the recycle bin"))
             continue

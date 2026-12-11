@@ -73,7 +73,8 @@ second to load, then they loop. ↓
 - 🧭 **Fills logins, 2FA, address forms and card details** with one hotkey. The device checks the site
   itself and refuses look-alike hosts.
 - 🖥️ **Manages entries** from the app or a CLI. Every change is confirmed on the device.
-- 📥 **Imports passwords** from Chrome, Edge, Firefox, Safari, Bitwarden or KeePassXC CSV exports with one
+- 📥 **Imports passwords** from the CSV export of a browser (Chrome, Edge, Firefox, Safari) or a password manager
+  (Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one
   confirmation on the device for up to 250 new entries ([how](docs/USER_GUIDE.md#10a-importing-passwords-from-a-browser-or-another-password-manager)).
 - 🔍 **Finds weak and reused passwords** on the device itself: the comparison stays in the privileged part of
   the firmware, the screen shows titles only ([how](docs/USER_GUIDE.md#89a-password-check)).

@@ -6,7 +6,7 @@
     python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]
 
 `import-csv` adds the logins of a browser or password manager CSV export (Chrome, Edge, Firefox, Safari,
-Bitwarden, KeePassXC) with one confirmation on the device per 250 entries; entries whose title is already
+Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one confirmation on the device per 250 entries; entries whose title is already
 on the device are skipped. Delete the export file afterwards: it holds every password in plain text.
 
 `fill` sends the plan, waits for the owner's decision on the device and then types every

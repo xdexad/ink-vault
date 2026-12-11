@@ -413,7 +413,9 @@ unlock. Until the first pairing, fill screens say `link PLAIN`. Forgetting is do
 
 Export the passwords as a CSV file (Chrome / Edge / Brave: Settings → Passwords → Export; Firefox: Passwords →
 ⋯ → Export; Safari: File → Export → Passwords; Bitwarden: Tools → Export vault → .csv; KeePassXC: Database →
-Export → CSV). Then, on the computer with the unlocked device attached:
+Export → CSV; 1Password 8: File → Export → CSV; Proton Pass: Settings → Export → CSV; Dashlane: Settings →
+Export → CSV; LastPass: Advanced options → Export). Only logins are imported: notes, aliases, cards and archived
+items are listed as skipped. Then, on the computer with the unlocked device attached:
 
 ```bash
 cd host
@@ -425,7 +427,7 @@ The device shows **IMPORT?** with the number of new entries; **hold B4** once. T
 one after the other ("importing k of n" on the screen) and history lists one "import" record. Entries whose title
 is already on the device are skipped (running the import again adds nothing twice); several logins of the same
 site get the user name in the title. A user name or password outside plain ASCII is skipped and listed, because
-the device types with a US keyboard layout. TOTP codes in otpauth:// form (Bitwarden, Safari, KeePassXC) come
+the device types with a US keyboard layout. TOTP codes (an otpauth:// link or a plain base32 secret) come
 along. Notes longer than about 200 bytes are shortened.
 
 **Delete the CSV file afterwards**: it holds every password in plain text.
