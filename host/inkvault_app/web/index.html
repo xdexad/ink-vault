@@ -14,9 +14,12 @@
   <div class="brand">
     <picture>
       <source srcset="mark-dark.svg" media="(prefers-color-scheme: dark)">
-      <img src="mark.svg" alt="" width="24" height="32">
+      <img src="mark.svg" alt="" width="30" height="40">
     </picture>
-    <span class="wordmark">Ink<span class="accent">Vault</span></span>
+    <span class="brand-text">
+      <span class="wordmark"><span class="accent">Ink</span>Vault</span>
+      <span class="tagline">offline secrets on electronic ink</span>
+    </span>
   </div>
   <nav class="nav" aria-label="Sections">
     <button type="button" class="nav-item" data-view="device" aria-current="page">Device</button>
@@ -37,7 +40,10 @@
 
 <div class="main">
   <header class="head">
-    <h1 id="view-title">Device</h1>
+    <div class="head-title">
+      <p class="path mono" id="view-path" aria-hidden="true">~/device</p>
+      <h1 id="view-title">Device</h1>
+    </div>
     <div class="head-tags">
       <span class="tag outline" id="tag-mock" hidden>mock</span>
       <span class="tag outline" id="tag-lock">—</span>
@@ -162,6 +168,7 @@
         </div>
         <p class="small note" id="v-note" hidden></p>
         <div id="v-locked" class="empty-state" hidden>
+          <span class="vix" aria-hidden="true"></span>
           <p><b id="v-locked-h">No access yet</b></p>
           <p class="muted" id="v-locked-t">The device shows entry titles to this computer only after you allow it there.</p>
           <button type="button" class="btn primary" id="v-allow">Allow this computer</button>

@@ -1006,6 +1006,7 @@ function showView(name) {
   }
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== "view-" + name;
   $("view-title").textContent = TITLES[name];
+  $("view-path").textContent = "~/" + name;
   renderGate();
   if (name === "setup") goStep(deviceReady() ? Math.max(S.step, 1) : 1);
   if (name === "settings" && S.device.connected && gateOk() && !S.op && !(S.vault || {}).device_settings) post("/api/op/settings");
