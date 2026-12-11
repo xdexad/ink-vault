@@ -314,8 +314,8 @@ Menu **password check** looks at every password in the vault and lists the entri
   password that contains the entry's user name.
 
 Reused rows come first, grouped, then the weak ones (up to 96 rows). Below the list the selected row says why.
-**B1 / B2** move, **OPEN** (B4) shows the entry, **BACK** (B3) returns to the menu. Change a password on the
-site first, then in the vault (desktop app, or a change-password fill on `NEWPW=ON` builds, section 9).
+**B1 / B2** move, **OPEN** (B4) shows the entry (its **BACK** returns to the check), **BACK** (B3) returns to the
+menu. Change a password on the site first, then in the vault (desktop app, or a change-password fill on `NEWPW=ON` builds, section 9).
 
 The comparison runs in the privileged part of the firmware: the screen code receives only entry numbers and
 flags, never a password. Equal passwords are found with a keyed tag (a random key made at the first check after

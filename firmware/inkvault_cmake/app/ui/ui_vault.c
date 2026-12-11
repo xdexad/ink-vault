@@ -42,6 +42,7 @@ static struct {
   bool reveal;
   uint32_t otp_slot;         /* last drawn 2-second slot */
   ui_screen_t back;          /* screen to return to from the manual_type screen */
+  ui_screen_t entry_back;    /* BACK from an entry / its codes: the list, or the password check */
   autotype_action_t act[AUTOTYPE_MAX_ACTIONS];   /* manual_type: what can be typed */
   uint8_t nact, asel;
   uint32_t count_t0;         /* != 0: typing starts TYPE_DELAY_MS after this tick */
@@ -167,9 +168,10 @@ void ui_vault_mark_dirty(void)
   v.valid = false;
 }
 
-void ui_vault_open_entry(uint16_t id)
+void ui_vault_open_entry_from(uint16_t id, ui_screen_t back)
 {
   ensure_cache();
+  v.entry_back = back;
   for (uint16_t i = 0; i < v.count; i++) {
     if (v.ids[i] == id) {
       v.sel = v.cur = i;
@@ -178,7 +180,12 @@ void ui_vault_open_entry(uint16_t id)
       return;
     }
   }
-  ui_go_clean(UI_LIST);
+  ui_go_clean(back);
+}
+
+void ui_vault_open_entry(uint16_t id)
+{
+  ui_vault_open_entry_from(id, UI_LIST);
 }
 
 static int find_totp(int from, int dir)
@@ -200,6 +207,7 @@ void ui_vault_open_totp(void)
   }
   v.cur = (uint16_t)i;
   v.otp_slot = 0;
+  v.entry_back = UI_LIST;
   ui_go(UI_TOTP, false);
 }
 
@@ -721,6 +729,11 @@ static void move_sel(int d)
   ui_redraw();
 }
 
+static ui_screen_t entry_back(void)
+{
+  return v.entry_back == UI_PWCHECK ? UI_PWCHECK : UI_LIST;
+}
+
 void ui_vault_event(ui_screen_t s, const button_evt_t *e)
 {
   bool shortp = (e->type == BTN_EVT_SHORT);
@@ -742,6 +755,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
       if (shortp && e->button == 4 && v.count) {
         v.cur = v.sel;
         v.reveal = false;
+        v.entry_back = UI_LIST;
         if (v.type[v.cur] == ENTRY_TOTP) {
           v.otp_slot = 0;
           ui_go(UI_TOTP, false);
@@ -754,7 +768,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
 
     case UI_ENTRY:
       if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */
-        if (shortp && e->button == 1) ui_go(UI_LIST, false);
+        if (shortp && e->button == 1) ui_go(entry_back(), false);
         break;
       }
       if (e->button == 2 && e->type == BTN_EVT_DOWN) { v.reveal = true; ui_redraw(); }
@@ -762,7 +776,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         v.reveal = false;
         ui_go_clean(UI_ENTRY);          /* fast B/W cleanup: no ghost of the password */
       }
-      if (shortp && e->button == 1) ui_go(UI_LIST, false);
+      if (shortp && e->button == 1) ui_go(entry_back(), false);
       if (shortp && e->button == 3 && v.totp[v.cur]) { v.otp_slot = 0; ui_go(UI_TOTP, false); }
       else if (shortp && e->button == 3) (void)ui_vault_qr(v.ids[v.cur]);
       if (shortp && e->button == 4) open_manual(UI_ENTRY, AT_LOGIN);
@@ -774,7 +788,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         if (i >= 0) v.cur = (uint16_t)i;
         ui_redraw();
       }
-      if (shortp && e->button == 3) ui_go(UI_LIST, false);
+      if (shortp && e->button == 3) ui_go(entry_back(), false);
       if (shortp && e->button == 4) open_manual(UI_TOTP, AT_CODE);
       break;
 

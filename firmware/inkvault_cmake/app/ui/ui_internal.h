@@ -94,6 +94,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e);
 void ui_vault_tick(ui_screen_t s);
 void ui_vault_mark_dirty(void);
 void ui_vault_open_entry(uint16_t id);   /* FULL refresh */
+void ui_vault_open_entry_from(uint16_t id, ui_screen_t back);   /* BACK returns to `back` */
 void ui_vault_hide_secrets(void);        /* mask a revealed password */
 bool ui_vault_qr(uint16_t id);           /* QR of the entry's http(s) URL; false if it has none */
 

@@ -2,8 +2,8 @@
  * has too (same letter = same password), then weak ones (short, one kind of
  * character, well known, contains the user name). The kernel compares the
  * passwords (pwcheck.c); this screen gets ids and flags only and shows titles.
- * OPEN shows the entry, where a new password can be generated. Reachable only
- * while unlocked. */
+ * OPEN shows the entry; BACK there returns here. Reachable only while
+ * unlocked. */
 #include <stdio.h>
 #include <string.h>
 
@@ -123,5 +123,5 @@ void ui_pwcheck_event(const button_evt_t *e)
     ui_redraw();
   }
   if (shortp && e->button == 3) ui_menu_open();
-  if (shortp && e->button == 4 && r.n) ui_vault_open_entry(r.row[sel].id);
+  if (shortp && e->button == 4 && r.n) ui_vault_open_entry_from(r.row[sel].id, UI_PWCHECK);
 }
