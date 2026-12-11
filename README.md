@@ -111,10 +111,12 @@ second to load, then they loop. ↓
 <tr>
 <td align="center"><img src="media/screens/2026-12-11_import.png" width="128" alt="IMPORT? request: one question for many new entries"></td>
 <td align="center"><img src="media/screens/2026-12-11_password-check.png" width="128" alt="Password check: weak and reused passwords by title"></td>
+<td align="center"><img src="media/screens/2026-12-11_boot-thanks.png" width="128" alt="Boot screen: self-tests and thanks to STMicroelectronics and Elektor"></td>
 </tr>
 <tr>
 <td align="center"><sub>a browser's CSV export:<br>one question, additions only</sub></td>
 <td align="center"><sub>weak and reused passwords,<br>compared inside the kernel</sub></td>
+<td align="center"><sub>boot self-tests,<br>with thanks</sub></td>
 </tr>
 </table>
 
