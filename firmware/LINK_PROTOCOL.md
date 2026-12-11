@@ -159,6 +159,7 @@ made only on the device and is refused by PUT.
 | 11, 12 | new / previous password (change-password flow) | set by the device only | **no** |
 | 13 | expires | u32 LE unix UTC, see "Entry expiry" | yes |
 | 14 | pinned | u8 = 1 (length 0 unpins); the entry stays at the top of the device's list. Every entry type, also identity profiles and cards (firmware 0.15) | yes |
+| 15 | password set | u32 LE unix UTC: when the password was last set. Written by the device only: a write that brings a password different from the stored one stamps the current time (dropped when the clock is not set); a PUT that gives or removes tag 15 is refused (status 5). The password check calls a password older than 365 days "old" (firmware 1.0) | yes |
 | 32–43 | identity profile fields (type 5), see "Identity profiles" | | |
 | 44–47 | payment card fields (type 6), see "Payment card" | | |
 | 0x80 | generate password | empty: the device generates the password with its generator settings | — |

@@ -6,6 +6,7 @@
 
 #include "crypto.h"
 #include "entries.h"
+#include "rtc_clock.h"
 #include "secret_ram.h"
 #include "vlog.h"
 
@@ -154,6 +155,10 @@ bool pwcheck_entry(uint16_t id, pwcheck_info_t *out)
     if (ok) {
       out->tag = (uint32_t)mac[0] | (uint32_t)mac[1] << 8 | (uint32_t)mac[2] << 16 | (uint32_t)mac[3] << 24;
       out->flags = pwcheck_rules(pw_a, len, user, ulen);
+      uint32_t set = 0, now = 0;
+      if (entry_changed(id, &set) && rtc_clock_is_set() && rtc_clock_get_unix(&now, NULL) && now > set &&
+          (now - set) / 86400u > ENTRY_PW_OLD_DAYS)
+        out->flags |= PWCHECK_OLD;
     }
     crypto_wipe(mac, sizeof(mac));
   }

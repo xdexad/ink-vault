@@ -200,8 +200,11 @@ vault (up to 446), in the order the entries were added, or A-Z by title with the
 
 The entry screen shows the title, user name, the password **masked as dots**, the URL, the expiry date and,
 for an entry with a 2FA secret, the current code with the seconds left. An entry with a note shows "hold SHOW
-to read": the note text appears only while B2 is held (wrapped, as much as fits on the screen) and is cleared on
-release like the password. The bottom lines remind you that
+to read": the note text appears only while B2 is held (wrapped to the screen) and is cleared on release like the
+password; a note longer than the screen turns its pages every 4 seconds while B2 stays held ("1/2" on the note
+line). Pressing any other key while SHOW is held hides the secret first and does nothing else. The password line
+shows how long ago the password was set ("3 d ago", "14 mo ago"; only when the clock is set and the device saw the
+change). The bottom lines remind you that
 typing uses the US keyboard layout.
 
 | Button | Action |
@@ -255,6 +258,7 @@ two seconds.
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
 | tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
+| defrag | break fragmented blocks with a bouncing ball (8.4b); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
 | about | name, firmware version, project link, thanks, licences and how full the vault is ("24 entries, 3% full"); in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
@@ -272,6 +276,18 @@ moves faster. The game is over when the lives run out or the malware reaches the
 moves one step every 0.6-1.0 s, about as fast as the e-paper refreshes. Like the other game it stores nothing
 (the best score lasts until the next restart), and a lock, the idle screen or a request from the computer ends
 it. Console: `firewall [start|state|quit]` (`state` prints the field).
+
+### 8.4b defrag (game, `GAMES=ON`)
+
+Rows of fragmented blocks wait at the top; your read head on the bottom row bounces a ball into them. Blocks take
+one hit, the dense ones in the top row two; bad sectors (from level 2) never break and do not count. **LAUNCH** (B4)
+sends the resting ball up; **LEFT** (B2) / **RIGHT** (B3) move the head two cells (hold to repeat). Where the ball lands
+decides its way back: the head's edges send it sideways, the middle straight up, and a move of the head just before
+the bounce sends it that way. A ball that gets past the head is lost (three to start). A clean level gives a bonus;
+the three layouts repeat, a little faster each round.
+
+**PAUSE** (B1), **B2 + B3** to quit, **AGAIN** / **QUIT** after the game, as in firewall. It stores nothing, and a lock, the
+idle screen or a request from the computer ends it. Console: `defrag [start|state|quit]`.
 
 ### 8.5 Generator (`gen --trng`)
 
@@ -338,9 +354,11 @@ Menu **password check** looks at every password in the vault and lists the entri
   password;
 - **weak** (`!`): under 8 characters, one character type only (only digits, only lower-case letters, …) and
   shorter than 16, a well-known password (also with up to four digits after it, like `password123`), or a
-  password that contains the entry's user name.
+  password that contains the entry's user name;
+- **old** (`~`): set more than a year ago. The device notes the date itself whenever a password changes (with the
+  clock set); passwords that came in before firmware 1.0 have no date and are never called old.
 
-Reused rows come first, grouped, then the weak ones (up to 96 rows). Below the list the selected row says why.
+Reused rows come first, grouped, then the weak ones, then the old ones (up to 96 rows). Below the list the selected row says why.
 **B1 / B2** move, **OPEN** (B4) shows the entry (its **BACK** returns to the check), **BACK** (B3) returns to the
 menu. Change a password on the site first, then in the vault (desktop app, or a change-password fill on `NEWPW=ON` builds, section 9).
 

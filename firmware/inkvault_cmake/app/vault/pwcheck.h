@@ -16,6 +16,7 @@
 #define PWCHECK_SIMPLE   0x04u   /* one kind of character (only digits, only lower case, ...), under 16 */
 #define PWCHECK_COMMON   0x08u   /* a well-known password, possibly with a few digits after it */
 #define PWCHECK_USER     0x10u   /* contains the entry's user name */
+#define PWCHECK_OLD      0x20u   /* set more than ENTRY_PW_OLD_DAYS ago (date known, clock set); not "weak" */
 #define PWCHECK_WEAK     (PWCHECK_SHORT | PWCHECK_SIMPLE | PWCHECK_COMMON | PWCHECK_USER)
 
 typedef struct {

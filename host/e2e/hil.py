@@ -23,7 +23,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "settings",
+CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "settings",
           "gate", "secure"]
 SLOW = {"lockcycle", "usbloss", "secure"}
 

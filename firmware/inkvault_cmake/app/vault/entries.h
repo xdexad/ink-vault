@@ -34,6 +34,8 @@ typedef enum {
   FIELD_PW_OLD = 12,       /* the password before the last confirmed change (secret) */
   FIELD_EXPIRES = 13,      /* u32 LE unix UTC seconds, 2000..2100 (public) */
   FIELD_PINNED = 14,       /* u8 1: shown at the top of the entry list (public; absent = not pinned) */
+  FIELD_CHANGED = 15,      /* u32 LE unix UTC seconds: the password was last set then (public; written by the
+                            * device itself when a write brings a new password and the clock is set) */
   /* identity profile (ENTRY_IDENTITY); 41 / 42 are treated as secrets */
   FIELD_ID_GIVEN = 32,
   FIELD_ID_FAMILY = 33,
@@ -72,12 +74,20 @@ typedef struct {
   const void *data;
 } entry_field_desc_t;
 
-/* Create (id = 0) or replace (id != 0) an entry from a field list. */
+#define ENTRY_PW_OLD_DAYS 365u            /* the password check calls a password older than this "old" */
+
+/* When the entry's password was last set (false: unknown). */
+bool entry_changed(uint16_t id, uint32_t *unix_s);
+
+/* Create (id = 0) or replace (id != 0) an entry from a field list. A password in the list stamps
+ * FIELD_CHANGED with the current time (clock set) unless the list gives FIELD_CHANGED itself. */
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count);
 /* Create (*id = 0) or update an entry. For an existing entry each given
  * field replaces the stored field with the same tag, a field with len 0
  * removes it, all other stored fields stay (so a host can change the title
- * without knowing the password). type 0 keeps the stored type. */
+ * without knowing the password). type 0 keeps the stored type. A password that
+ * differs from the stored one stamps FIELD_CHANGED (now; dropped when the clock is
+ * not set) unless the list gives FIELD_CHANGED itself. */
 vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count);
 /* One decryption: bit (1 << tag) set for every stored field, and the title
  * (truncated to max bytes, not NUL-terminated; title may be NULL). */

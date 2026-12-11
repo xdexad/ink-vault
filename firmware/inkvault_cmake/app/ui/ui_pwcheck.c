@@ -56,13 +56,15 @@ void ui_pwcheck_render(bool full)
   snprintf(line, sizeof(line), "%u checked", r.checked);
   ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
   if (!ok || r.n == 0u) {
-    ui_text(UI_MARGIN, y + 16, ok ? "no reused or weak" : "vault locked.", UF_12, GFX_BLACK);
-    if (ok) ui_text(UI_MARGIN, y + 28, "password found.", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, y + 16, ok ? "no reused, weak or" : "vault locked.", UF_12, GFX_BLACK);
+    if (ok) ui_text(UI_MARGIN, y + 28, "old password found.", UF_12, GFX_BLACK);
   } else {
     snprintf(line, sizeof(line), "%u reused", r.reused);
     ui_text(UI_MARGIN, y + 12, line, UF_12, r.reused && full ? GFX_RED : GFX_BLACK);
     snprintf(line, sizeof(line), "%u weak", r.weak);
     ui_text(UI_MARGIN, y + 24, line, UF_12, r.weak && full ? GFX_RED : GFX_BLACK);
+    snprintf(line, sizeof(line), "%u old", r.old);
+    ui_text_right(UI_W - UI_MARGIN, y + 12, line, UF_12, GFX_BLACK);
     if (r.n == PWSCAN_ROWS) {                            /* more than the list holds */
       snprintf(line, sizeof(line), "%u listed", r.n);
       ui_text_right(UI_W - UI_MARGIN, y + 24, line, UF_12, GFX_BLACK);
@@ -73,7 +75,7 @@ void ui_pwcheck_render(bool full)
       char t[40], v[4];
       title_of(r.row[i].id, t, sizeof(t), UI_W - 2 * UI_MARGIN - 18);
       if (r.row[i].group) snprintf(v, sizeof(v), "=%c", letter(r.row[i].group));
-      else snprintf(v, sizeof(v), "!");
+      else snprintf(v, sizeof(v), (r.row[i].flags & PWCHECK_WEAK) ? "!" : "~");   /* ~ old */
       ui_row(y + (int)(i - first) * UI_ROW_PITCH, t, v, i == sel);
     }
     y += PER_PAGE * UI_ROW_PITCH + 4;
@@ -82,6 +84,7 @@ void ui_pwcheck_render(bool full)
     static const struct { uint8_t bit; const char *text; } why[] = {
       { PWCHECK_COMMON, "well known" }, { PWCHECK_USER, "has the user name" },
       { PWCHECK_SHORT, "under 8 characters" }, { PWCHECK_SIMPLE, "one character type" },
+      { PWCHECK_OLD, "set over a year ago" },
     };
     int ly = y + 2;
     if (s->group) {
@@ -89,7 +92,7 @@ void ui_pwcheck_render(bool full)
       ui_text(UI_MARGIN, ly, line, UF_12, GFX_BLACK);
       ly += 12;
     } else {
-      ui_text(UI_MARGIN, ly, "weak password:", UF_12, GFX_BLACK);
+      ui_text(UI_MARGIN, ly, (s->flags & PWCHECK_WEAK) ? "weak password:" : "old password:", UF_12, GFX_BLACK);
       ly += 12;
     }
     for (uint32_t k = 0; k < sizeof(why) / sizeof(why[0]); k++) {

@@ -109,6 +109,9 @@ class TestParse(unittest.TestCase):
         self.assertEqual(fmt, "lastpass")
         self.assertEqual((entries[0]["title"], entries[0]["notes"]), ("Termwell", "a note"))
         self.assertEqual(entries[1], {"type": "note", "title": "Secure note", "notes": "the note"})   # http://sn
+        _, entries, _ = csv_import.parse('url,username,password,totp,extra,name,grouping,fav\r\n'
+                                         'http://sn,,,,"line one\r\nline two",Multi,Notes,0\r\n')
+        self.assertEqual(entries[0]["notes"], "line one\nline two")         # as the device wraps lines
         self.assertEqual(skipped, [])
 
     def test_chrome(self):
@@ -160,7 +163,7 @@ class TestParse(unittest.TestCase):
              "notes": "x" * 1000}
         etype, fields = csv_import.put_spec(e)
         size = 3 + sum(2 + len(v) for _, v in fields)
-        self.assertLessEqual(size, 256)
+        self.assertLessEqual(size, 256 - csv_import.LINK_OVERHEAD)         # fits the encrypted link too
         self.assertEqual(dict(fields)[csv_import.NOTES_TAG][:3], b"xxx")
         self.assertIsNone(csv_import.put_spec(dict(e, url="https://" + "y" * 300)))
 

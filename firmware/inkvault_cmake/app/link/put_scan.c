@@ -16,8 +16,11 @@ static bool printable(const uint8_t *v, uint8_t len)
 
 bool put_field_ok(uint8_t tag, const uint8_t *v, uint8_t len)
 {
-  /* removing a field; a title is required; the pending / previous passwords are device-only */
-  if (len == 0u) return tag != FIELD_TITLE && tag != FIELD_PW_NEW && tag != FIELD_PW_OLD && tag != FIELD_CARD_LAST4;
+  /* removing a field; a title is required; the pending / previous passwords and the change date are
+   * device-only (FIELD_CHANGED is stamped by the device, never given by a computer) */
+  if (len == 0u)
+    return tag != FIELD_TITLE && tag != FIELD_PW_NEW && tag != FIELD_PW_OLD && tag != FIELD_CARD_LAST4 &&
+           tag != FIELD_CHANGED;
   switch (tag) {
     case FIELD_TITLE:       return len <= 64u;
     case FIELD_USER:

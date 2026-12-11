@@ -545,6 +545,28 @@ static int draw_note(const char *n, uint16_t len, int y, int y_max)
   return y;
 }
 
+/* " 3 d ago " style age of the password on its label line (nothing when the date or the clock is
+ * unknown). The date is public: FIELD_CHANGED, stamped by the device when the password changes. */
+static void password_age(uint16_t id, int y_label)
+{
+  uint8_t b[4];
+  uint16_t l = 0;
+  bool valid = false;
+  uint32_t now = ui_now_unix(&valid);
+  if (!valid || entry_field(id, FIELD_CHANGED, b, sizeof(b), &l) != VLOG_OK || l != 4u) return;
+  uint32_t t = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+  if (t < ENTRY_EXPIRES_MIN || t > now) return;
+  uint32_t d = (now - t) / 86400u;
+  char s[20];
+  if (d == 0u) snprintf(s, sizeof(s), " today ");
+  else if (d < 60u) snprintf(s, sizeof(s), " %lu d ago ", (unsigned long)d);
+  else if (d < 730u) snprintf(s, sizeof(s), " %lu mo ago ", (unsigned long)(d / 30u));
+  else snprintf(s, sizeof(s), " %lu y ago ", (unsigned long)(d / 365u));
+  int w = ui_text_w(s, UF_12);
+  gfx_fill_rect(UI_W - UI_MARGIN - w, y_label, w, 12, GFX_WHITE);
+  ui_text_right(UI_W - UI_MARGIN, y_label, s, UF_12, GFX_BLACK);
+}
+
 static void render_entry(void)
 {
   char s[64];
@@ -573,7 +595,9 @@ static void render_entry(void)
   uint16_t plen = 0;
   static char pass[ENTRY_FIELD_MAX + 1u];   /* any stored length (a 10-word passphrase is ~100) */
   if (entry_field(id, FIELD_PASSWORD, pass, sizeof(pass) - 1u, &plen) == VLOG_OK && plen) {
+    int y_label = y;
     y = ui_field(y, "password");
+    password_age(id, y_label);               /* " 3 d ago" on the label line */
     if (v.reveal) {
       /* the whole password, wrapped (up to 6 lines of 20) */
       char line[FIELD_SHOW + 1u];
@@ -957,6 +981,11 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
     }
 
     case UI_ENTRY:
+      if (v.reveal && e->button != 2) {                /* another key while a secret is shown: hide it, nothing else */
+        v.reveal = false;
+        ui_go_clean(UI_ENTRY);
+        break;
+      }
       if (e->type == BTN_EVT_LONG && e->button == 1) { toggle_pin(); break; }   /* hold BACK: pin / unpin */
       if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */
         if (shortp && e->button == 1) ui_go(entry_back(), false);
@@ -1028,6 +1057,11 @@ void ui_vault_tick(ui_screen_t s)
         ui_redraw();
       }
     }
+    return;
+  }
+  if (v.reveal && !buttons_is_pressed(2)) {   /* SHOW is up (its release went to another screen): hide */
+    v.reveal = false;
+    if (s == UI_ENTRY) ui_go_clean(UI_ENTRY);
     return;
   }
   if (s == UI_ENTRY && v.reveal && v.note_pages > 1u && HAL_GetTick() - v.reveal_t >= NOTE_PAGE_MS) {

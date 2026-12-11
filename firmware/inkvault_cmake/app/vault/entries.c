@@ -6,14 +6,39 @@
 #include <string.h>
 
 #include "crypto.h"
+#include "rtc_clock.h"
 #include "secret_ram.h"
 
 static uint8_t plain[VLOG_MAX_DATA] SECRET_RAM;
 static uint8_t merged[VLOG_MAX_DATA] SECRET_RAM;
 
+/* The current time as a FIELD_CHANGED value; false when the clock is not set. */
+static bool stamp_now(uint8_t out[4])
+{
+  uint32_t t = 0;
+  if (!rtc_clock_is_set() || !rtc_clock_get_unix(&t, NULL) || t < ENTRY_EXPIRES_MIN || t > ENTRY_EXPIRES_MAX)
+    return false;
+  out[0] = (uint8_t)t;
+  out[1] = (uint8_t)(t >> 8);
+  out[2] = (uint8_t)(t >> 16);
+  out[3] = (uint8_t)(t >> 24);
+  return true;
+}
+
+/* The list brings a password (len > 0) / gives FIELD_CHANGED itself. */
+static const entry_field_desc_t *given(const entry_field_desc_t *fields, uint32_t count, uint8_t tag)
+{
+  for (uint32_t k = 0; k < count; k++)
+    if (fields[k].tag == tag) return &fields[k];
+  return NULL;
+}
+
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count)
 {
   uint32_t n = 0;
+  const entry_field_desc_t *pw = given(fields, count, FIELD_PASSWORD);
+  uint8_t when[4];
+  bool stamp = pw && pw->len && !given(fields, count, FIELD_CHANGED) && stamp_now(when);
   for (uint32_t i = 0; i < count; i++) {
     if (n + 3u + fields[i].len > sizeof(plain)) {
       crypto_wipe(plain, n);
@@ -24,6 +49,17 @@ vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_des
     plain[n++] = (uint8_t)(fields[i].len >> 8);
     memcpy(&plain[n], fields[i].data, fields[i].len);
     n += fields[i].len;
+  }
+  if (stamp) {
+    if (n + 7u > sizeof(plain)) {
+      crypto_wipe(plain, n);
+      return VLOG_ERR_TOO_BIG;
+    }
+    plain[n++] = FIELD_CHANGED;
+    plain[n++] = 4u;
+    plain[n++] = 0u;
+    memcpy(&plain[n], when, 4u);
+    n += 4u;
   }
   uint16_t use = *id;
   if (use == 0u) {
@@ -57,26 +93,35 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
   uint32_t n = 0;
   vlog_result_t r = VLOG_OK;
 
+  const entry_field_desc_t *pw = given(fields, count, FIELD_PASSWORD);
+  bool new_pw = pw && pw->len && !given(fields, count, FIELD_CHANGED);   /* stamp unless it differs not */
   if (*id != 0u) {
     r = vlog_get(*id, &old_type, plain, sizeof(plain), &old);
     if (r != VLOG_OK) {
       crypto_wipe(plain, sizeof(plain));                     /* nothing left behind */
       return r;
     }
-    /* keep the stored fields that are not given */
+    for (uint32_t i = 0; new_pw && i + 3u <= old;) {          /* the same password again: not a change */
+      uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
+      if (i + 3u + l > old) break;
+      if (plain[i] == FIELD_PASSWORD && l == pw->len && crypto_equal(&plain[i + 3], pw->data, l)) new_pw = false;
+      i += 3u + l;
+    }
+    /* keep the stored fields that are not given (the old stamp goes when the password changes) */
     for (uint32_t i = 0; i + 3u <= old;) {
       uint8_t t = plain[i];
       uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
       if (i + 3u + l > old) break;
-      bool given = false;
-      for (uint32_t k = 0; k < count; k++) given = given || fields[k].tag == t;
-      if (!given && !put_field(&n, t, &plain[i + 3], l)) r = VLOG_ERR_TOO_BIG;
+      bool keep = given(fields, count, t) == NULL && !(new_pw && t == FIELD_CHANGED);
+      if (keep && !put_field(&n, t, &plain[i + 3], l)) r = VLOG_ERR_TOO_BIG;
       i += 3u + l;
     }
   }
   for (uint32_t k = 0; k < count && r == VLOG_OK; k++) {
     if (fields[k].len != 0u && !put_field(&n, fields[k].tag, fields[k].data, fields[k].len)) r = VLOG_ERR_TOO_BIG;
   }
+  uint8_t when[4];
+  if (r == VLOG_OK && new_pw && stamp_now(when) && !put_field(&n, FIELD_CHANGED, when, 4u)) r = VLOG_ERR_TOO_BIG;
   if (type == 0u) type = old_type;
   if (r == VLOG_OK && type == 0u) r = VLOG_ERR_NOT_FOUND;
   uint16_t use = *id;
@@ -197,6 +242,17 @@ bool entry_expires(uint16_t id, uint32_t *unix_s)
   uint8_t b[4];
   uint16_t l = 0;
   if (entry_field(id, FIELD_EXPIRES, b, sizeof(b), &l) != VLOG_OK || l != 4u) return false;
+  uint32_t t = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+  if (t < ENTRY_EXPIRES_MIN || t > ENTRY_EXPIRES_MAX) return false;
+  *unix_s = t;
+  return true;
+}
+
+bool entry_changed(uint16_t id, uint32_t *unix_s)
+{
+  uint8_t b[4];
+  uint16_t l = 0;
+  if (entry_field(id, FIELD_CHANGED, b, sizeof(b), &l) != VLOG_OK || l != 4u) return false;
   uint32_t t = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
   if (t < ENTRY_EXPIRES_MIN || t > ENTRY_EXPIRES_MAX) return false;
   *unix_s = t;

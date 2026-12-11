@@ -732,7 +732,7 @@ def check_pwcheck(uart):
         uart.cmd("entry del %d" % i, 0.8)
     rows = {int(m.group(1)): (m.group(2), m.group(3).strip())
             for m in re.finditer(r"^[ \t]+#(\d+)[ \t]+(same \S|weak)[ \t]+\S+[ \t]*(.*)$", out, re.M)}
-    head = re.search(r"vault check: (\d+) passwords, (\d+) reused \((\d+) groups\), (\d+) weak \((\d+) ms\)", out)
+    head = re.search(r"vault check: (\d+) passwords, (\d+) reused \((\d+) groups\), (\d+) weak(?:, \d+ old)? \((\d+) ms\)", out)
     print(head.group(0) if head else out[-400:])
     a, b, c = added
     bad = []
@@ -745,6 +745,56 @@ def check_pwcheck(uart):
     if "Synthetic-Same" in out or "letmein" in out:
         bad.append("a password reached the console")
     print("password check:", "ok" if not bad else "; ".join(bad))
+    return 1 if bad else 0
+
+
+def check_pwage(uart):
+    """Password age: a new password is stamped with the device time (GET tag 15, never sent by a computer);
+    400 days later (`time set`) `vault check` lists it as old; the clock and the vault are put back."""
+    import json
+    import re
+    ensure_unlocked(uart)
+    m = re.search(r"unix (\d+)", uart.cmd("time", 0.6))
+    if not m:
+        print("password age: the clock is not set")
+        return 1
+    t0, h0 = int(m.group(1)), time.time()
+    m = re.search(r"entry add: ok, id (\d+)", uart.cmd("entry add PwAge-Check ageuser Synthetic-Age-Pass-91!", 1.0))
+    if not m:
+        print("entry add failed (vault locked?)")
+        return 1
+    eid, bad = int(m.group(1)), []
+    try:
+        body = ('import json\ndev.session()\n'
+                'print("@@RESULT " + json.dumps({k: v.hex() for k, v in dev.get(%d)[2].items()}))' % eid)
+        fields, _, lines = remote_py(body, uart)
+        raw = (fields or {}).get("15") if isinstance(fields, dict) else None
+        stamp = int.from_bytes(bytes.fromhex(raw), "little") if raw else None
+        print("stamp", stamp, "device time", t0)
+        if stamp is None or abs(stamp - t0) > 120:
+            bad.append("GET: changed date %s, device time %d" % (stamp, t0))
+        out = uart.cmd("vault check", 2.0)
+        if re.search(r"#%d\s+old" % eid, out):
+            bad.append("a new password is listed as old")
+        uart.cmd("time set %d" % (t0 + 400 * 86400), 0.6)
+        out = uart.cmd("vault check", 2.0)
+        head = re.search(r"vault check: .* (\d+) old", out)
+        print(head.group(0) if head else out[-300:])
+        if not re.search(r"#%d\s+old\s+PwAge-Check\s+over a year old" % eid, out):
+            bad.append("400 days later the password is not listed as old")
+        if "Synthetic-Age" in out:
+            bad.append("a password reached the console")
+    finally:
+        uart.cmd("time set %d" % (t0 + int(time.time() - h0)), 0.6)
+        out = uart.cmd("entry del %d" % eid, 1.5)
+        if "ok" not in out:
+            bad.append("entry del %d: %s" % (eid, out.strip()[-60:]))
+    m = re.search(r"unix (\d+)", uart.cmd("time", 0.6))
+    if not m or abs(int(m.group(1)) - (t0 + int(time.time() - h0))) > 5:
+        bad.append("the clock was not put back")
+    for x in bad:
+        print("FAIL", x)
+    print("password age:", "ok" if not bad else "%d problem(s)" % len(bad))
     return 1 if bad else 0
 
 
@@ -1010,6 +1060,7 @@ def check_pin(uart):
             continue
         if "entry pin: ok" not in out:
             bad.append("entry pin %d on: %s" % (i, out.strip().splitlines()[-1:]))
+            continue
         picked.append(i)
         if len(picked) == 2:
             break
@@ -1157,7 +1208,8 @@ def check_notes(uart):
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
-          "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes}
+          "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
+          "pwage": check_pwage}
 
 
 def main():

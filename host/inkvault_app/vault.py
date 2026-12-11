@@ -14,6 +14,7 @@ import re
 import secrets
 import struct
 import threading
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from inkvault_agent.link import LinkError, wire
@@ -24,6 +25,7 @@ T_TOTP_SECRET, T_TOTP_DIGITS, T_TOTP_PERIOD, T_TOTP_ALGO = 7, 8, 9, 10
 T_GENERATE = 0x80
 T_EXPIRES = getattr(wire, "TAG_EXPIRES", 13)    # expiry date: u32 LE unix UTC, public, 4 bytes (as in the firmware)
 T_PINNED = getattr(wire, "TAG_PINNED", 14)      # pinned to the top of the device list: b"\x01", b"" unpins
+T_CHANGED = getattr(wire, "TAG_CHANGED", 15)    # when the password was last set: u32 LE unix UTC, read-only
 EXPIRES_MIN, EXPIRES_MAX = 1577836800, 4102444800      # 2020-01-01 .. 2100-01-01 (device: 2000..2100)
 ALGOS = {"SHA1": 0, "SHA256": 1, "SHA512": 2}
 ALGO_NAMES = {v: k for k, v in ALGOS.items()}
@@ -308,6 +310,8 @@ def public_entry(eid, etype, flags, fields):
             out["expires"] = struct.unpack("<I", val[:4])[0]
         elif tag == T_PINNED and val == b"\x01":
             out["pinned"] = True
+        elif tag == T_CHANGED and len(val) == 4:
+            out["changed"] = struct.unpack("<I", val)[0]
         elif tag == T_CARD_EXPIRY and card_expiry_text(val):
             out["card_expiry"] = card_expiry_text(val)
         elif tag == T_CARD_LAST4 and len(val) == 4 and val.isdigit():
@@ -528,7 +532,8 @@ class MockVault:
         self._need()
         f = dict(fields)
         if len(f) != len(fields) or len(f.get(T_EXPIRES, b"")) not in (0, 4) \
-                or f.get(T_PINNED, b"") not in (b"", b"\x01"):    # like the device: 4 bytes or remove; pin 1 or remove
+                or f.get(T_PINNED, b"") not in (b"", b"\x01") \
+                or T_CHANGED in f:          # like the device: 4 bytes or remove; pin 1 or remove; the date is its own
             raise LinkError(wire.STATUS[5], 5)
         if eid and eid not in self._items:
             raise LinkError(wire.STATUS[10], 10)
@@ -570,6 +575,7 @@ class MockVault:
                         it.pop(TEXT_TAGS[tag], None)
                 elif tag in (T_GENERATE, T_PASSWORD):        # the value itself is not kept
                     it["flags"] |= FLAG_PASSWORD
+                    it["changed"] = int(time.time())         # stamped like the device (its clock is set)
                 elif tag == T_TOTP_SECRET:
                     if val:
                         it["flags"] |= FLAG_TOTP

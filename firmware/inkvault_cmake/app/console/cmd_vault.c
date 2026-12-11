@@ -142,7 +142,7 @@ void cmd_nvm(int argc, char **argv)
                  (unsigned long)n.units_written, (unsigned long)n.ecc_corrected, (unsigned long)n.ecc_errors);
 }
 
-/* `vault check`: weak and reused passwords, by title (the passwords stay in the kernel). */
+/* `vault check`: reused, weak and old passwords, by title (the passwords stay in the kernel). */
 static void vault_check(void)
 {
   static pwscan_t r;
@@ -151,8 +151,8 @@ static void vault_check(void)
     console_puts("vault check: vault locked\n");
     return;
   }
-  console_printf("vault check: %u passwords, %u reused (%u groups), %u weak (%lu ms)\n", r.checked, r.reused,
-                 r.groups, r.weak, (unsigned long)(HAL_GetTick() - t0));
+  console_printf("vault check: %u passwords, %u reused (%u groups), %u weak, %u old (%lu ms)\n", r.checked,
+                 r.reused, r.groups, r.weak, r.old, (unsigned long)(HAL_GetTick() - t0));
   for (uint16_t i = 0; i < r.n; i++) {
     char t[40], why[48];
     uint16_t lt = 0;
@@ -163,10 +163,10 @@ static void vault_check(void)
       console_printf("  #%-3u same %c  %-24s %s\n", r.row[i].id, r.row[i].group <= 26u ? 'A' + r.row[i].group - 1 : '*',
                      t, why);
     } else {
-      console_printf("  #%-3u weak    %-24s %s\n", r.row[i].id, t, why);
+      console_printf("  #%-3u %s    %-24s %s\n", r.row[i].id, (r.row[i].flags & PWCHECK_WEAK) ? "weak" : "old ", t, why);
     }
   }
-  if (r.reused + r.weak > r.n) console_printf("  (%u rows shown)\n", r.n);
+  if (r.reused + r.weak + r.old > r.n) console_printf("  (%u rows shown)\n", r.n);
 }
 
 /* Development console for the vault; the real UI enters the PIN with the
@@ -451,7 +451,8 @@ void cmd_entry(int argc, char **argv)
     r = entry_update(&id, 0, &fd, 1);
     console_printf("entry exp: %s\n", vlog_result_name(r));
     ui_refresh_entries();
-  } else if (strcmp(sub, "pin") == 0 && argc > 3) {        /* entry pin <id> on|off: top of the list */
+  } else if (strcmp(sub, "pin") == 0 && argc > 3 &&
+             (strcmp(argv[3], "on") == 0 || strcmp(argv[3], "off") == 0)) {   /* entry pin <id> on|off: top */
     uint16_t id = (uint16_t)atoi(argv[2]);
     uint8_t one = 1u;                         /* in RAM: the kernel refuses field data in flash */
     bool on = strcmp(argv[3], "on") == 0;

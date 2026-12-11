@@ -265,7 +265,7 @@ static void field_words(uint32_t mask, bool gen, char *out, size_t max)
     { FIELD_TITLE, "title" }, { FIELD_USER, "user" }, { FIELD_PASSWORD, "pass" }, { FIELD_URL, "url" },
     { FIELD_NOTES, "note" }, { FIELD_TOTP_SECRET, "otp" }, { FIELD_TOTP_DIGITS, "dig" },
     { FIELD_TOTP_PERIOD, "per" }, { FIELD_TOTP_ALGO, "alg" }, { FIELD_AUTOTYPE, "auto" },
-    { FIELD_EXPIRES, "exp" }, { FIELD_PINNED, "pin" },
+    { FIELD_EXPIRES, "exp" }, { FIELD_PINNED, "pin" }, { FIELD_CHANGED, "chg" },
   };
   size_t n = 0;
   out[0] = '\0';
@@ -756,11 +756,12 @@ static uint8_t cmd_list(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *
 }
 
 /* Request: id u16. Response: id u16, type u8, flags u8, then the public
- * fields [tag u8][len u8][value]: title, user, url, TOTP digits/period/algo, expires, pinned.
+ * fields [tag u8][len u8][value]: title, user, url, TOTP digits/period/algo, expires, pinned, changed.
  * Fields that do not fit are left out (flag LINK_EF_TRUNCATED). */
 static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
 {
-  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, FIELD_EXPIRES, FIELD_PINNED, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
+  static const uint8_t pub[] = { FIELD_TITLE, FIELD_USER, FIELD_URL, FIELD_EXPIRES, FIELD_PINNED, FIELD_CHANGED,
+                                 FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD,
                                  FIELD_TOTP_ALGO, FIELD_ID_PROFILE, FIELD_ID_GIVEN, FIELD_ID_FAMILY, FIELD_ID_FULL,
                                  FIELD_ID_STREET, FIELD_ID_CITY, FIELD_ID_POSTAL, FIELD_ID_COUNTRY, FIELD_ID_PHONE,
                                  FIELD_ID_EMAIL, FIELD_CARD_HOLDER };

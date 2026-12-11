@@ -282,7 +282,18 @@ function entryTags(e) {
     if (e.totp) t.push("2FA");
   }
   if (e.has_note) t.push("note");
+  if (e.password && pwAgeDays(e) > 365) t.push("old");   // like the device's password check
   return t;
+}
+
+// Password age: the device stamps the date when a password is set (GET tag 15, firmware 1.0); read-only here.
+function pwAgeDays(e) { return e && e.changed ? Math.floor((Date.now() / 1000 - e.changed) / 86400) : -1; }
+function pwAgeWords(e) {
+  const d = pwAgeDays(e);
+  if (d < 0) return "";
+  const when = new Date(e.changed * 1000).toLocaleDateString([], { dateStyle: "medium" });
+  return " · set " + (d === 0 ? "today" : d === 1 ? "yesterday" : d + " days ago") + " (" + when + ")" +
+    (d > 365 ? " — over a year old, consider a new one" : "");
 }
 
 // -- Expiry dates ----------------------------------------------------------------------------
@@ -393,6 +404,9 @@ function setType(t) {
   $("e-exp-row").hidden = t === "card" || !expirySupported();      // a card keeps its own MM/YY
   $("e-notes-hint").textContent = t === "note" ? "the text of the note: stored on the device and never shown here"
     : "stored on the device and never shown here: read it on the device by holding SHOW";
+  // the device shows notes on logins and note entries only (not on profiles, cards or 2FA-only entries)
+  const cur = S.editing ? currentEntry() : null;
+  $("e-notes-row").hidden = (t === "identity" || t === "card" || (cur && cur.type === "totp")) && !(cur && cur.has_note);
 }
 
 function openEditor(e) {
@@ -419,7 +433,8 @@ function openEditor(e) {
   $("e-user").value = e && e.user || "";
   $("e-site").value = e && e.site || "";
   $("e-gen").checked = !e;
-  $("e-pw-state").textContent = e && e.password ? "stored on the device — never shown here" : "not set yet";
+  $("e-pw-state").textContent = e && e.password ? "stored on the device — never shown here" + pwAgeWords(e)
+    : "not set yet";
   const otp = e && e.totp;
   $("e-totp-state").textContent = otp ? "set up" + (otp.digits ? " · " + otp.digits + " digits / " + (otp.period || 30) + " s" : "") : "not set up";
   $("e-totp-rm-row").hidden = !otp;
@@ -459,7 +474,7 @@ function editorBody() {
     if ((exp || 0) !== ((e && e.expires) || 0)) b.expires = exp;
   }
   if (!$("e-pin-row").hidden && $("e-pin").checked !== !!(e && e.pinned)) b.pinned = $("e-pin").checked;
-  const note = $("e-notes").value.trim();
+  const note = $("e-notes-row").hidden ? "" : $("e-notes").value.trim();
   if (note) b.note = note;
   else if ($("e-notes-rm").checked) b.remove_note = true;
   if (type === "note") return b;

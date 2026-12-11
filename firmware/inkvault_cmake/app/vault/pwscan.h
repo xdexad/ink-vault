@@ -1,6 +1,7 @@
 /* Password check, application side: runs pwcheck_entry() over the vault,
  * groups equal passwords (keyed tags, confirmed with pwcheck_same()) and lists
- * the entries to look at: reused passwords first, by group, then weak ones.
+ * the entries to look at: reused passwords first, by group, then weak ones, then
+ * old ones (set over a year ago).
  * Used by the menu screen "password check" and the console (`vault check`).
  * No password ever reaches this code. */
 #ifndef PWSCAN_H
@@ -22,6 +23,7 @@ typedef struct {
   uint16_t reused;   /* entries whose password another entry has too */
   uint16_t groups;
   uint16_t weak;
+  uint16_t old;      /* passwords set over a year ago (not weak, not reused: listed last) */
   uint16_t n;        /* rows (at most PWSCAN_ROWS; more entries are counted, not listed) */
   pwscan_row_t row[PWSCAN_ROWS];
 } pwscan_t;

@@ -176,7 +176,7 @@ def parse(text):
         secure_note = (fmt in ("bitwarden", "protonpass") and kind == "note") or \
             (fmt == "lastpass" and get(row, "url").lower() == "http://sn")
         if secure_note:                          # a secure note: a note entry, readable on the device (hold SHOW)
-            title, notes = get(row, "title"), get(row, "notes")
+            title, notes = get(row, "title"), _lines(get(row, "notes"))
             if not title or not notes:
                 skipped.append((n, title, "empty secure note"))
                 continue
@@ -214,13 +214,18 @@ def parse(text):
              "url": url}
         if totp:
             e["totp"] = totp
-        notes = get(row, "notes")
+        notes = _lines(get(row, "notes"))
         if notes:
             e["notes"] = notes
         if fav:
             e["pinned"] = True                  # a favourite: pinned to the top of the device's list (firmware 0.15)
         entries.append(e)
     return fmt, entries, skipped
+
+
+def _lines(text):
+    """Line breaks as on the device ("\n"): a CSV field keeps "\r\n", which the e-paper would show as '?'."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def read(path):
@@ -247,6 +252,9 @@ def unique_titles(entries, taken):
     return kept, dropped
 
 
+LINK_OVERHEAD = 21        # bytes the encrypted link adds to a request (device.py refuses longer plain requests)
+
+
 def put_spec(e, pin=True):
     """(entry type, fields) for PUT, notes cut so that the request fits one frame (None = too big).
     pin: carry a favourite as pinned (tag 14; firmware before 0.15 refuses the tag)."""
@@ -254,10 +262,11 @@ def put_spec(e, pin=True):
     if pin and e.get("pinned"):
         fields.append((wire.TAG_PINNED, b"\x01"))
     size = 3 + sum(2 + len(v) for _, v in fields)
-    if any(len(v) > 255 for _, v in fields) or size > framing.MAX_PAYLOAD:
+    limit = framing.MAX_PAYLOAD - LINK_OVERHEAD             # also fits the encrypted link
+    if any(len(v) > 255 for _, v in fields) or size > limit:
         return None
     notes = (e.get("notes") or "").encode("utf-8")
-    room = min(255, framing.MAX_PAYLOAD - size - 2)
+    room = min(255, limit - size - 2)
     if notes and room > 0:
         cut = notes[:room].decode("utf-8", "ignore").encode("utf-8")
         fields.append((NOTES_TAG, cut))

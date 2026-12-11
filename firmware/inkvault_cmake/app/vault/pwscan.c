@@ -37,6 +37,7 @@ bool pwscan_run(pwscan_t *r)
     flags[id - 1u] = in.flags;
     r->checked++;
     if (in.flags & PWCHECK_WEAK) r->weak++;
+    if (in.flags & PWCHECK_OLD) r->old++;
   }
   /* equal tags are candidates; the kernel compares the passwords themselves */
   uint8_t g = 0;
@@ -63,6 +64,9 @@ bool pwscan_run(pwscan_t *r)
   for (uint16_t i = 0; i < SLOTS; i++) {
     if (group[i] == 0u && (flags[i] & PWCHECK_WEAK)) add_row(r, (uint16_t)(i + 1u));
   }
+  for (uint16_t i = 0; i < SLOTS; i++) {
+    if (group[i] == 0u && !(flags[i] & PWCHECK_WEAK) && (flags[i] & PWCHECK_OLD)) add_row(r, (uint16_t)(i + 1u));
+  }
   memset(tags, 0, sizeof(tags));
   return true;
 }
@@ -71,7 +75,7 @@ void pwscan_reasons(uint8_t f, char *out, uint32_t size)
 {
   static const struct { uint8_t bit; const char *word; } w[] = {
     { PWCHECK_COMMON, "common" }, { PWCHECK_USER, "has user name" }, { PWCHECK_SHORT, "short" },
-    { PWCHECK_SIMPLE, "simple" },
+    { PWCHECK_SIMPLE, "simple" }, { PWCHECK_OLD, "over a year old" },
   };
   uint32_t n = 0;
   out[0] = '\0';

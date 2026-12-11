@@ -99,6 +99,8 @@ class InputTests(unittest.TestCase):
             put_request({"id": 3, "pinned": 1})
         self.assertIs(public_entry(3, 1, 0, [(1, b"Bank"), (T_PINNED, b"\x01")])["pinned"], True)
         self.assertNotIn("pinned", public_entry(3, 1, 0, [(1, b"Bank"), (T_PINNED, b"\x02")]))
+        self.assertEqual(public_entry(3, 1, 0, [(1, b"Bank"), (15, b"\x00\x2f\x68\x59")])["changed"], 1500000000)
+        self.assertNotIn("changed", public_entry(3, 1, 0, [(1, b"Bank"), (15, b"\x01")]))
 
     def test_put_fields(self):
         eid, etype, fields = put_request({"title": "Shop", "user": "me", "site": "shop.localhost",
@@ -205,6 +207,7 @@ class OpsTests(unittest.TestCase):
         shop = next(e for e in self.app.ops.entries if e["title"] == "Shop")
         self.assertTrue(shop["password"])
         self.assertEqual(shop["site"], "shop.localhost")
+        self.assertGreater(shop.get("changed", 0), 1_700_000_000)          # the device stamps a new password
         self.assertEqual(self.op("put", {"id": shop["id"], "title": "Shop 2"}, press="b1")["state"], "failed")
         self.assertEqual(self.op("put", {"id": shop["id"], "title": "Shop 2"})["state"], "done")
         self.assertIn("Shop 2", self.titles())

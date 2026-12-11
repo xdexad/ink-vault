@@ -33,7 +33,7 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
 "$OUT/test_fill_policy"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
   "$HERE/test_tetris.c" "$APP/games/tetris_logic.c" -o "$OUT/test_tetris"
-gcc -std=c11 -Wall -Wextra -Werror -I"$APP/vault" -I"$APP/crypto" \
+gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_vault" -I"$APP/vault" -I"$APP/crypto" \
   "$HERE/test_pwcheck.c" "$APP/vault/pwcheck.c" "$APP/vault/pwscan.c" -o "$OUT/test_pwcheck"
 "$OUT/test_pwcheck"
 "$OUT/test_tetris"

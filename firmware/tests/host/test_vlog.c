@@ -16,6 +16,8 @@
 
 static int failures, checks;
 
+uint32_t fake_rtc_now;                 /* stub_vault/rtc_clock.h: 0 = clock not set */
+
 #define CHECK(cond, msg) do { checks++; if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, msg); failures++; } } while (0)
 
 /* ---- fake flash (bank 2) ----------------------------------------------- */
@@ -78,6 +80,7 @@ bool crypto_random(void *buf, size_t len)
   for (size_t i = 0; i < len; i++) p[i] = (uint8_t)(rnd++ * 37u);
   return true;
 }
+bool crypto_equal(const void *a, const void *b, size_t len) { return memcmp(a, b, len) == 0; }
 
 void crypto_wipe(void *p, size_t len) { memset(p, 0, len); }
 
@@ -354,6 +357,36 @@ int main(void)
     w[1].cut = true;
     CHECK(entry_fields(eid, &w[1], 1) == VLOG_OK && w[1].len == 4u && memcmp(title, "Exam", 4) == 0, "entry_fields: cut");
     CHECK(entry_fields(eid + 1u, w, 1) == VLOG_ERR_NOT_FOUND && w[0].len == 0u, "entry_fields: missing entry");
+
+    /* FIELD_CHANGED: no clock, no stamp; a new password stamps it; the same password, another field or a
+     * removal keeps it; a given FIELD_CHANGED wins; a changed password with the clock gone drops it */
+    uint32_t t = 0;
+    CHECK(!entry_changed(eid, &t), "changed: none without a clock");
+    fake_rtc_now = 1800000000u;
+    uint16_t e2 = 0;
+    CHECK(entry_write(&e2, ENTRY_PASSWORD, fd, 3) == VLOG_OK, "changed: write with a clock");
+    CHECK(entry_changed(e2, &t) && t == 1800000000u, "changed: stamped on write");
+    fake_rtc_now = 1800086400u;
+    const entry_field_desc_t same[] = { { FIELD_PASSWORD, 6, "s3cret" } };
+    CHECK(entry_update(&e2, 0, same, 1) == VLOG_OK && entry_changed(e2, &t) && t == 1800000000u,
+          "changed: the same password keeps the date");
+    const entry_field_desc_t user1[] = { { FIELD_USER, 3, "bob" } };
+    CHECK(entry_update(&e2, 0, user1, 1) == VLOG_OK && entry_changed(e2, &t) && t == 1800000000u,
+          "changed: another field keeps the date");
+    const entry_field_desc_t pw2[] = { { FIELD_PASSWORD, 7, "n3w-one" } };
+    CHECK(entry_update(&e2, 0, pw2, 1) == VLOG_OK && entry_changed(e2, &t) && t == 1800086400u,
+          "changed: a new password stamps now");
+    const uint8_t given[4] = { 0x00, 0x2F, 0x68, 0x59 };         /* 1500000000 */
+    const entry_field_desc_t pw3[] = { { FIELD_PASSWORD, 5, "third" }, { FIELD_CHANGED, 4, given } };
+    CHECK(entry_update(&e2, 0, pw3, 2) == VLOG_OK && entry_changed(e2, &t) && t == 1500000000u,
+          "changed: a given date wins (restore)");
+    fake_rtc_now = 0;
+    const entry_field_desc_t pw4[] = { { FIELD_PASSWORD, 6, "fourth" } };
+    CHECK(entry_update(&e2, 0, pw4, 1) == VLOG_OK && !entry_changed(e2, &t), "changed: no clock drops a stale date");
+    char pwb[16];
+    uint16_t pl = 0;
+    CHECK(entry_field(e2, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 6u && memcmp(pwb, "fourth", 6) == 0,
+          "changed: the password itself is stored");
     unlocked = false;
   }
   printf("test_vlog: %d checks, %d failures\n", checks, failures);
