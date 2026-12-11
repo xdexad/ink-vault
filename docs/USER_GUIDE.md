@@ -184,7 +184,7 @@ and the app connected, the status bar shows the computer's load (`c24 r67`) inst
 
 Keys: **B1 / B2** move (hold to scroll; after about two seconds of holding the list moves a page at a time),
 **OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu. The list holds every entry of the vault (up to
-446).
+446), in the order the entries were added, or A-Z by title with the setting **list order** (section 8.10).
 
 ### 8.2 Entry screen and manual typing
 
@@ -325,7 +325,8 @@ each start) and then compared exactly. The console has the same check as `vault 
 
 **B1 / B2** move, **CHANGE** (B4) steps to the next value, **BACK** (B3) stores the changes in the vault and
 returns to the menu. Changes apply at once; a `*` in the status bar means they are not stored yet,
-`SAVE ERR` that storing failed. Three help lines under the list explain the selected row.
+`SAVE ERR` that storing failed. Three help lines under the list explain the selected row. The rows do not all
+fit on the screen: arrows at the end of the divider line show that more rows are above or below.
 
 | Row | Values (default first where it applies) | Meaning |
 |---|---|---|
@@ -338,6 +339,7 @@ returns to the menu. Changes apply at once; a `*` in the status bar means they a
 | full refresh | rare; normal, off | flashing cleanup of e-paper ghosting: rare = after 200 partial refreshes or 10 min idle, normal = after 50 or 2 min, off = never for cleanup (screens with red still refresh fully) |
 | usb lock | on, off | lock when the computer is unplugged or sleeps (1.5 s) |
 | host info | on, off | idle and lock screens show the computer's CPU / memory and app notices (numbers and fixed codes only) |
+| list order | added, A-Z | the entry list in the order the entries were added, or A-Z by title (case ignored; equal titles in the order they were added). Console: `ui order az\|added` |
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |

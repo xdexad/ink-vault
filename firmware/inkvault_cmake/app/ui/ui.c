@@ -830,6 +830,8 @@ void ui_set_usb_lock(bool on) { u.set.usb_lock = on; ui_settings_mark(); (void)u
 bool ui_usb_lock(void) { return u.set.usb_lock; }
 void ui_set_host_info(bool on) { u.set.host_info = on; ui_settings_mark(); (void)ui_settings_commit(true); }
 bool ui_host_info(void) { return u.set.host_info; }
+void ui_set_sort_az(bool on) { u.set.sort_az = on; ui_settings_mark(); (void)ui_settings_commit(true); ui_redraw(); }
+bool ui_sort_az(void) { return u.set.sort_az; }
 
 void ui_idle_now(void) { u.idle_now = true; }
 uint16_t ui_idle_timeout(void) { return settings_idle_s[u.set.idle]; }

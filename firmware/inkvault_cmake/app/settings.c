@@ -39,6 +39,7 @@ void settings_defaults(settings_t *s)
   s->idle = DEFAULT_IDLE;
   s->usb_lock = true;
   s->host_info = true;
+  s->sort_az = false;
   pwgen_defaults(&s->gen);
 }
 
@@ -103,7 +104,8 @@ void settings_tz_str(int16_t tz_min, char *out, unsigned max)
 uint8_t settings_pack_ext(const settings_t *s)
 {
   uint8_t idle = (s->idle == DEFAULT_IDLE || s->idle >= SETTINGS_IDLE_COUNT) ? 0u : (uint8_t)(s->idle + 1u);
-  return (uint8_t)((s->full_refresh & 3u) | (idle << 2) | (s->usb_lock ? 0u : 0x20u) | (s->host_info ? 0u : 0x40u));
+  return (uint8_t)((s->full_refresh & 3u) | (idle << 2) | (s->usb_lock ? 0u : 0x20u) | (s->host_info ? 0u : 0x40u) |
+                   (s->sort_az ? 0x80u : 0u));
 }
 
 void settings_unpack_ext(uint8_t b, settings_t *s)
@@ -114,6 +116,7 @@ void settings_unpack_ext(uint8_t b, settings_t *s)
   s->idle = (i == 0u || i > SETTINGS_IDLE_COUNT) ? DEFAULT_IDLE : (uint8_t)(i - 1u);
   s->usb_lock = (b & 0x20u) == 0u;
   s->host_info = (b & 0x40u) == 0u;
+  s->sort_az = (b & 0x80u) != 0u;
 }
 
 const char *settings_full_str(uint8_t mode)

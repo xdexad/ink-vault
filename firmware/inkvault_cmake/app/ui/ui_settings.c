@@ -3,7 +3,8 @@
  * vault state record (one flash write, only if something changed). The
  * time zone has many values: B4 opens an edit mode where B1/B2 step by
  * 15 minutes (hold to repeat), B4 accepts, B3 cancels. Rows without an
- * action show fixed facts. Changes apply at once (mode, LEDs, auto-lock). */
+ * action show fixed facts. Changes apply at once (mode, LEDs, auto-lock). More
+ * rows than fit scroll; arrows on the divider show that rows are hidden. */
 #include <stdio.h>
 #include <string.h>
 
@@ -24,14 +25,18 @@ enum {
   ROW_FULL,
   ROW_USBLOCK,
   ROW_HOSTINFO,
+  ROW_ORDER,
   ROW_CLOCK,
   ROW_PIN,
   ROW_VERSION,
   ROW_COUNT,
 };
 
+#define VISIBLE_ROWS 12u   /* with the 3 help lines and the soft keys */
+
 static struct {
   uint8_t sel;
+  uint8_t top;           /* first row shown */
   bool editing;          /* time zone edit mode */
   int16_t tz_before;
   bool save_failed;
@@ -40,6 +45,7 @@ static struct {
 void ui_settings_open(void)
 {
   st.sel = 0;
+  st.top = 0;
   st.editing = false;
   st.save_failed = false;
   ui_go(UI_SETTINGS, false);
@@ -73,6 +79,7 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
     }
     case ROW_USBLOCK:  *key = "usb lock";   snprintf(val, max, "%s", s->usb_lock ? "on" : "off"); break;
     case ROW_HOSTINFO: *key = "host info";  snprintf(val, max, "%s", s->host_info ? "on" : "off"); break;
+    case ROW_ORDER:    *key = "list order"; snprintf(val, max, "%s", s->sort_az ? "A-Z" : "added"); break;
     case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
     default: break;
@@ -93,6 +100,7 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_CLOCK]    = { "set over USB by", "the desktop app", "(UTC, from NTP)" },
     [ROW_USBLOCK]  = { "lock when the", "computer unplugged", "or sleeps (1.5 s)" },
     [ROW_HOSTINFO] = { "idle screen shows", "CPU/RAM and app", "notices (codes only)" },
+    [ROW_ORDER]    = { "entry list: A-Z by", "title, or in the", "order of adding" },
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
   };
@@ -101,7 +109,7 @@ static void row_help(uint8_t row, const char *l[3])
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_HOSTINFO || row == ROW_PIN || row == ROW_VERSION;
+  return row <= ROW_ORDER || row == ROW_PIN || row == ROW_VERSION;
 }
 
 void ui_settings_render(bool full)
@@ -111,20 +119,28 @@ void ui_settings_render(bool full)
   const char *key;
   ui_status_bar("settings", st.save_failed ? "SAVE ERR" : ui_settings_dirty() ? "*" : NULL, false);
   int y = UI_TOP;
-  for (uint8_t i = 0; i < ROW_COUNT; i++) {
+  if (st.sel < st.top) st.top = st.sel;
+  if (st.sel >= st.top + VISIBLE_ROWS) st.top = (uint8_t)(st.sel - VISIBLE_ROWS + 1u);
+  for (uint8_t r = 0; r < VISIBLE_ROWS && st.top + r < ROW_COUNT; r++) {
+    uint8_t i = (uint8_t)(st.top + r);
     row_text(i, &key, val, sizeof(val));
     if (i == st.sel && st.editing) {          /* edit mode: < value > */
       char e[sizeof(val)];
       snprintf(e, sizeof(e), "<%.20s>", val);
       snprintf(val, sizeof(val), "%s", e);
     }
-    ui_row(y + i * UI_ROW_PITCH, key, val, i == st.sel);
+    ui_row(y + r * UI_ROW_PITCH, key, val, i == st.sel);
   }
-  y += ROW_COUNT * UI_ROW_PITCH + 5;
-  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
+  y += (int)VISIBLE_ROWS * UI_ROW_PITCH + 5;
+  bool above = st.top > 0u, below = st.top + VISIBLE_ROWS < ROW_COUNT;
+  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN - ((above || below) ? 16 : 0));
+  if (above || below) {                       /* hidden rows: arrows at the end of the divider */
+    const char *m = above && below ? UI_SYM_UP UI_SYM_DOWN : above ? UI_SYM_UP : UI_SYM_DOWN;
+    ui_text_right(UI_W - UI_MARGIN, y - 5, m, UF_12, GFX_BLACK);
+  }
   const char *h[3];
   row_help(st.sel, h);
-  if (vault_state() == VAULT_NONE) h[2] = "(no vault: unsaved)";   /* 12 rows: no room for a 4th line */
+  if (vault_state() == VAULT_NONE) h[2] = "(no vault: unsaved)";   /* no room for a 4th line */
   for (int i = 0; i < 3; i++) ui_text(UI_MARGIN, y + 6 + i * 13, h[i], UF_12, GFX_BLACK);
 
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
@@ -156,6 +172,7 @@ static void change(uint8_t row)
     case ROW_FULL:     s->full_refresh = (uint8_t)((s->full_refresh + 1u) % SETTINGS_FULL_COUNT); break;
     case ROW_USBLOCK:  s->usb_lock = !s->usb_lock; break;
     case ROW_HOSTINFO: s->host_info = !s->host_info; break;
+    case ROW_ORDER:    s->sort_az = !s->sort_az; break;
     default: return;
   }
   ui_settings_mark();

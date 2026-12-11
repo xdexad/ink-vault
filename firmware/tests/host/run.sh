@@ -25,6 +25,9 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP" -I"$APP/gen" \
   "$HERE/test_settings.c" "$APP/settings.c" "$APP/gen/pwgen.c" "$APP/gen/wordlist.c" "$APP/gen/wordlist_eff.c" \
   -lm -o "$OUT/test_settings"
 "$OUT/test_settings"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/ui" \
+  "$HERE/test_list_sort.c" "$APP/ui/list_sort.c" -o "$OUT/test_list_sort"
+"$OUT/test_list_sort"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_fill_policy.c" "$APP/link/fill_policy.c" -o "$OUT/test_fill_policy"
 "$OUT/test_fill_policy"

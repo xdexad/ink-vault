@@ -7,6 +7,7 @@
 
 #include "crypto.h"
 #include "entries.h"
+#include "list_sort.h"
 #include "main.h"
 #include "otp_entry.h"
 #include "rtc_clock.h"
@@ -29,6 +30,7 @@
 static struct {
   bool valid;
   uint32_t seq;
+  bool sorted;               /* built in A-Z title order (settings: list order) */
   uint16_t count;
   uint16_t ids[MAX_LIST];
   uint8_t type[MAX_LIST];
@@ -91,10 +93,44 @@ static uint8_t badge_of(char *url, uint16_t len)
   return BADGE_NONE;
 }
 
+/* A-Z order: titles compared without case, equal titles by entry number (the order they were added). */
+static int cmp_title(void *ctx, uint16_t a, uint16_t b)
+{
+  (void)ctx;
+  int c = list_title_cmp(v.title[a], v.title[b]);
+  return c != 0 ? c : (int)v.ids[a] - (int)v.ids[b];
+}
+
+static void swap_rows(void *ctx, uint16_t a, uint16_t b)
+{
+  (void)ctx;
+  char t[TITLE_LEN + 1], l4[5];
+  uint16_t id = v.ids[a]; v.ids[a] = v.ids[b]; v.ids[b] = id;
+  uint8_t ty = v.type[a]; v.type[a] = v.type[b]; v.type[b] = ty;
+  bool to = v.totp[a]; v.totp[a] = v.totp[b]; v.totp[b] = to;
+  uint32_t ex = v.exp[a]; v.exp[a] = v.exp[b]; v.exp[b] = ex;
+  uint8_t bd = v.badge[a]; v.badge[a] = v.badge[b]; v.badge[b] = bd;
+  memcpy(t, v.title[a], sizeof(t));
+  memcpy(v.title[a], v.title[b], sizeof(t));
+  memcpy(v.title[b], t, sizeof(t));
+  memcpy(l4, v.last4[a], sizeof(l4));
+  memcpy(v.last4[a], v.last4[b], sizeof(l4));
+  memcpy(v.last4[b], l4, sizeof(l4));
+}
+
+static uint16_t index_of(uint16_t id, uint16_t fallback)
+{
+  for (uint16_t i = 0; i < v.count; i++) if (v.ids[i] == id) return i;
+  return fallback;
+}
+
 static void build(void)
 {
   vlog_stats_t st;
   vlog_get_stats(&st);
+  /* the selection and the open entry follow their entry through a rebuild or a new order */
+  uint16_t sel_id = (v.valid && v.sel < v.count) ? v.ids[v.sel] : 0u;
+  uint16_t cur_id = (v.valid && v.cur < v.count) ? v.ids[v.cur] : 0u;
   v.count = 0;
   for (uint16_t id = vlog_next(0); id != 0u && v.count < MAX_LIST; id = vlog_next(id)) {
     uint8_t type = 0;
@@ -121,6 +157,10 @@ static void build(void)
     if (type == ENTRY_CARD) card_info(id, v.count);
     v.count++;
   }
+  v.sorted = ui_sort_az();
+  if (v.sorted) list_sort(v.count, cmp_title, swap_rows, NULL);
+  v.sel = index_of(sel_id, v.sel);
+  v.cur = index_of(cur_id, v.cur);
   if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
   v.seq = st.entry_gen;
   v.valid = true;
@@ -130,7 +170,7 @@ static void ensure_cache(void)
 {
   vlog_stats_t st;
   vlog_get_stats(&st);
-  if (!v.valid || st.entry_gen != v.seq) build();   /* a fill's history record does not rebuild the list */
+  if (!v.valid || st.entry_gen != v.seq || v.sorted != ui_sort_az()) build();   /* a fill's history record does not */
 }
 
 void ui_vault_on_unlock(void)

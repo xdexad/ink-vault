@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **List order setting** (settings → list order, console `ui order az|added`): the entry list A-Z by title
+  (case ignored; equal titles in the order they were added) instead of the order the entries were added. The
+  selection stays on its entry when the order changes. Stored in the free bit 7 of the second settings byte,
+  so a vault made with 0.14 opens with the order it had. The settings screen now scrolls (13 rows).
+
 ## 0.14.0 — 2026-12-11
 
 Firmware and desktop app 0.14.0. A vault made with 0.13 opens unchanged; paired computers stay paired.

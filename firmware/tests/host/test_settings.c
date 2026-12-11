@@ -117,6 +117,17 @@ int main(void)
     settings_unpack_ext(settings_pack_ext(&a), &b);
     CHECK(b.usb_lock && !b.host_info);
   }
+  {                                             /* list order (bit 7): added order by default */
+    settings_t a, b;
+    settings_defaults(&a);
+    CHECK(!a.sort_az && settings_pack_ext(&a) == 0u);
+    a.sort_az = true;
+    CHECK(settings_pack_ext(&a) == 0x80u);
+    settings_unpack_ext(settings_pack_ext(&a), &b);
+    CHECK(b.sort_az && b.usb_lock && b.host_info && b.full_refresh == a.full_refresh && b.idle == a.idle);
+    settings_unpack_ext(0x7Fu, &b);             /* every other field set: order stays off */
+    CHECK(!b.sort_az);
+  }
   printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
   return failures ? 1 : 0;
 }
