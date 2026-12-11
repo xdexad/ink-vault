@@ -43,6 +43,8 @@ static struct {
   uint16_t sel, top;
   uint16_t cur;              /* list index of the open entry */
   bool reveal;
+  uint8_t note_page, note_pages;   /* the page of a long note shown while SHOW is held */
+  uint32_t reveal_t;               /* when SHOW went down or the page last turned */
   uint32_t otp_slot;         /* last drawn 2-second slot */
   ui_screen_t back;          /* screen to return to from the manual_type screen */
   ui_screen_t entry_back;    /* BACK from an entry / its codes: the list, or the password check */
@@ -507,27 +509,35 @@ static void toggle_pin(void)
   ui_message("pin", on ? "pinned: at the" : "unpinned", on ? "top of the list" : "", "", UI_ENTRY, 1500);
 }
 
-/* The note, wrapped at FIELD_SHOW characters and at line breaks, from y down to y_max (the last
- * line drawn ends with an ellipsis when there is more). Bytes outside printable ASCII show as '?'.
- * Returns the y below the text. Called only while SHOW is held. */
+#define NOTE_PAGE_MS 4000u   /* a note longer than the screen turns a page this often while SHOW is held */
+
+/* Next line of a note, wrapped at FIELD_SHOW characters and at line breaks; bytes outside
+ * printable ASCII show as '?'. Advances *o. */
+static void note_line(const char *n, uint16_t len, uint16_t *o, char line[FIELD_SHOW + 1u])
+{
+  uint16_t k = 0;
+  while (*o < len && k < FIELD_SHOW && n[*o] != '\n') {
+    char c = n[(*o)++];
+    line[k++] = (c >= 0x20 && c < 0x7F) ? c : (c == '\t' ? ' ' : '?');
+  }
+  if (*o < len && n[*o] == '\n') (*o)++;                          /* the break itself */
+  else if (*o < len && k == FIELD_SHOW && n[*o] == ' ') (*o)++;   /* a space at the wrap */
+  line[k] = '\0';
+}
+
+/* The note from y down to y_max, page v.note_page of it; sets v.note_pages (pages of the lines
+ * that fit). Returns the y below the text. Called only while SHOW is held. */
 static int draw_note(const char *n, uint16_t len, int y, int y_max)
 {
   char line[FIELD_SHOW + 1u];
+  int per = y_max - y >= 12 ? (y_max - y - 12) / 13 + 1 : 1, total = 0;
+  for (uint16_t o = 0; o < len; total++) note_line(n, len, &o, line);
+  v.note_pages = (uint8_t)(total > per ? (total + per - 1) / per : 1);
+  if (v.note_page >= v.note_pages) v.note_page = 0;
   uint16_t o = 0;
-  while (o < len && y + 12 <= y_max) {
-    uint16_t k = 0;
-    while (o < len && k < FIELD_SHOW && n[o] != '\n') {
-      char c = n[o++];
-      line[k++] = (c >= 0x20 && c < 0x7F) ? c : (c == '\t' ? ' ' : '?');
-    }
-    if (o < len && n[o] == '\n') o++;              /* the break itself */
-    else if (o < len && k == FIELD_SHOW && n[o] == ' ') o++;   /* a space at the wrap */
-    line[k] = '\0';
-    if (o < len && y + 25 > y_max) {                /* last line that fits, more text below */
-      if (k == FIELD_SHOW) k--;
-      line[k] = '\x05';
-      line[k + 1u] = '\0';
-    }
+  for (int i = 0; i < v.note_page * per && o < len; i++) note_line(n, len, &o, line);
+  for (int i = 0; i < per && o < len; i++) {
+    note_line(n, len, &o, line);
     ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
     y += 13;
   }
@@ -645,6 +655,7 @@ static void render_entry(void)
     y += 16;
   }
   if (note) {
+    int y_label = y;
     y = ui_field(y, "note");
     if (v.reveal) {                                 /* the note while SHOW is held; the typing hint gives way */
       static char nt[ENTRY_FIELD_MAX + 1u];
@@ -652,6 +663,12 @@ static void render_entry(void)
       if (entry_field(id, FIELD_NOTES, nt, sizeof(nt) - 1u, &nl) != VLOG_OK) nl = 0;
       y = draw_note(nt, nl, y, 244);
       crypto_wipe(nt, sizeof(nt));
+      if (v.note_pages > 1u) {                      /* "1/2" on the label line; pages turn on their own */
+        snprintf(s, sizeof(s), " %u/%u ", (unsigned)v.note_page + 1u, (unsigned)v.note_pages);
+        int w = ui_text_w(s, UF_12);
+        gfx_fill_rect(UI_W - UI_MARGIN - w, y_label, w, 12, GFX_WHITE);
+        ui_text_right(UI_W - UI_MARGIN, y_label, s, UF_12, GFX_BLACK);
+      }
     } else {
       ui_text(UI_MARGIN, y, "hold SHOW to read", UF_12, GFX_BLACK);
       y += 16;
@@ -945,7 +962,13 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         if (shortp && e->button == 1) ui_go(entry_back(), false);
         break;
       }
-      if (e->button == 2 && e->type == BTN_EVT_DOWN) { v.reveal = true; ui_redraw(); }
+      if (e->button == 2 && e->type == BTN_EVT_DOWN) {
+        v.reveal = true;
+        v.note_page = 0;
+        v.note_pages = 1;
+        v.reveal_t = HAL_GetTick();
+        ui_redraw();
+      }
       if (e->button == 2 && e->type == BTN_EVT_UP && v.reveal) {
         v.reveal = false;
         ui_go_clean(UI_ENTRY);          /* fast B/W cleanup: no ghost of the password */
@@ -1005,6 +1028,12 @@ void ui_vault_tick(ui_screen_t s)
         ui_redraw();
       }
     }
+    return;
+  }
+  if (s == UI_ENTRY && v.reveal && v.note_pages > 1u && HAL_GetTick() - v.reveal_t >= NOTE_PAGE_MS) {
+    v.reveal_t = HAL_GetTick();          /* a long note: the next page while SHOW stays held */
+    v.note_page = (uint8_t)((v.note_page + 1u) % v.note_pages);
+    ui_redraw();
     return;
   }
   if ((s != UI_TOTP && !(s == UI_ENTRY && v.totp[v.cur])) || vault_key() == NULL) return;

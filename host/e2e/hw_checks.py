@@ -761,9 +761,62 @@ def _fw_state(uart):
     return st, out
 
 
+def _df_state(uart):
+    import re
+    out = uart.cmd("defrag state", 0.8)
+    m = re.search(r"defrag: (\w+), score (\d+), level (\d+), balls (\d+), blocks (\d+), head (\d+), "
+                  r"ball (-?\d+) (-?\d+) (\w+), step (\d+)", out)
+    if not m:
+        return None, out
+    keys = ("state", "score", "level", "balls", "blocks", "head", "bx", "by", "ball", "step")
+    st = {k: (v if k in ("state", "ball") else int(v)) for k, v in zip(keys, m.groups())}
+    st["paused"] = "PAUSED" in out
+    st["grid"] = [ln.strip()[1:-1] for ln in out.splitlines() if ln.strip().startswith("|")]
+    return st, out
+
+
+def _check_defrag(uart):
+    """defrag: start state, the head moves with the resting ball, launch, steps on its own, pause,
+    B2+B3 quits."""
+    bad = []
+    uart.cmd("defrag start", 2.0)
+    st, raw = _df_state(uart)
+    if not st or st["state"] != "running":
+        return ["defrag did not start: %s" % raw[-200:]]
+    print("defrag     ", {k: st[k] for k in ("score", "level", "balls", "blocks", "head", "ball")})
+    if (st["blocks"], st["balls"], st["ball"], len(st["grid"])) != (24, 3, "resting", 24):
+        bad.append("defrag start state %s" % {k: st[k] for k in ("blocks", "balls", "ball")})
+    h0, s0 = st["head"], st["step"]
+    uart.cmd("press 2", 1.3)
+    st, _ = _df_state(uart)
+    if st["head"] != h0 - 2 or st["bx"] != st["head"] + 1:
+        bad.append("defrag LEFT: head %d -> %d, ball x %d" % (h0, st["head"], st["bx"]))
+    time.sleep(2.0)
+    st, _ = _df_state(uart)
+    if st["step"] != s0 or st["ball"] != "resting":
+        bad.append("defrag: a resting ball moved before the launch")
+    uart.cmd("press 4", 0.3)
+    time.sleep(3.0)
+    st, _ = _df_state(uart)
+    if st["ball"] != "moving" or st["by"] >= 22 or st["step"] <= s0:
+        bad.append("defrag LAUNCH: ball %s at row %d, steps %d" % (st["ball"], st["by"], st["step"]))
+    uart.cmd("press 1", 2.0)
+    p1, _ = _df_state(uart)
+    time.sleep(2.5)
+    p2, _ = _df_state(uart)
+    if not p1["paused"] or p2["step"] != p1["step"]:
+        bad.append("defrag PAUSE: paused %s, steps %d -> %d" % (p1["paused"], p1["step"], p2["step"]))
+    uart.cmd("press 1", 1.5)
+    uart.cmd("chord 2 3", 2.0)
+    st, _ = _df_state(uart)
+    if st["state"] != "off" or ui_screen(uart) != "menu":
+        bad.append("defrag B2+B3: game %s, screen %s" % (st["state"], ui_screen(uart)))
+    return bad
+
+
 def check_games(uart):
     """Games build (GAMES=ON): firewall moves, fires, steps on its own, pauses, quits with B2+B3, ends on a
-    lock; the falling-blocks game starts and quits. Skipped on a build without games."""
+    lock; the falling-blocks game starts and quits; defrag launches, steps, pauses and quits. Skipped on a build without games."""
     if "unknown" in uart.cmd("firewall state", 0.8).lower():
         print("games: not in this build (GAMES=OFF) - skipped")
         return 0
@@ -829,6 +882,7 @@ def check_games(uart):
     out = uart.cmd("tetris quit", 1.5)
     if "tetris: off" not in out or ui_screen(uart) != "menu":
         bad.append("tetris quit")
+    bad += _check_defrag(uart)
     for b in bad:
         print("FAIL", b)
     print("games:", "ok" if not bad else "%d problem(s)" % len(bad))
@@ -1024,10 +1078,47 @@ def _fb(uart, path, cmds=(), wait=0.5):
     return Image.open(path).convert("L")
 
 
+def _check_long_note(uart):
+    """A note longer than the screen (24 short lines): while SHOW stays held the pages turn every 4 s
+    ("1/2", "2/2"); after the release the screen is back to the masked state."""
+    note = "\\n".join("line %02d" % i for i in range(1, 25))          # 24 lines, 191 bytes
+    body = ('import json\ndev.session()\neid = dev.put(0, 3, [(1, b"HIL long note"), (5, b"%s")])\n'
+            'print("@@RESULT " + json.dumps(eid))' % note)
+    eid, _, lines = remote_py(body, uart)
+    if not isinstance(eid, int):
+        return ["long note entry not added: %s" % lines[-3:]]
+    bad = []
+    try:
+        uart.cmd("ui open %d" % eid, 2.5)
+        tmp = "/tmp/ivhw_lnote_%s.png"
+        before = _fb(uart, tmp % "before")
+        p1 = _fb(uart, tmp % "page1", ["long 2 14000"], 2.0)
+        time.sleep(max(0.0, 2.5))
+        p2 = _fb(uart, tmp % "page2", [], 0.5)
+        time.sleep(12.0)
+        after = _fb(uart, tmp % "after")
+        same = list(p1.getdata()) == list(p2.getdata())
+        ink = lambda im: sum(1 for p in im.getdata() if p < 100)
+        print("long note: dark pixels before %d, page A %d, page B %d, after %d, pages differ %s"
+              % (ink(before), ink(p1), ink(p2), ink(after), not same))
+        if ink(p1) < ink(before) + 300 or ink(p2) < ink(before) + 300:
+            bad.append("long note: text missing while SHOW was held")
+        if same:
+            bad.append("long note: the page did not turn while SHOW was held")
+        if list(after.getdata()) != list(before.getdata()):
+            bad.append("long note: the screen after the release differs from before")
+    finally:
+        uart.cmd("press 1", 1.5)
+        out = uart.cmd("entry del %d" % eid, 1.5)
+        if "ok" not in out:
+            bad.append("entry del %d: %s" % (eid, out.strip()[-60:]))
+    return bad
+
+
 def check_notes(uart):
     """Notes on the device: a synthetic note entry (link PUT, confirmed with B4) shows "hold SHOW to read";
-    while B2 is held its text is on the screen, after the release the screen is back to the masked state.
-    The entry is deleted again."""
+    while B2 is held its text is on the screen, after the release the screen is back to the masked state;
+    a note longer than the screen turns its pages while B2 stays held. The entries are deleted again."""
     ensure_unlocked(uart)
     body = ('import json\ndev.session()\neid = dev.put(0, 3, [(1, b"HIL note"), (5, b"first line\\n'
             'the second line is long enough to wrap twice on the e-paper")])\nprint("@@RESULT " + json.dumps(eid))')
@@ -1056,6 +1147,7 @@ def check_notes(uart):
         out = uart.cmd("entry del %d" % eid, 1.5)
         if "ok" not in out:
             bad.append("entry del %d: %s" % (eid, out.strip()[-60:]))
+    bad += _check_long_note(uart)
     for x in bad:
         print("FAIL", x)
     print("notes:", "ok" if not bad else "%d problem(s)" % len(bad))

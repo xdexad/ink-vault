@@ -151,11 +151,11 @@ if(INKVAULT_CCID)
     app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_scan.c app/ccid/piv_port_fw.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
 endif()
-# Falling-blocks game in the unlocked main menu (app/games/), just for fun; off by default.
-option(INKVAULT_GAMES "Games in the main menu: falling blocks, firewall shooter (nothing stored)" OFF)
+# Games in the unlocked main menu (app/games/), just for fun; off by default.
+option(INKVAULT_GAMES "Games in the main menu: falling blocks, firewall shooter, defrag (nothing stored)" OFF)
 if(INKVAULT_GAMES)
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE app/games/tetris.c app/games/tetris_logic.c
-    app/games/games.c app/games/firewall.c app/games/firewall_logic.c)
+    app/games/games.c app/games/firewall.c app/games/firewall_logic.c app/games/defrag.c app/games/defrag_logic.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/games)
 endif()
 if(INKVAULT_DEMO_BUILD)

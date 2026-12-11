@@ -1,4 +1,4 @@
-/* Game screen dispatcher (INKVAULT_GAMES): both games share the UI_GAME screen; the one that
+/* Game screen dispatcher (INKVAULT_GAMES): the games share the UI_GAME screen; the one that
  * was opened last gets its render / event / tick calls. Nothing is stored in flash. */
 #ifndef GAMES_H
 #define GAMES_H
@@ -7,7 +7,7 @@
 
 #include "buttons.h"
 
-typedef enum { GAME_NONE = 0, GAME_TETRIS, GAME_FIREWALL } game_id_t;
+typedef enum { GAME_NONE = 0, GAME_TETRIS, GAME_FIREWALL, GAME_DEFRAG } game_id_t;
 
 void games_set(game_id_t id);             /* called by a game when it opens */
 void games_render(bool full);
