@@ -49,6 +49,8 @@ Firmware and desktop app 0.14.0. A vault made with 0.13 opens unchanged; paired 
 
 - The lock on USB loss could fire on the next pass instead of after its grace period (a start time one
   millisecond in the future), so a short USB reset could lock the vault.
+- Request titles wider than their frame (CHANGE SETTING?, UPDATE FIRMWARE?) ran over its edge; they now use
+  the smaller font.
 
 ### Documentation
 
