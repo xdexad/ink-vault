@@ -705,9 +705,43 @@ def check_secure(uart, shot=None):
     return 1 if bad else 0
 
 
+def check_pwcheck(uart):
+    """Password check (`vault check`, menu "password check"): two synthetic entries with the same
+    password form a group, a well-known short one is weak; the entries are deleted again."""
+    import re
+    added = []
+    for title, user, pw in (("PwCheck-A", "alice", "Synthetic-Same-2026!"),
+                            ("PwCheck-B", "bob", "Synthetic-Same-2026!"),
+                            ("PwCheck-C", "carol", "letmein1")):
+        m = re.search(r"entry add: ok, id (\d+)", uart.cmd("entry add %s %s %s" % (title, user, pw), 1.0))
+        if not m:
+            print("entry add failed (vault locked?)")
+            return 1
+        added.append(int(m.group(1)))
+    out = uart.cmd("vault check", 2.0)
+    for i in added:
+        uart.cmd("entry del %d" % i, 0.8)
+    rows = {int(m.group(1)): (m.group(2), m.group(3).strip())
+            for m in re.finditer(r"^[ \t]+#(\d+)[ \t]+(same \S|weak)[ \t]+\S+[ \t]*(.*)$", out, re.M)}
+    head = re.search(r"vault check: (\d+) passwords, (\d+) reused \((\d+) groups\), (\d+) weak \((\d+) ms\)", out)
+    print(head.group(0) if head else out[-400:])
+    a, b, c = added
+    bad = []
+    if not head:
+        bad.append("no summary line")
+    if a not in rows or b not in rows or rows[a][0] != rows[b][0] or not rows[a][0].startswith("same"):
+        bad.append("the two equal passwords are not one group: %s" % {k: rows.get(k) for k in (a, b)})
+    if rows.get(c, ("", ""))[0] != "weak" or "common" not in rows.get(c, ("", ""))[1]:
+        bad.append("letmein1 not reported as a common password: %s" % (rows.get(c),))
+    if "Synthetic-Same" in out or "letmein" in out:
+        bad.append("a password reached the console")
+    print("password check:", "ok" if not bad else "; ".join(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
-          "put": check_put, "import": check_import}
+          "put": check_put, "import": check_import, "pwcheck": check_pwcheck}
 
 
 def main():

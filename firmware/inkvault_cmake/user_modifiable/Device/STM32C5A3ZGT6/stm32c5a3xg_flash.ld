@@ -143,6 +143,7 @@ SECTIONS
     __kdata_start__ = .;
     *app/vault/vault.c.obj(.data .data.*)
     *app/vault/entries.c.obj(.data .data.*)
+    *app/vault/pwcheck.c.obj(.data .data.*)
     *app/vault/vlog.c.obj(.data .data.*)
     *app/vault/audit.c.obj(.data .data.*)
     *app/storage/nvm.c.obj(.data .data.*)
@@ -200,6 +201,7 @@ SECTIONS
     __kbss_start__ = .;
     *app/vault/vault.c.obj(.bss .bss.* COMMON)
     *app/vault/entries.c.obj(.bss .bss.* COMMON)
+    *app/vault/pwcheck.c.obj(.bss .bss.* COMMON)
     *app/vault/vlog.c.obj(.bss .bss.* COMMON)
     *app/vault/audit.c.obj(.bss .bss.* COMMON)
     *app/storage/nvm.c.obj(.bss .bss.* COMMON)

@@ -65,6 +65,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/storage/crc32.c
   app/storage/nvm.c
   app/vault/entries.c
+  app/vault/pwcheck.c
+  app/vault/pwscan.c
   app/vault/vault.c
   app/vault/vlog.c
   app/vault/audit.c
@@ -75,6 +77,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_gen.c
   app/ui/ui_history.c
   app/ui/ui_pairs.c
+  app/ui/ui_pwcheck.c
   app/ui/ui_link.c
   app/ui/ui_words.c
   app/ui/ui_backup.c

@@ -27,6 +27,8 @@
 #include "main.h"
 #include "mx_icache.h"
 #include "nvm.h"
+#include "pwscan.h"
+#include "pwcheck.h"
 #include "ramdisk.h"
 #include "rtc_clock.h"
 #include "base32.h"
@@ -140,6 +142,33 @@ void cmd_nvm(int argc, char **argv)
                  (unsigned long)n.units_written, (unsigned long)n.ecc_corrected, (unsigned long)n.ecc_errors);
 }
 
+/* `vault check`: weak and reused passwords, by title (the passwords stay in the kernel). */
+static void vault_check(void)
+{
+  static pwscan_t r;
+  uint32_t t0 = HAL_GetTick();
+  if (!pwscan_run(&r)) {
+    console_puts("vault check: vault locked\n");
+    return;
+  }
+  console_printf("vault check: %u passwords, %u reused (%u groups), %u weak (%lu ms)\n", r.checked, r.reused,
+                 r.groups, r.weak, (unsigned long)(HAL_GetTick() - t0));
+  for (uint16_t i = 0; i < r.n; i++) {
+    char t[40], why[48];
+    uint16_t lt = 0;
+    if (entry_field(r.row[i].id, FIELD_TITLE, t, sizeof(t) - 1u, &lt) != VLOG_OK) lt = 0;
+    t[lt] = '\0';
+    pwscan_reasons(r.row[i].flags, why, sizeof(why));
+    if (r.row[i].group) {
+      console_printf("  #%-3u same %c  %-24s %s\n", r.row[i].id, r.row[i].group <= 26u ? 'A' + r.row[i].group - 1 : '*',
+                     t, why);
+    } else {
+      console_printf("  #%-3u weak    %-24s %s\n", r.row[i].id, t, why);
+    }
+  }
+  if (r.reused + r.weak > r.n) console_printf("  (%u rows shown)\n", r.n);
+}
+
 /* Development console for the vault; the real UI enters the PIN with the
  * Grid PIN screen. The console line is wiped after each command. */
 void cmd_vault(int argc, char **argv)
@@ -159,8 +188,11 @@ void cmd_vault(int argc, char **argv)
     r = vault_change_pin(argv[2]);
   } else if (strcmp(sub, "wipe") == 0 && argc > 2 && strcmp(argv[2], "yes") == 0) {
     r = vault_wipe();
+  } else if (strcmp(sub, "check") == 0) {
+    vault_check();
+    return;
   } else if (argc > 1) {
-    console_puts("usage: vault [create <PIN> | unlock <PIN> | lock | pin <NEW> | wipe yes]  (PIN = 6 hex)\n");
+    console_puts("usage: vault [create <PIN> | unlock <PIN> | lock | pin <NEW> | wipe yes | check]  (PIN = 6 hex)\n");
     return;
   } else {
     did = false;

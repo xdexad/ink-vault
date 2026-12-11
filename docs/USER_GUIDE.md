@@ -182,7 +182,9 @@ On the right a row may carry an **expiry marker**: `12d` when the entry expires 
 `!5d`, `!5h` or `!` when it expires within 7 days or has expired. Markers need a set clock. With host info on
 and the app connected, the status bar shows the computer's load (`c24 r67`) instead of the entry count.
 
-Keys: **B1 / B2** move (hold to scroll), **OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu.
+Keys: **B1 / B2** move (hold to scroll; after about two seconds of holding the list moves a page at a time),
+**OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu. The list holds every entry of the vault (up to
+446).
 
 ### 8.2 Entry screen and manual typing
 
@@ -237,6 +239,7 @@ two seconds.
 | 2FA codes | the 2FA screen (8.3) |
 | backup words | set up the six backup words (8.6) |
 | history | the fill history (8.7) |
+| password check | weak and reused passwords (8.9a) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
 | tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
 | settings | device settings (8.10) |
@@ -299,6 +302,24 @@ pairing date. A paired computer reopens the encrypted link after every unlock wi
 
 **Hold FORGET** (B4) forgets **all** of them and ends the current encrypted session; each computer then needs
 the six-digit code again. **BACK** (B3) returns to the menu.
+
+### 8.9a Password check
+
+Menu **password check** looks at every password in the vault and lists the entries to fix:
+
+- **reused**: the same password in two or more entries; rows with the same letter (`=A`, `=B`, …) share one
+  password;
+- **weak** (`!`): under 8 characters, one character type only (only digits, only lower-case letters, …) and
+  shorter than 16, a well-known password (also with up to four digits after it, like `password123`), or a
+  password that contains the entry's user name.
+
+Reused rows come first, grouped, then the weak ones (up to 96 rows). Below the list the selected row says why.
+**B1 / B2** move, **OPEN** (B4) shows the entry, **BACK** (B3) returns to the menu. Change a password on the
+site first, then in the vault (desktop app, or a change-password fill on `NEWPW=ON` builds, section 9).
+
+The comparison runs in the privileged part of the firmware: the screen code receives only entry numbers and
+flags, never a password. Equal passwords are found with a keyed tag (a random key made at the first check after
+each start) and then compared exactly. The console has the same check as `vault check` (titles and reasons only).
 
 ### 8.10 Settings
 

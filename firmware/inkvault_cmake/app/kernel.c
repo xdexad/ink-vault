@@ -42,6 +42,7 @@
 #include "otp.h"
 #include "otp_entry.h"
 #include "power.h"
+#include "pwcheck.h"
 #include "pvd.h"
 #include "rtc_clock.h"
 #include "tamp.h"
@@ -93,6 +94,7 @@ enum {
   CK_TAMP_REC,              /* NULL or the kernel's own tamper record */
   CK_ARGV,                  /* argc, argv strings */
   CK_PRINTF,                /* slot 1: console_printf */
+  CK_ENTRY_PAIR,            /* slots 0 and 1: entry ids (pwcheck_same) */
 };
 
 #define KCHK_MAX 6u
@@ -248,6 +250,8 @@ static bool custom_check(uint16_t ck, const uint32_t *a)
     }
     case CK_PRINTF:
       return a[1] == (uint32_t)(uintptr_t)console_printf;
+    case CK_ENTRY_PAIR:
+      return entry_id_ok(a[0]) && entry_id_ok(a[1]);
     default:
       return false;
   }

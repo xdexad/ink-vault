@@ -184,7 +184,7 @@ static const console_cmd_t commands[] = {
   { "kbd",   "[delay|gap|settle <ms>|abort] keyboard typing",   cmd_kbd },
   { "rng",   "[n] n random bytes (hex, test only)",            cmd_rng },
   { "icache","[on|off] instruction cache (debug)",            cmd_icache },
-  { "vault", "[create|unlock <PIN>|lock|pin <NEW>|wipe yes]",   cmd_vault },
+  { "vault", "[create|unlock <PIN>|lock|pin <NEW>|wipe yes|check]", cmd_vault },
   { "totp",  "[list|add <title> <base32> ...|test] TOTP codes", cmd_totp },
   { "entry", "[list|add|show|type|del|stats|gc|stress] entries", cmd_entry },
   { "audit", "[n] newest audit records (no secrets)",       cmd_audit },

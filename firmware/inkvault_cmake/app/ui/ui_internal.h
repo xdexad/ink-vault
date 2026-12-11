@@ -34,6 +34,7 @@ typedef enum {
   UI_QR,                   /* QR code of public data (ui_qr.c) */
   UI_GAME,                 /* falling-blocks game (app/games/tetris.c, INKVAULT_GAMES) */
   UI_PAIRS,                /* paired computers (ui_pairs.c, INKVAULT_SECURE_LINK) */
+  UI_PWCHECK,              /* weak and reused passwords (ui_pwcheck.c) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -138,6 +139,9 @@ void ui_backup_wipe(void);                  /* lock: forget the words */
 void ui_pairs_open(void);
 void ui_pairs_render(bool full);
 void ui_pairs_event(const button_evt_t *e);
+void ui_pwcheck_open(void);
+void ui_pwcheck_render(bool full);
+void ui_pwcheck_event(const button_evt_t *e);
 const char *ui_pairs_count_str(void);      /* "none" or the number, for the menu */
 void ui_history_open(void);
 void ui_history_render(bool full);

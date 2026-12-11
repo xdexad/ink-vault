@@ -18,7 +18,7 @@
 #include "vault.h"
 #include "vlog.h"
 
-#define MAX_LIST    128u
+#define MAX_LIST    (VLOG_ID_ENTRY_END - 1u)   /* every entry the vault can hold (ids 1..446) */
 #define TITLE_LEN   20u
 #define ROW_PITCH   15
 #define LIST_ROWS   15
@@ -101,16 +101,18 @@ static void build(void)
     char *t = v.title[v.count];
     char url[48];
     uint8_t ex[4];
-    entry_want_t w[3] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
-                          { FIELD_EXPIRES, ex, sizeof(ex), 0, false } };   /* one decryption for all three */
-    if (entry_fields(id, w, 3) != VLOG_OK || w[0].len == 0u) {
+    entry_want_t w[4] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
+                          { FIELD_EXPIRES, ex, sizeof(ex), 0, false },
+                          { FIELD_TOTP_SECRET, NULL, 0, 0, false } };     /* one decryption for all four */
+    vlog_result_t fr = entry_fields(id, w, 4);
+    if (fr != VLOG_OK || w[0].len == 0u) {
       snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
     } else {
       t[w[0].len] = '\0';
     }
     v.ids[v.count] = id;
     v.type[v.count] = type;
-    v.totp[v.count] = otp_entry_has_totp(id, NULL);
+    v.totp[v.count] = fr == VLOG_OK && w[3].len != 0u;     /* the secret itself is never read here */
     v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(url, w[1].len) : (uint8_t)BADGE_NONE;
     uint32_t e = w[2].len == 4u ? (uint32_t)ex[0] | (uint32_t)ex[1] << 8 | (uint32_t)ex[2] << 16 | (uint32_t)ex[3] << 24 : 0u;
     v.exp[v.count] = (e >= ENTRY_EXPIRES_MIN && e <= ENTRY_EXPIRES_MAX) ? e : 0u;   /* as entry_expires() */
@@ -728,9 +730,14 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
     return;
   }
   switch (s) {
-    case UI_LIST:
-      if (step && e->button == 1) move_sel(-1);
-      if (step && e->button == 2) move_sel(+1);
+    case UI_LIST: {
+      /* holding B1 / B2: one row per repeat, a page per repeat after 2 s (446 entries) */
+      static uint8_t reps;
+      if (e->type == BTN_EVT_DOWN) reps = 0;
+      if (e->type == BTN_EVT_REPEAT && reps < 255u) reps++;
+      int d = (e->type == BTN_EVT_REPEAT && reps > 8u) ? LIST_ROWS : 1;
+      if (step && e->button == 1) move_sel(-d);
+      if (step && e->button == 2) move_sel(+d);
       if (shortp && e->button == 3) ui_menu_open();
       if (shortp && e->button == 4 && v.count) {
         v.cur = v.sel;
@@ -743,6 +750,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         }
       }
       break;
+    }
 
     case UI_ENTRY:
       if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */

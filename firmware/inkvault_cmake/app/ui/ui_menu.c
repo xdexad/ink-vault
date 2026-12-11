@@ -24,6 +24,7 @@ static const item_t items[] = {
   { "2FA codes",  NULL,   open_totp },
   { "backup words", NULL, ui_backup_open },
   { "history",    NULL,   ui_history_open },
+  { "password check", NULL, ui_pwcheck_open },
 #if INKVAULT_SECURE_LINK
   { "computers",  NULL,   ui_pairs_open },          /* value: count, filled in when drawn */
 #endif

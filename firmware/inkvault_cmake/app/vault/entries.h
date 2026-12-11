@@ -82,7 +82,8 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
  * (truncated to max bytes, not NUL-terminated; title may be NULL). */
 vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen);
 /* Several fields with one decryption: for each want, len = field length (0 if absent; a field longer
- * than max gives 0, or its first max bytes with cut set). */
+ * than max gives 0, or its first max bytes with cut set). out NULL with max 0 is a presence probe:
+ * len 1 when the field exists, nothing is copied (the list's 2FA mark without reading the secret). */
 typedef struct {
   uint8_t tag;
   void *out;

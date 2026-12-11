@@ -52,6 +52,8 @@ KAPI(23, audit_last,                0)
 KAPI(24, audit_raw,                 3, K_WL(1, 2, 0))
 KAPI(25, otp_entry_has_totp,        2, K_CUST(CK_ENTRY_ID), K_WO(1, sizeof(otp_entry_info_t)))
 KAPI(26, otp_entry_code,            6, K_CUST(CK_ENTRY_ID), K_W(4, 4), K_WO(5, sizeof(otp_entry_info_t)))
+KAPI(173, pwcheck_entry,            2, K_CUST(CK_ENTRY_ID), K_W(1, sizeof(pwcheck_info_t)))
+KAPI(174, pwcheck_same,             2, K_CUST(CK_ENTRY_PAIR))
 
 /* crypto engines */
 KAPI(27, crypto_random,             2, K_WL(0, 1, 0))
