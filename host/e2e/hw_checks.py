@@ -105,6 +105,15 @@ def lock(uart):
     uart.cmd("ui lock", 1.0)
 
 
+def ensure_unlocked(uart, timeout=45.0):
+    """Wait out the boot screen (a FULL refresh takes ~21 s), then unlock if the vault is locked."""
+    t0 = time.time()
+    while ui_screen(uart) in ("boot", "?") and time.time() - t0 < timeout:
+        time.sleep(1.0)
+    if ui_screen(uart) in ("lock", "pin", "sleep", "idle"):
+        unlock(uart)
+
+
 def unlock(uart):
     pin = os.environ.get("IV_PIN")
     if not pin:
@@ -739,9 +748,155 @@ def check_pwcheck(uart):
     return 1 if bad else 0
 
 
+def _fw_state(uart):
+    import re
+    out = uart.cmd("firewall state", 0.8)
+    m = re.search(r"firewall: (\w+), score (\d+), wave (\d+), lives (\d+), enemies (\d+), cannon (\d+), step (\d+)", out)
+    if not m:
+        return None, out
+    keys = ("state", "score", "wave", "lives", "enemies", "cannon", "step")
+    st = {k: (v if k == "state" else int(v)) for k, v in zip(keys, m.groups())}
+    st["paused"] = "PAUSED" in out
+    st["grid"] = [ln.strip()[1:-1] for ln in out.splitlines() if ln.strip().startswith("|")]
+    return st, out
+
+
+def check_games(uart):
+    """Games build (GAMES=ON): firewall moves, fires, steps on its own, pauses, quits with B2+B3, ends on a
+    lock; the falling-blocks game starts and quits. Skipped on a build without games."""
+    if "unknown" in uart.cmd("firewall state", 0.8).lower():
+        print("games: not in this build (GAMES=OFF) - skipped")
+        return 0
+    ensure_unlocked(uart)
+    bad = []
+    if ui_screen(uart) not in ("list", "menu"):
+        uart.cmd("press 3", 1.5)                       # most screens: B3 goes back towards the list
+    uart.cmd("firewall start", 2.0)
+    st, raw = _fw_state(uart)
+    if not st or st["state"] != "running":
+        print("firewall did not start:", raw[-300:])
+        return 1
+    print("start      ", {k: st[k] for k in ("score", "wave", "lives", "enemies", "cannon", "step")})
+    if st["enemies"] != 24 or st["lives"] != 3 or len(st["grid"]) != 24:
+        bad.append("start state %s" % {k: st[k] for k in ("enemies", "lives")})
+    c0 = st["cannon"]
+    uart.cmd("press 2", 1.3)
+    uart.cmd("press 2", 1.3)
+    st, _ = _fw_state(uart)
+    if st["cannon"] != c0 - 2:
+        bad.append("LEFT twice: cannon %d -> %d" % (c0, st["cannon"]))
+    uart.cmd("press 3", 1.3)
+    st, _ = _fw_state(uart)
+    if st["cannon"] != c0 - 1:
+        bad.append("RIGHT: cannon %d" % st["cannon"])
+    # fire from a column without a wall brick and watch the shot or a hit
+    while st["cannon"] > 0:
+        uart.cmd("press 2", 1.1)
+        st, _ = _fw_state(uart)
+    s0 = st["step"]
+    uart.cmd("press 4", 0.3)
+    st, _ = _fw_state(uart)
+    shot = any(row[0] == "|" for row in st["grid"]) or st["step"] > s0
+    if not shot:
+        bad.append("FIRE: no shot in column 0")
+    time.sleep(4.0)
+    st2, _ = _fw_state(uart)
+    if st2["step"] <= st["step"]:
+        bad.append("the game does not step on its own (%d -> %d)" % (st["step"], st2["step"]))
+    uart.cmd("press 1", 2.0)                           # pause
+    p1, _ = _fw_state(uart)
+    time.sleep(3.0)
+    p2, _ = _fw_state(uart)
+    if not p1["paused"] or p2["step"] != p1["step"]:
+        bad.append("PAUSE: paused %s, steps %d -> %d" % (p1["paused"], p1["step"], p2["step"]))
+    uart.cmd("press 1", 1.5)
+    uart.cmd("chord 2 3", 2.0)                         # quit
+    st, _ = _fw_state(uart)
+    scr = ui_screen(uart)
+    if st["state"] != "off" or scr != "menu":
+        bad.append("B2+B3: game %s, screen %s" % (st["state"], scr))
+    # a lock ends a running game
+    uart.cmd("firewall start", 2.0)
+    lock(uart)
+    time.sleep(1.5)
+    st, _ = _fw_state(uart)
+    if st["state"] != "off" or ui_screen(uart) != "lock":
+        bad.append("lock during the game: game %s, screen %s" % (st["state"], ui_screen(uart)))
+    unlock(uart)
+    out = uart.cmd("tetris start", 2.0) + uart.cmd("tetris state", 0.8)
+    if "tetris: running" not in out:
+        bad.append("tetris did not start")
+    out = uart.cmd("tetris quit", 1.5)
+    if "tetris: off" not in out or ui_screen(uart) != "menu":
+        bad.append("tetris quit")
+    for b in bad:
+        print("FAIL", b)
+    print("games:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def _ui_list(uart):
+    import re
+    out = uart.cmd("ui list", 1.5)
+    head = re.search(r"ui list: (\d+) entries, order (\S+), selected row (\d+)", out)
+    rows = [(int(m.group(1)), m.group(2)) for m in re.finditer(r"^\s+\d+ #(\d+)\s+(.*?)\s*$", out, re.M)]
+    return head, rows
+
+
+def check_order(uart):
+    """List order setting: `ui order az` sorts the list A-Z (case ignored, equal titles by id), the
+    selection stays on its entry, hold B3 jumps to the next initial; `ui order added` restores the
+    stored order. Leaves the setting as it found it."""
+    ensure_unlocked(uart)
+    head, rows = _ui_list(uart)
+    if not head:
+        print("ui list failed (old firmware?)")
+        return 1
+    before = head.group(2)
+    bad = []
+    uart.cmd("ui order added", 1.0)
+    _, added = _ui_list(uart)
+    if [i for i, _ in added] != sorted(i for i, _ in added):
+        bad.append("added order is not by entry number")
+    uart.cmd("ui open %d" % added[len(added) // 2][0], 1.5)
+    uart.cmd("press 1", 1.5)                           # BACK to the list, that entry selected
+    _, _ = _ui_list(uart)
+    sel_id = added[len(added) // 2][0]
+    uart.cmd("ui order az", 1.5)
+    head, az = _ui_list(uart)
+    key = [(t.lower(), i) for i, t in az]
+    if key != sorted(key):
+        bad.append("A-Z order wrong: %s" % [t for _, t in az][:8])
+    if sorted(az) != sorted(added):
+        bad.append("A-Z list does not hold the same entries")
+    sel_row = int(head.group(3)) - 1
+    if az[sel_row][0] != sel_id:
+        bad.append("selection did not follow entry #%d (row %d is #%d)" % (sel_id, sel_row + 1, az[sel_row][0]))
+    # letter jump: hold B3 -> first row of the next initial
+    if ui_screen(uart) == "list":
+        cur = az[sel_row][1][:1].lower()
+        initials = sorted({t[:1].lower() for _, t in az})
+        nxt = next((c for c in initials if c > cur), initials[0])
+        uart.cmd("long 3", 2.0)
+        head2, _ = _ui_list(uart)
+        row = int(head2.group(3)) - 1
+        want = next(i for i, (_, t) in enumerate(az) if t[:1].lower() == nxt)
+        if row != want:
+            bad.append("hold B3 went to row %d (%r), expected row %d (%r)" % (row + 1, az[row][1], want + 1, az[want][1]))
+    else:
+        bad.append("not on the list after BACK (screen %s)" % ui_screen(uart))
+    print("A-Z:", ", ".join(t for _, t in az[:6]), "...")
+    uart.cmd("ui order %s" % ("az" if before == "A-Z" else "added"), 1.0)
+    for b in bad:
+        print("FAIL", b)
+    print("list order:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
-          "put": check_put, "import": check_import, "pwcheck": check_pwcheck}
+          "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
+          "order": check_order}
 
 
 def main():

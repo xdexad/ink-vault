@@ -58,6 +58,7 @@
 #include "pwgen.h"
 #include "wordlist.h"
 #if INKVAULT_GAMES
+#include "firewall.h"
 #include "tetris.h"
 #endif
 #include "usb.h"
@@ -159,6 +160,7 @@ static const console_cmd_t commands[] = {
 #endif
 #if INKVAULT_GAMES
   { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
+  { "firewall", "[start|state|quit] shooter game (menu)", firewall_cmd },
 #endif
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },

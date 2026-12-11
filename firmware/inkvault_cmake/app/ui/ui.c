@@ -23,7 +23,7 @@
 #include "version.h"
 #include "vlog.h"
 #if INKVAULT_GAMES
-#include "tetris.h"
+#include "games.h"
 #endif
 
 #define BOOT_SHOW_MS       3000u
@@ -585,7 +585,7 @@ static void ui_render_screen(bool full)
     case UI_IDLE:    render_idle(full);   break;
     case UI_QR:      ui_qr_render(full);  break;
 #if INKVAULT_GAMES
-    case UI_GAME:    tetris_render(full); break;
+    case UI_GAME:    games_render(full); break;
 #endif
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
@@ -624,7 +624,7 @@ static void lock_all(bool commit_settings)
   hs.have = false;
   ui_qr_wipe();
 #if INKVAULT_GAMES
-  tetris_stop();
+  games_stop();
 #endif
   if (commit_settings) ui_settings_commit(true);  /* pending changes from the settings screen */
   vault_lock();
@@ -701,7 +701,7 @@ void ui_event(const button_evt_t *e)
       break;
 #if INKVAULT_GAMES
     case UI_GAME:
-      tetris_event(e);
+      games_event(e);
       break;
 #endif
     case UI_IDLE:                              /* any key continues; B3 locks */
@@ -918,7 +918,7 @@ void ui_tick(void)
   host_idle_tick(now);
   ui_qr_tick();
 #if INKVAULT_GAMES
-  tetris_tick();
+  games_tick();
 #endif
   static bool was_unlocked;
   bool unlocked = (vault_state() == VAULT_UNLOCKED);

@@ -7,6 +7,7 @@
 #include "vault.h"
 #include "version.h"
 #if INKVAULT_GAMES
+#include "firewall.h"
 #include "tetris.h"
 #endif
 
@@ -30,6 +31,7 @@ static const item_t items[] = {
 #endif
 #if INKVAULT_GAMES
   { "tetris",     NULL,   tetris_open },
+  { "firewall",   NULL,   firewall_open },
 #endif
   { "settings",   NULL,   ui_settings_open },
   { "about",      "v" FW_VERSION_SHORT, open_about },

@@ -769,6 +769,53 @@ static void move_sel(int d)
   ui_redraw();
 }
 
+/* Initial of a row for the letter jump: ASCII letters folded to lower case. */
+static unsigned initial(uint16_t i)
+{
+  unsigned c = (unsigned char)v.title[i][0];
+  return (c >= 'A' && c <= 'Z') ? c + 32u : c;
+}
+
+/* Hold B3 on the list: to the first row whose initial is the next one in A-Z order after the selected
+ * row's (wrapping to the smallest). In A-Z order that is the next letter group. */
+static void jump_letter(void)
+{
+  if (v.count < 2u) return;
+  unsigned c0 = initial(v.sel), next = 0x100u, lowest = 0x100u;
+  for (uint16_t i = 0; i < v.count; i++) {
+    unsigned c = initial(i);
+    if (c < lowest) lowest = c;
+    if (c > c0 && c < next) next = c;
+  }
+  if (next == 0x100u) next = lowest;
+  for (uint16_t i = 0; i < v.count; i++) {
+    if (initial(i) == next) {
+      v.sel = i;
+      if (v.sel < v.top || v.sel >= v.top + LIST_ROWS) v.top = v.sel;   /* the group starts at the top */
+      ui_redraw();
+      return;
+    }
+  }
+}
+
+uint16_t ui_vault_list(uint16_t *ids, uint16_t max)
+{
+  ensure_cache();
+  uint16_t n = v.count < max ? v.count : max;
+  for (uint16_t i = 0; i < n; i++) ids[i] = v.ids[i];
+  return v.count;
+}
+
+const char *ui_vault_list_title(uint16_t i)
+{
+  return i < v.count ? v.title[i] : "";
+}
+
+uint16_t ui_vault_list_sel(void)
+{
+  return v.sel;
+}
+
 static ui_screen_t entry_back(void)
 {
   return v.entry_back == UI_PWCHECK ? UI_PWCHECK : UI_LIST;
@@ -792,6 +839,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
       if (step && e->button == 1) move_sel(-d);
       if (step && e->button == 2) move_sel(+d);
       if (shortp && e->button == 3) ui_menu_open();
+      if (e->type == BTN_EVT_LONG && e->button == 3) jump_letter();   /* hold MENU: next initial */
       if (shortp && e->button == 4 && v.count) {
         v.cur = v.sel;
         v.reveal = false;

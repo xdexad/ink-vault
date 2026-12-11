@@ -588,6 +588,15 @@ void cmd_ui(int argc, char **argv)
     if (!ui_set_full_refresh(m)) console_puts("ui full rare|normal|off\n");
   }
   else if (strcmp(sub, "lock") == 0) ui_lock();
+  else if (strcmp(sub, "list") == 0) {                  /* the entry list in its on-screen order */
+    if (vault_state() != VAULT_UNLOCKED) { console_puts("vault is locked\n"); return; }
+    static uint16_t ids[64];
+    uint16_t n = ui_vault_list(ids, 64), shown = n < 64u ? n : 64u, sel = ui_vault_list_sel();
+    console_printf("ui list: %u entries, order %s, selected row %u\n", n, ui_sort_az() ? "A-Z" : "added", sel + 1u);
+    for (uint16_t i = 0; i < shown; i++) console_printf("  %3u #%-3u %s\n", i + 1u, ids[i], ui_vault_list_title(i));
+    if (n > shown) console_printf("  ... %u more\n", n - shown);
+    return;
+  }
   else if (strcmp(sub, "draw") == 0) { ui_print_draw_times(); return; }
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
@@ -610,7 +619,7 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | order az|added | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | order az|added | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "

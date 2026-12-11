@@ -32,7 +32,7 @@ typedef enum {
   UI_HISTORY,              /* audit log of fills (ui_history.c) */
   UI_IDLE,                 /* neutral screen after the idle timeout (vault still unlocked) */
   UI_QR,                   /* QR code of public data (ui_qr.c) */
-  UI_GAME,                 /* falling-blocks game (app/games/tetris.c, INKVAULT_GAMES) */
+  UI_GAME,                 /* games (app/games/: tetris.c, firewall.c; INKVAULT_GAMES) */
   UI_PAIRS,                /* paired computers (ui_pairs.c, INKVAULT_SECURE_LINK) */
   UI_PWCHECK,              /* weak and reused passwords (ui_pwcheck.c) */
   UI_SCREEN_COUNT,

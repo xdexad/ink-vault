@@ -183,8 +183,10 @@ On the right a row may carry an **expiry marker**: `12d` when the entry expires 
 and the app connected, the status bar shows the computer's load (`c24 r67`) instead of the entry count.
 
 Keys: **B1 / B2** move (hold to scroll; after about two seconds of holding the list moves a page at a time),
-**OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu. The list holds every entry of the vault (up to
-446), in the order the entries were added, or A-Z by title with the setting **list order** (section 8.10).
+**OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu; **holding MENU** jumps to the next initial letter
+(in A-Z order the next letter group, after the last one back to the first). The list holds every entry of the
+vault (up to 446), in the order the entries were added, or A-Z by title with the setting **list order** (section
+8.10). Console: `ui list` prints the list in its on-screen order.
 
 ### 8.2 Entry screen and manual typing
 
@@ -242,9 +244,24 @@ two seconds.
 | password check | weak and reused passwords (8.9a) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
 | tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
+| firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
 | about | name, firmware version, project link, thanks and licences; in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
+
+### 8.4a firewall (game, `GAMES=ON`)
+
+Malware marches sideways in four rows of six and steps down at every edge: worms (30 points), hooks (20) and
+bugs (10). Your cannon on the bottom row moves with **LEFT** (B2) / **RIGHT** (B3) (hold to repeat) and fires with
+**FIRE** (B4); one shot is in the air at a time. Four firewall walls take two hits per brick, from either side.
+The malware drops bugs: a bug that reaches the cannon costs a life (three to start). Shoot a packet crossing the
+top row for 50-150 points. A cleared wave gives 100 points and a life (up to five); the next wave starts lower and
+moves faster. The game is over when the lives run out or the malware reaches the cannon row.
+
+**PAUSE** (B1) stops and continues; **B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). The game
+moves one step every 0.6-1.0 s, about as fast as the e-paper refreshes. Like the other game it stores nothing
+(the best score lasts until the next restart), and a lock, the idle screen or a request from the computer ends
+it. Console: `firewall [start|state|quit]` (`state` prints the field).
 
 ### 8.5 Generator (`gen --trng`)
 

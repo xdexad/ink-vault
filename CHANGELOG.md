@@ -8,6 +8,13 @@
   (case ignored; equal titles in the order they were added) instead of the order the entries were added. The
   selection stays on its entry when the order changes. Stored in the free bit 7 of the second settings byte,
   so a vault made with 0.14 opens with the order it had. The settings screen now scrolls (13 rows).
+- **Letter jump**: holding MENU (B3) on the entry list jumps to the next initial letter. Console `ui list` prints
+  the list in its on-screen order.
+- **firewall**, a second game (`GAMES=ON`): a cannon at the bottom fires at malware marching down in rows, behind
+  four firewall walls. Logic host-tested (a scripted player clears the first wave in every one of 200 games);
+  console `firewall [start|state|quit]`. Both games share one screen through a small dispatcher.
+- Hardware checks `hw_checks.py games` (moves, fire, steps, pause, quit, lock) and `order` (A-Z, selection,
+  letter jump) on the board.
 
 ## 0.14.0 — 2026-12-11
 

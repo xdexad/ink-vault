@@ -37,6 +37,9 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/vault" -I"$APP/crypto" \
   "$HERE/test_pwcheck.c" "$APP/vault/pwcheck.c" "$APP/vault/pwscan.c" -o "$OUT/test_pwcheck"
 "$OUT/test_pwcheck"
 "$OUT/test_tetris"
+gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
+  "$HERE/test_firewall.c" "$APP/games/firewall_logic.c" -o "$OUT/test_firewall"
+"$OUT/test_firewall"
 # smart-card mode (CCID + PIV): needs libssl-dev for the test platform's crypto
 if [ -f /usr/include/openssl/ec.h ]; then "$HERE/run_ccid.sh"; else echo "test_ccid: skipped (no libssl-dev)"; fi
 # Device state: PIN counter / wipe, USB drive gate, HOTP/TOTP, manual typing

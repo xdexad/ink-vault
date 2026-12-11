@@ -42,6 +42,11 @@ void ui_set_host_info(bool on);           /* host status on the idle screen */
 bool ui_host_info(void);
 void ui_set_sort_az(bool on);             /* entry list in A-Z title order */
 bool ui_sort_az(void);
+/* Entry list in the on-screen order (console `ui list`): ids of the first `max` rows, total returned;
+ * the title of row i (shown on the screen anyway, never a secret) and the selected row. */
+uint16_t ui_vault_list(uint16_t *ids, uint16_t max);
+const char *ui_vault_list_title(uint16_t i);
+uint16_t ui_vault_list_sel(void);
 void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code);   /* from HOST_STATUS (0 = no code) */
 bool ui_show_qr(uint16_t id);             /* the entry's site URL as a QR code (console test) */
 bool ui_host_numbers(uint8_t *cpu, uint8_t *ram);   /* fresh host CPU / RAM for the list status bar */

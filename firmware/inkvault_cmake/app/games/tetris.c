@@ -7,6 +7,7 @@
 #include "console.h"
 #include "crypto.h"
 #include "display.h"
+#include "games.h"
 #include "main.h"
 #include "tetris_logic.h"
 #include "ui.h"
@@ -39,6 +40,7 @@ void tetris_open(void)
 {
   if (vault_state() != VAULT_UNLOCKED) return;
   new_game();
+  games_set(GAME_TETRIS);
   ui_go(UI_GAME, false);
 }
 
