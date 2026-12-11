@@ -43,6 +43,10 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
   "$HERE/test_defrag.c" "$APP/games/defrag_logic.c" -o "$OUT/test_defrag"
 "$OUT/test_defrag"
+# -O2: the scripted player searches the grid three times per step
+gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$APP/games" \
+  "$HERE/test_worm.c" "$APP/games/worm_logic.c" -o "$OUT/test_worm"
+"$OUT/test_worm"
 # smart-card mode (CCID + PIV): needs libssl-dev for the test platform's crypto
 if [ -f /usr/include/openssl/ec.h ]; then "$HERE/run_ccid.sh"; else echo "test_ccid: skipped (no libssl-dev)"; fi
 # Device state: PIN counter / wipe, USB drive gate, HOTP/TOTP, manual typing

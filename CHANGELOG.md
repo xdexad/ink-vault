@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **worm**, a fourth game (`GAMES=ON`): a worm crawls through memory, eats data packets and grows; it dies on the
+  edge, on itself or on a firewall cell (one more per level). B2 / B3 turn left / right relative to the heading.
+  Logic host-tested (a scripted player reaches length 20 in every one of 100 games); console
+  `worm [start|state|quit]`.
+
 ## 0.15.0 — 2026-12-11
 
 Firmware and desktop app 0.15.0. A vault made with 0.14 opens unchanged; paired computers stay paired.

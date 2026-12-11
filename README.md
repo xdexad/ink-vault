@@ -120,7 +120,7 @@ second to load, then they loop. ↓
 <tr>
 <td align="center"><sub>pinned entries on top<br>(hold BACK on an entry)</sub></td>
 <td align="center"><sub>dark theme,<br>list A-Z or as added</sub></td>
-<td align="center"><sub>firewall: a shooter<br>(build option GAMES)</sub></td>
+<td align="center"><sub>firewall: a shooter; also defrag<br>and worm (build option GAMES)</sub></td>
 <td align="center"><sub>how full<br>the vault is</sub></td>
 </tr>
 </table>

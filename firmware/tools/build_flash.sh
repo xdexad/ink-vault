@@ -11,7 +11,7 @@
 #   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
 #   NEWPW=ON tools/build_flash.sh ...  with the change-password flow (default OFF)
 #   CCID=ON tools/build_flash.sh ...   with the USB smart-card reader (CCID + PIV, default OFF)
-#   GAMES=ON tools/build_flash.sh ...  with the games in the main menu (falling blocks, firewall, defrag; default OFF)
+#   GAMES=ON tools/build_flash.sh ...  with the games in the main menu (falling blocks, firewall, defrag, worm; default OFF)
 #   DEMO=1 tools/build_flash.sh ... demo build (no USB debug console, no development commands on
 #                                   the UART console) in build/demo_GCC_NUCLEO-C5A3ZG
 #

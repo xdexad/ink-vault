@@ -255,6 +255,7 @@ two seconds.
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
 | tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
+| worm | a worm crawls through memory and eats packets (8.4b); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
 | about | name, firmware version, project link, thanks, licences and how full the vault is ("24 entries, 3% full"); in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
@@ -272,6 +273,19 @@ moves faster. The game is over when the lives run out or the malware reaches the
 moves one step every 0.6-1.0 s, about as fast as the e-paper refreshes. Like the other game it stores nothing
 (the best score lasts until the next restart), and a lock, the idle screen or a request from the computer ends
 it. Console: `firewall [start|state|quit]` (`state` prints the field).
+
+### 8.4b worm (game, `GAMES=ON`)
+
+A worm crawls through a 16 x 24 grid of memory cells, one cell per step. **LEFT** (B2) and **RIGHT** (B3) turn it
+relative to the way it is heading; a second press before the next step turns it one step later, so two presses
+make a U-turn. Each data packet it eats makes it one cell longer and is worth 10 points times the level. Every five
+packets the level rises: the worm moves a little faster (0.8 s per step down to 0.6 s) and a firewall cell appears
+on the grid. The game is over when the worm hits the edge, its own body (the cell its tail is just leaving is
+fine) or a firewall cell.
+
+**PAUSE** (B1) stops and continues; **B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). Like
+the other games it stores nothing (the best score lasts until the next restart), and a lock, the idle screen or
+a request from the computer ends it. Console: `worm [start|state|quit]` (`state` prints the grid).
 
 ### 8.5 Generator (`gen --trng`)
 
