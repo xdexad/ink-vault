@@ -12,7 +12,7 @@ An optional desktop app with a local AI fills in logins and forms for you. The s
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Core: Cortex-M33" src="https://img.shields.io/badge/core-Cortex--M33-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 0.13" src="https://img.shields.io/badge/firmware-0.13-555?style=flat-square">
+  <img alt="Firmware: 0.14" src="https://img.shields.io/badge/firmware-0.14-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
@@ -73,6 +73,10 @@ second to load, then they loop. ↓
 - 🧭 **Fills logins, 2FA, address forms and card details** with one hotkey. The device checks the site
   itself and refuses look-alike hosts.
 - 🖥️ **Manages entries** from the app or a CLI. Every change is confirmed on the device.
+- 📥 **Imports passwords** from Chrome, Edge, Firefox, Safari, Bitwarden or KeePassXC CSV exports with one
+  confirmation on the device for up to 250 new entries ([how](docs/USER_GUIDE.md#10a-importing-passwords-from-a-browser-or-another-password-manager)).
+- 🔍 **Finds weak and reused passwords** on the device itself: the comparison stays in the privileged part of
+  the firmware, the screen shows titles only ([how](docs/USER_GUIDE.md#89a-password-check)).
 - 🪪 **Acts as a smart card for SSH**: a USB smart-card reader with a P-256 key generated on the device
   (build option `CCID=ON`). Every signature waits for a button hold.
 - 🔐 **Encrypted, paired link** to the app: a six-digit code is compared on the e-paper once per computer;
@@ -191,6 +195,7 @@ Connect the display **before** powering the board.
 | [`release/`](release/) | Packaging and the no-sudo installer for the desktop app |
 | [`docs/`](docs/) | Build, install, demo, hardware and security documents |
 | [`media/`](media/) | Photos and e-paper captures |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each version |
 
 ## Documentation
 

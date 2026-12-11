@@ -1,0 +1,62 @@
+# Changelog
+
+## 0.14.0 — 2026-12-11
+
+Firmware and desktop app 0.14.0. A vault made with 0.13 opens unchanged; paired computers stay paired.
+
+### New
+
+- **Password import.** CSV exports of Chrome / Edge / Brave, Firefox, Safari, Bitwarden and KeePassXC are
+  imported from the desktop app (Vault → Import CSV) or the command line
+  (`python3 -m inkvault_agent.link import-csv FILE.csv`). The device asks once, "IMPORT ENTRIES?", for up to
+  250 new entries; changes and deletions are still confirmed one by one. Entries already on the device are
+  skipped, TOTP secrets in otpauth form come along, and the device logs one "import" record. The demo vault
+  loader uses the same single confirmation. Link command `IMPORT` (0x19), see `firmware/LINK_PROTOCOL.md`.
+- **Password check** (menu → password check, console `vault check`): entries that share a password, grouped,
+  and weak passwords (under 8 characters, one character type, well known, or containing the user name). The
+  passwords are compared in the privileged kernel (a keyed tag per password, then an exact comparison); the
+  screen gets entry numbers and flags only.
+- **The entry list shows every entry** the vault holds (446; was the first 128), so large imports stay visible;
+  holding B1 / B2 moves a page at a time after two seconds.
+- **Privilege split.** The main loop (UI, display, USB stack, link protocol, console) runs unprivileged. The
+  vault, crypto engines, flash, keys, clock, tamper and power handling form a small privileged kernel that
+  the application reaches only through 152 numbered, pointer-checked kernel calls (`app/kapi.h`); a build
+  step rejects any other use of kernel code. All 8 MPU regions are used; the USB interrupt is handled in the
+  loop. `mpu` shows the regions, `mpu calls` the most frequent kernel calls, `mpu test …` the faults.
+- **Sandboxed parsers.** Link frames, entry changes (PUT) and smart-card command data are parsed in a 4 KB
+  unprivileged arena that is the only RAM they can reach; the privileged side checks every result again.
+- **Tamper detection** (TAMP): a failing crystal clock, an RTC overflow or a crypto engine fault erases the
+  vault key and the RAM that holds secrets in hardware. **Supply monitor** (PVD): the vault locks when the
+  supply drops.
+- **Fault trap**: any crash wipes all RAM, keeps a short record for the next boot (`fault`) and resets.
+- **Paired computers resume** the encrypted link after every unlock without a new code (link v5); the
+  computers are listed and forgotten on the device (menu → computers).
+- **Restore is one transaction**: a restore cut by a power loss leaves the vault as it was.
+- **RTC calibration** (`time cal`, `firmware/tools/rtc_cal.py`) and wake-up by the RTC (`sleep <s>`).
+- **Boot screen** thanks STMicroelectronics and Elektor.
+
+### Faster
+
+- The entry list is built once per change (was after every log write): the slowest screen dropped from
+  47 ms to 8 ms. A fill request reads each entry once: from 23 ms to 16 ms.
+- The entry list decrypts each entry once (the 2FA mark no longer reads the entry a second time): 274 entries
+  in 89 ms (was 183 ms).
+- Polling of device state runs once per millisecond: about 8 times fewer kernel calls when idle.
+- Drawing code built with `-O2`: the entry list draws in 3.9 ms (was 10.7 ms). Console output is interrupt
+  driven.
+
+### Fixed
+
+- The lock on USB loss could fire on the next pass instead of after its grace period (a start time one
+  millisecond in the future), so a short USB reset could lock the vault.
+
+### Documentation
+
+- User guide (`docs/USER_GUIDE.md`), notes for hardening a final device (`docs/HARDENING.md`), test results
+  (`docs/TEST_RESULTS.md`), bill of materials and block diagram (`docs/HARDWARE.md`), build guide
+  (`docs/BUILD.md`).
+
+## 0.13.0 — 2026-12-07
+
+Form filling with the desktop app and its local AI, smart card (PIV) for SSH, encrypted link (protocol v4),
+identity profiles and payment cards.

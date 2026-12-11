@@ -1,6 +1,6 @@
 # Test results
 
-Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.13.0) with the
+Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.14.0) with the
 WeAct 2.9" black/white/red e-paper module, unless a line says otherwise. Every number here can be
 reproduced with the console command or script named next to it; the board-side suites run from a second
 computer over the ST-LINK (`firmware/tools/remote.sh`).
@@ -15,6 +15,7 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | `firmware/tests/fuzz/run.sh` | COBS decoder, link frame parser (in its sandbox wrapper), entry change (PUT) field checks against an independent walk, host status packets, CCID / PIV messages | no crash, no sanitizer finding |
 | `host/e2e/hw_checks.py usb msc lockcycle enroll usbloss idle secure` | USB re-enumeration, USB drive, lock cycles, pairing, cable pulled during a request, idle lock, encrypted link only | passed (`usb`, `msc`, `secure` repeated on the privilege-split build) |
 | `host/e2e/hw_checks.py put` | entry add / change / delete over the encrypted link: 7 malformed requests refused at once (truncated field, control byte in a password, a field twice, card number failing the checksum, key record, bad generate marker, no title), 3 valid ones confirmed and deleted again | passed, also on the privilege-split build; `gate` (the app gate) too |
+| `host/e2e/hw_checks.py import pwcheck` | import: three synthetic logins with one confirmation, the next new entry asks again, a change under the grant still asks, counts 0 and 251 refused; password check: two equal passwords form one group, `letmein1` is reported as well known, no password reaches the console | ok |
 | build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options; `firmware/tools/check_kapi.py` after each build (application code reaches the kernel only through its kernel calls) | 0 warnings, check passed in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)
@@ -41,6 +42,9 @@ A failed self-test blocks unlocking.
 | drawing a full screen into the frame buffers | 3.9 ms for the entry list (10.7 ms before the drawing code was built with `-O2`); slowest frame over the whole board e2e suite 7.9 ms (47 ms before the list stopped decrypting every entry again after each fill's history record) | `ui draw` (slowest frame per screen), `info` line `draw` |
 | e-paper fast refresh | 0.73 s | boot log `[epd] fast refresh done` |
 | main loop, longest pass | 13.5 ms while the console prints the full help text (3.7 ms before the privilege split: the unprivileged main loop waits for the UART when the 2 KB output ring is full instead of sending itself; 174 ms before console output became interrupt driven); 16 ms over the whole board e2e suite in the fill request, unchanged by the split (23 ms before each entry was decrypted once instead of up to three times for the look-alike and site checks) | `info`, line `loop` (per task); `usb`, line `link` (slowest command) |
+| import of 250 entries (CSV, one confirmation) | 4.8 s from the command to the last entry, encrypted link | `python3 -m inkvault_agent.link import-csv` with 250 synthetic logins |
+| password check | 14 ms for 22 passwords, 132 ms for 269 (two groups of five equal passwords found) | `vault check` |
+| entry list rebuild (after unlock or a change) | 89 ms for 274 entries (183 ms before the 2FA mark came from the same decryption) | `ui open 1` right after `vault unlock`, `info` |
 | link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
 | vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
 | flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
