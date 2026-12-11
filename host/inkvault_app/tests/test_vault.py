@@ -7,7 +7,7 @@ import unittest
 
 from inkvault_app.daemon import App
 from inkvault_app.devicemgr import wait_connected
-from inkvault_app.vault import (T_CARD_EXPIRY, T_CARD_LAST4, T_CARD_NUMBER, T_EXPIRES, T_GENERATE, T_TOTP_SECRET, T_URL, VaultError, parse_otpauth,
+from inkvault_app.vault import (T_PINNED, T_CARD_EXPIRY, T_CARD_LAST4, T_CARD_NUMBER, T_EXPIRES, T_GENERATE, T_TOTP_SECRET, T_URL, VaultError, parse_otpauth,
                                   public_entry, put_request, site_to_url)
 
 SECRET = base64.b32encode(b"0123456789abcdefghij").decode().rstrip("=")
@@ -90,6 +90,15 @@ class InputTests(unittest.TestCase):
         e = public_entry(3, 1, 0, [(1, b"Card"), (T_EXPIRES, (1893456000).to_bytes(4, "little"))])
         self.assertEqual(e["expires"], 1893456000)
         self.assertNotIn("expires", public_entry(3, 1, 0, [(1, b"Card"), (T_EXPIRES, b"\x01\x02")]))   # broken device
+
+    def test_pinned(self):
+        self.assertEqual(dict(put_request({"title": "Bank", "pinned": True})[2])[T_PINNED], b"\x01")
+        self.assertEqual(dict(put_request({"id": 3, "pinned": False})[2])[T_PINNED], b"")      # unpin
+        self.assertNotIn(T_PINNED, dict(put_request({"title": "New", "pinned": False})[2]))
+        with self.assertRaises(VaultError):
+            put_request({"id": 3, "pinned": 1})
+        self.assertIs(public_entry(3, 1, 0, [(1, b"Bank"), (T_PINNED, b"\x01")])["pinned"], True)
+        self.assertNotIn("pinned", public_entry(3, 1, 0, [(1, b"Bank"), (T_PINNED, b"\x02")]))
 
     def test_put_fields(self):
         eid, etype, fields = put_request({"title": "Shop", "user": "me", "site": "shop.localhost",
@@ -199,6 +208,22 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(self.op("put", {"id": shop["id"], "title": "Shop 2"}, press="b1")["state"], "failed")
         self.assertEqual(self.op("put", {"id": shop["id"], "title": "Shop 2"})["state"], "done")
         self.assertIn("Shop 2", self.titles())
+        self.assertEqual(self.op("put", {"id": shop["id"], "pinned": True})["state"], "done")     # pin, then unpin
+        self.assertIs(next(e for e in self.app.ops.entries if e["id"] == shop["id"]).get("pinned"), True)
+        self.assertEqual(self.op("put", {"id": shop["id"], "pinned": False})["state"], "done")
+        self.assertNotIn("pinned", next(e for e in self.app.ops.entries if e["id"] == shop["id"]))
+        secret_note = "door code 4711, never echoed"                 # notes are write-only for the app
+        self.assertEqual(self.op("put", {"id": shop["id"], "note": secret_note})["state"], "done")
+        self.assertIs(next(e for e in self.app.ops.entries if e["id"] == shop["id"])["has_note"], True)
+        r = self.op("put", {"type": "note", "title": "Wifi", "note": "network demo, key on the router"})
+        self.assertEqual(r["state"], "done", r)
+        wifi = next(e for e in self.app.ops.entries if e["title"] == "Wifi")
+        self.assertEqual((wifi["type"], wifi["has_note"]), ("note", True))
+        self.assertEqual(self.op("put", {"id": shop["id"], "remove_note": True})["state"], "done")
+        self.assertIs(next(e for e in self.app.ops.entries if e["id"] == shop["id"])["has_note"], False)
+        self.assertFalse(self.app.ops.start("put", {"type": "note", "title": "Empty"})[0])
+        self.assertFalse(self.app.ops.start("put", {"id": shop["id"], "note": "x" * 161})[0])
+        self.assertNotIn(secret_note, json.dumps(self.app.snapshot()) + json.dumps(self.app.bus.since(0)))
         card = "4111111111111111"                                   # published test number
         demo = next((e for e in self.app.ops.entries if e["type"] == "card"), None)   # demo vault "Test Visa"
         if demo:

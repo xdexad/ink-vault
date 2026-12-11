@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 — 2026-12-11
+
+Firmware and desktop app 0.15.0. A vault made with 0.14 opens unchanged; paired computers stay paired.
 
 ### New
 
 - **List order setting** (settings → list order, console `ui order az|added`): the entry list A-Z by title
   (case ignored; equal titles in the order they were added) instead of the order the entries were added. The
   selection stays on its entry when the order changes. Stored in the free bit 7 of the second settings byte,
-  so a vault made with 0.14 opens with the order it had. The settings screen now scrolls (13 rows).
+  so a vault made with 0.14 opens with the order it had. The settings screen now scrolls (14 rows, 12 shown).
 - **Dark theme** (settings → theme, console `ui theme light|dark`): every screen white on black; red stays red.
   The black/white plane is inverted on its way to the panel, so every screen gets it. Stored in the state
   record's spare byte (0 in older records: light).
@@ -18,8 +20,27 @@
 - **firewall**, a second game (`GAMES=ON`): a cannon at the bottom fires at malware marching down in rows, behind
   four firewall walls. Logic host-tested (a scripted player clears the first wave in every one of 200 games);
   console `firewall [start|state|quit]`. Both games share one screen through a small dispatcher.
+- **Notes on the device**: an entry's note (a note entry, or the note of a login) is shown while SHOW (B2) is
+  held, wrapped to the screen, and cleared on release like the password; before, notes were stored but never
+  shown on the device. The desktop app writes notes (write-only, up to 160 characters) and new "Note" entries; it
+  only learns that a note exists, never its text.
+- **Import**: the secure notes of Bitwarden, Proton Pass and LastPass exports become note entries, and favourites
+  (Bitwarden, 1Password, LastPass) are pinned (firmware 0.15; older firmware gets them unpinned).
+- **Pinned entries**: hold BACK on an entry (or the desktop app's entry editor, or `entry pin <id> on|off`) to keep
+  it at the top of the list in either order; its tag gets a folded corner. New public field tag 14 (any entry type,
+  carried by backups); the app lists pinned entries first. Hardware check `hw_checks.py pin`.
+- **Vault storage on About**: "24 entries, 3% full" (entries a backup would hold; live records against the whole
+  flash store). Console `ui` prints the same line while unlocked.
+- **Hardware-in-the-loop runner** `host/e2e/hil.py`: flashes the dev build, then the board e2e and every hardware
+  check in one go (`--quick`, `--demo`, `--desk`, `--report FILE`), with a PASS / FAIL / SKIP table.
+- firewall: a burst marks the spot of the last hit.
 - Hardware checks `hw_checks.py games` (moves, fire, steps, pause, quit, lock) and `order` (A-Z, selection,
   letter jump) on the board.
+
+### Fixed
+
+- The entry list keeps the selected entry (not just the row number) when the list is refreshed from the console.
+- The CSV import no longer drops secure notes as "not a login".
 
 ## 0.14.0 — 2026-12-11
 

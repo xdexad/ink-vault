@@ -94,7 +94,16 @@ firmware/tests/host/run.sh   # firmware unit tests only
 
 With a board attached: `python3 host/e2e/run.py --backend board` runs the end-to-end cases on the real device
 (it presses the buttons through the console; set the device clock first), and `host/e2e/hw_checks.py usb|msc|lockcycle|gate|secure|put|…` checks
-USB, the drive, locking and pairing (`gate` needs the desktop app's daemon running). The smart-card tests need
+USB, the drive, locking and pairing (`gate` needs the desktop app's daemon running). All of it in one go, with a
+PASS / FAIL table at the end:
+
+```bash
+IV_LOCK_OWNER=<name> IV_PIN=<debug PIN> PI_HOST=local python3 host/e2e/hil.py [--quick] [--demo] [--report hil.md]
+```
+
+`hil.py` flashes the development build (`GAMES=ON`), sets the clock, unlocks with `IV_PIN`, then runs the board
+end-to-end cases and every hardware check; `--demo` also flashes the `DEMO=1` release build, runs its checklist and
+flashes the development build back. It never touches option bytes. The smart-card tests need
 `libssl-dev`; `firmware/tools/ccid_check.sh` checks the card with OpenSC and SSH. Measured results:
 [TEST_RESULTS.md](TEST_RESULTS.md). CI (`.github/workflows/ci.yml`) runs the host tests, a short fuzz run and
 the five firmware builds on every push.

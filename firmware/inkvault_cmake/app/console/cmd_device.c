@@ -596,7 +596,9 @@ void cmd_ui(int argc, char **argv)
     static uint16_t ids[64];
     uint16_t n = ui_vault_list(ids, 64), shown = n < 64u ? n : 64u, sel = ui_vault_list_sel();
     console_printf("ui list: %u entries, order %s, selected row %u\n", n, ui_sort_az() ? "A-Z" : "added", sel + 1u);
-    for (uint16_t i = 0; i < shown; i++) console_printf("  %3u #%-3u %s\n", i + 1u, ids[i], ui_vault_list_title(i));
+    for (uint16_t i = 0; i < shown; i++) {
+      console_printf("  %3u %c #%-3u %s\n", i + 1u, ui_vault_list_pinned(i) ? '*' : ' ', ids[i], ui_vault_list_title(i));
+    }
     if (n > shown) console_printf("  ... %u more\n", n - shown);
     return;
   }
@@ -630,6 +632,11 @@ void cmd_ui(int argc, char **argv)
                  ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
                  ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
                  ui_host_info() ? "on" : "off", ui_sort_az() ? "A-Z" : "added", ui_dark() ? "dark" : "light");
+  if (vault_key()) {
+    char st[24];
+    ui_storage_str(st, sizeof(st));
+    console_printf("storage  %s\n", st);
+  }
   console_printf("settings word %08lX in the vault state record%s\n", (unsigned long)vault_settings(),
                  vault_state() == VAULT_NONE ? " (no vault: defaults, not stored)" : "");
 }

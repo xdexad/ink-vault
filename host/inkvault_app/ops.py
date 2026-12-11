@@ -367,7 +367,7 @@ class Ops:
         out = []
         for eid, etype, flags, title in link.entries(dev):
             item = {"id": eid, "type": _tname(etype), "flags": flags, "title": title,
-                    "password": bool(flags & 1), "totp": None}
+                    "password": bool(flags & 1), "has_note": bool(flags & 16), "totp": None}
             try:
                 g = link.get(dev, eid)
             except LinkError:

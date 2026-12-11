@@ -23,6 +23,7 @@ T_TITLE, T_USER, T_PASSWORD, T_URL, T_NOTES = 1, 2, 3, 4, 5
 T_TOTP_SECRET, T_TOTP_DIGITS, T_TOTP_PERIOD, T_TOTP_ALGO = 7, 8, 9, 10
 T_GENERATE = 0x80
 T_EXPIRES = getattr(wire, "TAG_EXPIRES", 13)    # expiry date: u32 LE unix UTC, public, 4 bytes (as in the firmware)
+T_PINNED = getattr(wire, "TAG_PINNED", 14)      # pinned to the top of the device list: b"\x01", b"" unpins
 EXPIRES_MIN, EXPIRES_MAX = 1577836800, 4102444800      # 2020-01-01 .. 2100-01-01 (device: 2000..2100)
 ALGOS = {"SHA1": 0, "SHA256": 1, "SHA512": 2}
 ALGO_NAMES = {v: k for k, v in ALGOS.items()}
@@ -44,6 +45,7 @@ TEXT_TAGS.update({wire.IDENTITY_TAGS[k]: k for k in IDENTITY_TEXT})
 TEXT_TAGS[T_CARD_HOLDER] = "holder"
 FLAG_PASSWORD, FLAG_TOTP, FLAG_USER, FLAG_URL, FLAG_NOTES = 1, 2, 4, 8, 16
 MAX_TEXT = 64
+MAX_NOTE = 160          # bytes of a note written by the app (with a title it fits one PUT of 256 bytes)
 
 HOST_RE = re.compile(r"^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,62})(?:\.[a-z0-9](?:[a-z0-9-]{0,62}))*$")
 APP_RE = re.compile(r"^app:[a-z0-9][a-z0-9._:-]{0,95}$")     # e.g. app:openvpn, app:ssh:build-01.example.org
@@ -189,8 +191,8 @@ def put_request(body):
     if not 0 <= eid <= 0xFFFF:
         raise VaultError("bad id")
     kind = body.get("type") or ("password" if eid == 0 else None)
-    if kind not in (None, "password", "identity", "card"):
-        raise VaultError("type must be password, identity or card")
+    if kind not in (None, "password", "note", "identity", "card"):
+        raise VaultError("type must be password, note, identity or card")
     if "card_number" in body and kind != "card" and not (kind is None and body.get("card") is True):
         raise VaultError("a card number belongs to a card entry")
     etype = TYPE_CODES[kind] if kind else 0
@@ -227,6 +229,9 @@ def put_request(body):
             v = _text(body, k)
             if v is not None:
                 fields.append((wire.IDENTITY_TAGS[k], v.encode("utf-8")))
+    elif kind == "note":                                    # a note entry: title and its text
+        if eid == 0 and not (isinstance(body.get("note"), str) and body["note"].strip()):
+            raise VaultError("a note entry needs its text")
     else:
         user = _text(body, "user")
         if user is not None:
@@ -247,6 +252,26 @@ def put_request(body):
             fields.append((T_EXPIRES, struct.pack("<I", exp)))
         else:
             raise VaultError("expiry date: a date between 2020 and 2099")
+    note = body.get("note")                                 # write-only: the app never reads a note back
+    if note is not None:
+        if not isinstance(note, str):
+            raise VaultError("note must be text")
+        note = note.strip().replace("\r\n", "\n")
+        if len(note.encode("utf-8")) > MAX_NOTE:
+            raise VaultError("note: at most %d bytes" % MAX_NOTE)
+        if note:
+            fields.append((T_NOTES, note.encode("utf-8")))
+    if body.get("remove_note") is True and eid:
+        if note:
+            raise VaultError("a new note and remove note at once")
+        fields.append((T_NOTES, b""))
+    if "pinned" in body:                                    # pinned to the top of the device's list
+        if not isinstance(body["pinned"], bool):
+            raise VaultError("pinned: true or false")
+        if body["pinned"]:
+            fields.append((T_PINNED, b"\x01"))
+        elif eid:
+            fields.append((T_PINNED, b""))
     if eid and not fields:
         raise VaultError("nothing to change")
     return eid, etype, fields
@@ -281,6 +306,8 @@ def public_entry(eid, etype, flags, fields):
             out["profile"] = PROFILE_NAMES.get(val[0], "?")
         elif tag == T_EXPIRES and len(val) >= 4:
             out["expires"] = struct.unpack("<I", val[:4])[0]
+        elif tag == T_PINNED and val == b"\x01":
+            out["pinned"] = True
         elif tag == T_CARD_EXPIRY and card_expiry_text(val):
             out["card_expiry"] = card_expiry_text(val)
         elif tag == T_CARD_LAST4 and len(val) == 4 and val.isdigit():
@@ -500,7 +527,8 @@ class MockVault:
     def put(self, eid, etype, fields, on_pending=None):
         self._need()
         f = dict(fields)
-        if len(f) != len(fields) or len(f.get(T_EXPIRES, b"")) not in (0, 4):   # like the device: 4 bytes or remove
+        if len(f) != len(fields) or len(f.get(T_EXPIRES, b"")) not in (0, 4) \
+                or f.get(T_PINNED, b"") not in (b"", b"\x01"):    # like the device: 4 bytes or remove; pin 1 or remove
             raise LinkError(wire.STATUS[5], 5)
         if eid and eid not in self._items:
             raise LinkError(wire.STATUS[10], 10)
@@ -517,14 +545,14 @@ class MockVault:
                     not num.isdigit() or not 12 <= len(num) <= 19 or not luhn_ok(num.decode()))) \
                     or (T_CARD_EXPIRY in f and not card_expiry_text(f[T_CARD_EXPIRY])) \
                     or T_CARD_LAST4 in f or any(tag not in (T_TITLE, T_NOTES, T_CARD_HOLDER, T_CARD_NUMBER,
-                                                            T_CARD_EXPIRY) for tag in f):
+                                                            T_CARD_EXPIRY, T_PINNED) for tag in f):
                 raise LinkError(wire.STATUS[5], 5)
         elif any(tag in (T_CARD_NUMBER, T_CARD_EXPIRY, T_CARD_LAST4) for tag in f):
             raise LinkError(wire.STATUS[5], 5)
-        what = [k for k in ("title", "user", "site", "new password", "2FA", "profile", "expiry", "holder",
-                            "card number", "card expiry")
-                if {"title": T_TITLE, "user": T_USER, "site": T_URL, "new password": T_GENERATE,
-                    "2FA": T_TOTP_SECRET, "profile": wire.IDENTITY_TAGS["profile"], "expiry": T_EXPIRES,
+        what = [k for k in ("title", "user", "site", "new password", "2FA", "profile", "expiry", "pin", "note",
+                            "holder", "card number", "card expiry")
+                if {"title": T_TITLE, "user": T_USER, "site": T_URL, "new password": T_GENERATE, "note": T_NOTES,
+                    "2FA": T_TOTP_SECRET, "profile": wire.IDENTITY_TAGS["profile"], "expiry": T_EXPIRES, "pin": T_PINNED,
                     "holder": T_CARD_HOLDER, "card number": T_CARD_NUMBER, "card expiry": T_CARD_EXPIRY}[k] in f]
         if not eid and self.import_left > 0:
             self.import_left -= 1                            # under an IMPORT grant: no question
@@ -566,6 +594,13 @@ class MockVault:
                         it["expires"] = struct.unpack("<I", val)[0]   # length checked before the device asks
                     else:
                         it.pop("expires", None)
+                elif tag == T_PINNED:
+                    if val:
+                        it["pinned"] = True
+                    else:
+                        it.pop("pinned", None)
+                elif tag == T_NOTES:                         # the text itself is not kept (never read back)
+                    it["flags"] = (it["flags"] | FLAG_NOTES) if val else (it["flags"] & ~FLAG_NOTES)
             it["flags"] = (it["flags"] & ~(FLAG_USER | FLAG_URL)) | (FLAG_USER if it.get("user") else 0) \
                 | (FLAG_URL if it.get("url") else 0)
             if eid:

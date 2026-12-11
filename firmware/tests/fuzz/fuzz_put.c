@@ -15,7 +15,7 @@ static unsigned long ok_count;
 
 static const uint8_t tags[] = { FIELD_TITLE, FIELD_USER, FIELD_PASSWORD, FIELD_URL, FIELD_NOTES, FIELD_AUTOTYPE,
                                 FIELD_TOTP_SECRET, FIELD_TOTP_DIGITS, FIELD_TOTP_PERIOD, FIELD_TOTP_ALGO,
-                                FIELD_PW_NEW, FIELD_EXPIRES, FIELD_ID_GIVEN, FIELD_ID_NUMBER, FIELD_ID_PROFILE,
+                                FIELD_PW_NEW, FIELD_EXPIRES, FIELD_PINNED, FIELD_ID_GIVEN, FIELD_ID_NUMBER, FIELD_ID_PROFILE,
                                 FIELD_CARD_HOLDER, FIELD_CARD_NUMBER, FIELD_CARD_EXPIRY, FIELD_CARD_LAST4,
                                 LINK_FIELD_GEN_PASSWORD, 0, 47, 48, 255 };
 

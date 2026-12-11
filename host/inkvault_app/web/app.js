@@ -263,6 +263,10 @@ function fwAtLeast(v, want) {
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
   return true;
 }
+function pinSupported() {             // pinned entries: firmware >= 0.15.0, the mock, or an entry is pinned
+  const d = S.device || {};
+  return !!(d.mock || fwAtLeast(d.firmware, "0.15.0") || ((S.vault && S.vault.entries) || []).some((e) => e.pinned));
+}
 function cardSupported() {            // payment cards: no caps bit (all 16 used) -> firmware >= 0.13.0, the mock, or a card exists
   const d = S.device || {};
   return !!(d.mock || fwAtLeast(d.firmware, "0.13.0") || ((S.vault && S.vault.entries) || []).some((e) => e.type === "card"));
@@ -277,6 +281,7 @@ function entryTags(e) {
     if (e.password) t.push("password");
     if (e.totp) t.push("2FA");
   }
+  if (e.has_note) t.push("note");
   return t;
 }
 
@@ -346,7 +351,8 @@ function renderVault() {
     $("v-allow").hidden = false;
     $("v-allow").textContent = "Load entries";
   }
-  const show = !lockedState.hidden ? [] : entries;
+  // pinned first, like the device's list (a stable sort keeps the order within each group)
+  const show = !lockedState.hidden ? [] : [...entries].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
   $("v-table").hidden = !lockedState.hidden;
   $("v-add").disabled = !!S.op || !allowed;
   const q = $("v-search").value.trim().toLowerCase();
@@ -368,6 +374,7 @@ function renderVault() {
     const td3 = el("td", "tags");
     const xt = expiryTag(e);
     if (xt) td3.append(xt);
+    if (e.pinned) td3.append(el("span", "tag", "pinned"));
     for (const t of entryTags(e)) td3.append(el("span", "tag outline", t));
     tr.append(td1, td2, td3);
     tr.addEventListener("click", () => openEditor(e));
@@ -384,6 +391,8 @@ function setType(t) {
   $("e-identity").hidden = t !== "identity";
   $("e-card").hidden = t !== "card";
   $("e-exp-row").hidden = t === "card" || !expirySupported();      // a card keeps its own MM/YY
+  $("e-notes-hint").textContent = t === "note" ? "the text of the note: stored on the device and never shown here"
+    : "stored on the device and never shown here: read it on the device by holding SHOW";
 }
 
 function openEditor(e) {
@@ -393,8 +402,13 @@ function openEditor(e) {
   $("e-note").hidden = true;
   $("e-head").textContent = e ? e.title : "New entry";
   $("e-type-row").hidden = !!e;
-  const type = e ? (["identity", "card"].includes(e.type) ? e.type : "password") : "password";
+  const type = e ? (["identity", "card", "note"].includes(e.type) ? e.type : "password") : "password";
   $("e-type-card").hidden = !cardSupported();
+  $("e-notes").value = "";                             // write-only: the app never reads a note back
+  $("e-notes").placeholder = e && e.has_note ? "a note is stored — type a new one to replace it"
+    : "optional · up to 160 characters";
+  $("e-notes-rm-row").hidden = !(e && e.has_note);
+  $("e-notes-rm").checked = false;
   setType(type);
   $("e-card-holder").value = e && e.holder || "";
   $("e-card-number").value = "";                       // never filled back: the app does not have the number
@@ -416,6 +430,8 @@ function openEditor(e) {
   $("e-exp-row").hidden = type === "card" || !expirySupported();
   setExpiryInputs(e && e.expires);
   renderExpiryHint();
+  $("e-pin-row").hidden = !pinSupported();
+  $("e-pin").checked = !!(e && e.pinned);
   $("e-delete").hidden = !e;
   $("e-save").textContent = e ? "Save" : "Add";
   renderVault();
@@ -431,7 +447,7 @@ function currentEntry() { return (S.vault.entries || []).find((x) => x.id === S.
 
 function editorBody() {
   const e = currentEntry();
-  const type = e ? (["identity", "card"].includes(e.type) ? e.type : "password")
+  const type = e ? (["identity", "card", "note"].includes(e.type) ? e.type : "password")
     : document.querySelector("input[name=etype]:checked").value;
   const b = { id: e ? e.id : 0 };
   if (!e) b.type = type;
@@ -442,6 +458,11 @@ function editorBody() {
     if (exp === null) throw new Error("The expiry date is not valid.");
     if ((exp || 0) !== ((e && e.expires) || 0)) b.expires = exp;
   }
+  if (!$("e-pin-row").hidden && $("e-pin").checked !== !!(e && e.pinned)) b.pinned = $("e-pin").checked;
+  const note = $("e-notes").value.trim();
+  if (note) b.note = note;
+  else if ($("e-notes-rm").checked) b.remove_note = true;
+  if (type === "note") return b;
   if (type === "card") {
     if (e) b.card = true;
     const holder = $("e-card-holder").value.trim(), num = $("e-card-number").value.trim(), exp = $("e-card-expiry").value.trim();

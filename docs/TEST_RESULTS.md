@@ -1,6 +1,6 @@
 # Test results
 
-Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.14.0) with the
+Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.15.0) with the
 WeAct 2.9" black/white/red e-paper module, unless a line says otherwise. Every number here can be
 reproduced with the console command or script named next to it; the board-side suites run from a second
 computer over the ST-LINK (`firmware/tools/remote.sh`).
@@ -17,6 +17,7 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | `host/e2e/hw_checks.py put` | entry add / change / delete over the encrypted link: 7 malformed requests refused at once (truncated field, control byte in a password, a field twice, card number failing the checksum, key record, bad generate marker, no title), 3 valid ones confirmed and deleted again | passed, also on the privilege-split build; `gate` (the app gate) too |
 | `host/e2e/hw_checks.py import pwcheck` | import: three synthetic logins with one confirmation, the next new entry asks again, a change under the grant still asks, counts 0 and 251 refused; password check: two equal passwords form one group, `letmein1` is reported as well known, no password reaches the console | ok |
 | `host/tests/security/check_demo_build.py link` and `uart` on the `DEMO=1` release build | USB layout without a debug console, ENTER_DFU only after the owner's hold (no reboot after CANCEL), unconfirmed clock changes capped at 300 s; the UART console lists no development command and refuses `press`, `vault`, `entry`, `type` | link 10 of 10, UART 6 of 6 |
+| `host/e2e/hil.py` (0.15.0 development build; runs of 2026-12-11) | flash, the board e2e cases, every hardware check above plus `games`, `order`, `pin` (pinned entries by console, hold BACK and over the link; a key record is refused without a fault), `notes` (a note appears only while SHOW is held and the screen afterwards equals the one before), `settings` (list order and theme over the link, a refusal keeps them), and `--demo` (release build checklist, then the development build back) | e2e 0 failed; all 14 hardware checks passed (`pin` after a fix found by this run: pinning the smart-card key record faulted); demo checklist passed |
 | build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options; `firmware/tools/check_kapi.py` after each build (application code reaches the kernel only through its kernel calls) | 0 warnings, check passed in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)

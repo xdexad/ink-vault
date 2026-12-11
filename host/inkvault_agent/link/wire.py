@@ -232,6 +232,7 @@ IDENTITY_TAGS = {"given_name": 32, "family_name": 33, "full_name": 34, "street":
                  "id_number": 42, "profile": 43}
 
 TAG_EXPIRES = 13            # u32 LE unix UTC seconds, 2000..2100 (public; length 0 removes)
+TAG_PINNED = 14             # u8 1: at the top of the device's entry list (public; length 0 unpins; firmware 0.15)
 T_EXPIRES = TAG_EXPIRES     # alias (app)
 EXPIRES_MIN, EXPIRES_MAX = 946684800, 4102444800
 EXPIRY_SOON_DAYS = 7        # the device's "!" marker below this many days

@@ -106,6 +106,8 @@ static bool kill_at(fw_game_t *g, int x, int y)
   g->alive &= ~(1u << (r * FW_COLS + c));
   g->score += fw_points(k);
   g->last_kill = (uint8_t)(k + 1);
+  g->kill_x = (int8_t)x;
+  g->kill_y = (int8_t)y;
   return true;
 }
 

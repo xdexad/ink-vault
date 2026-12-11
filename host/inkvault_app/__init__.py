@@ -8,4 +8,4 @@ The daemon is the only process that opens the device's serial port. The UI and t
 to it: the UI over HTTP on 127.0.0.1 (token cookie, Host/Origin checks, no CORS), the hotkey and
 the command line over a Unix socket (mode 0600) in $XDG_RUNTIME_DIR/inkvault/.
 """
-__version__ = "0.14.0"
+__version__ = "0.15.0"

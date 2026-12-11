@@ -38,6 +38,7 @@ static struct {
   uint32_t exp[MAX_LIST];    /* expiry (unix UTC), 0 = none */
   char last4[MAX_LIST][5];   /* a card's last 4 digits (the only part of the number ever shown) */
   uint8_t badge[MAX_LIST];   /* B2/B4: BADGE_* from the binding (app:openvpn -> vpn, app:ssh* -> ssh) */
+  bool pin[MAX_LIST];        /* pinned: at the top of the list, a folded corner on the tag */
   char title[MAX_LIST][TITLE_LEN + 1];
   uint16_t sel, top;
   uint16_t cur;              /* list index of the open entry */
@@ -94,10 +95,12 @@ static uint8_t badge_of(char *url, uint16_t len)
 }
 
 /* A-Z order: titles compared without case, equal titles by entry number (the order they were added). */
-static int cmp_title(void *ctx, uint16_t a, uint16_t b)
+/* Pinned entries first; then A-Z by title (case ignored) when ctx is non-NULL, else in the order
+ * they were added (id); equal titles by id. */
+static int cmp_rows(void *ctx, uint16_t a, uint16_t b)
 {
-  (void)ctx;
-  int c = list_title_cmp(v.title[a], v.title[b]);
+  if (v.pin[a] != v.pin[b]) return v.pin[a] ? -1 : 1;
+  int c = ctx ? list_title_cmp(v.title[a], v.title[b]) : 0;
   return c != 0 ? c : (int)v.ids[a] - (int)v.ids[b];
 }
 
@@ -110,6 +113,7 @@ static void swap_rows(void *ctx, uint16_t a, uint16_t b)
   bool to = v.totp[a]; v.totp[a] = v.totp[b]; v.totp[b] = to;
   uint32_t ex = v.exp[a]; v.exp[a] = v.exp[b]; v.exp[b] = ex;
   uint8_t bd = v.badge[a]; v.badge[a] = v.badge[b]; v.badge[b] = bd;
+  bool pn = v.pin[a]; v.pin[a] = v.pin[b]; v.pin[b] = pn;
   memcpy(t, v.title[a], sizeof(t));
   memcpy(v.title[a], v.title[b], sizeof(t));
   memcpy(v.title[b], t, sizeof(t));
@@ -129,19 +133,22 @@ static void build(void)
   vlog_stats_t st;
   vlog_get_stats(&st);
   /* the selection and the open entry follow their entry through a rebuild or a new order */
-  uint16_t sel_id = (v.valid && v.sel < v.count) ? v.ids[v.sel] : 0u;
-  uint16_t cur_id = (v.valid && v.cur < v.count) ? v.ids[v.cur] : 0u;
+  /* (also across ui_vault_mark_dirty(); a lock wipes v, so count is 0 then) */
+  uint16_t sel_id = (v.sel < v.count) ? v.ids[v.sel] : 0u;
+  uint16_t cur_id = (v.cur < v.count) ? v.ids[v.cur] : 0u;
   v.count = 0;
+  uint16_t pinned = 0;
   for (uint16_t id = vlog_next(0); id != 0u && v.count < MAX_LIST; id = vlog_next(id)) {
     uint8_t type = 0;
     (void)vlog_exists(id, &type, NULL);
     char *t = v.title[v.count];
     char url[48];
-    uint8_t ex[4];
-    entry_want_t w[4] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
+    uint8_t ex[4], pn = 0;
+    entry_want_t w[5] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
                           { FIELD_EXPIRES, ex, sizeof(ex), 0, false },
-                          { FIELD_TOTP_SECRET, NULL, 0, 0, false } };     /* one decryption for all four */
-    vlog_result_t fr = entry_fields(id, w, 4);
+                          { FIELD_TOTP_SECRET, NULL, 0, 0, false },       /* one decryption for all five */
+                          { FIELD_PINNED, &pn, 1, 0, false } };
+    vlog_result_t fr = entry_fields(id, w, 5);
     if (fr != VLOG_OK || w[0].len == 0u) {
       snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
     } else {
@@ -150,6 +157,8 @@ static void build(void)
     v.ids[v.count] = id;
     v.type[v.count] = type;
     v.totp[v.count] = fr == VLOG_OK && w[3].len != 0u;     /* the secret itself is never read here */
+    v.pin[v.count] = fr == VLOG_OK && w[4].len == 1u && pn == 1u;
+    pinned += v.pin[v.count];
     v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(url, w[1].len) : (uint8_t)BADGE_NONE;
     uint32_t e = w[2].len == 4u ? (uint32_t)ex[0] | (uint32_t)ex[1] << 8 | (uint32_t)ex[2] << 16 | (uint32_t)ex[3] << 24 : 0u;
     v.exp[v.count] = (e >= ENTRY_EXPIRES_MIN && e <= ENTRY_EXPIRES_MAX) ? e : 0u;   /* as entry_expires() */
@@ -158,7 +167,7 @@ static void build(void)
     v.count++;
   }
   v.sorted = ui_sort_az();
-  if (v.sorted) list_sort(v.count, cmp_title, swap_rows, NULL);
+  if (v.sorted || pinned) list_sort(v.count, cmp_rows, swap_rows, v.sorted ? (void *)&v : NULL);
   v.sel = index_of(sel_id, v.sel);
   v.cur = index_of(cur_id, v.cur);
   if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
@@ -370,6 +379,9 @@ static void render_list(void)
     gfx_fill_rect(3, y, 27, 12, box);                  /* one 27 px column (also "card") */
     const char *tg = entry_tag((uint16_t)i);
     ui_text(3 + (27 - ui_text_w(tg, UF_12)) / 2, y, tg, UF_12, txt);
+    if (v.pin[i]) {                                    /* pinned: a folded top-right corner */
+      for (int d = 0; d < 5; d++) gfx_fill_rect(29 - d, y + d, d + 1, 1, sel ? GFX_BLACK : GFX_WHITE);
+    }
     char t[TITLE_LEN + 1], m[8];
     int mk = expiry_marker(v.exp[i], false, m);
     if (v.type[i] == ENTRY_CARD && mk != MARK_BOX && v.last4[i][0]) {   /* "•1111" unless boxed */
@@ -474,6 +486,55 @@ static void render_card(void)
   ui_softkeys(k);
 }
 
+/* Hold BACK on an entry: pin it to the top of the list, or unpin it. Writes the entry record
+ * (field FIELD_PINNED); nothing secret is read. */
+static void toggle_pin(void)
+{
+  uint16_t id = v.ids[v.cur];
+  if (v.type[v.cur] == ENTRY_KEY) {                     /* key records are the kernel's own: never changed here */
+    ui_message("pin", "a key cannot be", "pinned", "", UI_ENTRY, 1500);
+    return;
+  }
+  uint8_t one = 1u;          /* in RAM: the kernel refuses field data anywhere else (a fault) */
+  bool on = !v.pin[v.cur];
+  entry_field_desc_t f = { FIELD_PINNED, on ? 1u : 0u, on ? &one : NULL };
+  vlog_result_t r = entry_update(&id, 0u, &f, 1u);
+  if (r != VLOG_OK) {
+    ui_message("pin", "not saved:", vlog_result_name(r), "", UI_ENTRY, 0);
+    return;
+  }
+  ensure_cache();          /* the entry changed: rebuilt and re-sorted, cur / sel follow the entry by id */
+  ui_message("pin", on ? "pinned: at the" : "unpinned", on ? "top of the list" : "", "", UI_ENTRY, 1500);
+}
+
+/* The note, wrapped at FIELD_SHOW characters and at line breaks, from y down to y_max (the last
+ * line drawn ends with an ellipsis when there is more). Bytes outside printable ASCII show as '?'.
+ * Returns the y below the text. Called only while SHOW is held. */
+static int draw_note(const char *n, uint16_t len, int y, int y_max)
+{
+  char line[FIELD_SHOW + 1u];
+  uint16_t o = 0;
+  while (o < len && y + 12 <= y_max) {
+    uint16_t k = 0;
+    while (o < len && k < FIELD_SHOW && n[o] != '\n') {
+      char c = n[o++];
+      line[k++] = (c >= 0x20 && c < 0x7F) ? c : (c == '\t' ? ' ' : '?');
+    }
+    if (o < len && n[o] == '\n') o++;              /* the break itself */
+    else if (o < len && k == FIELD_SHOW && n[o] == ' ') o++;   /* a space at the wrap */
+    line[k] = '\0';
+    if (o < len && y + 25 > y_max) {                /* last line that fits, more text below */
+      if (k == FIELD_SHOW) k--;
+      line[k] = '\x05';
+      line[k + 1u] = '\0';
+    }
+    ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
+    y += 13;
+  }
+  crypto_wipe(line, sizeof(line));
+  return y;
+}
+
 static void render_entry(void)
 {
   char s[64];
@@ -526,8 +587,10 @@ static void render_entry(void)
     y += 18;
   }
   crypto_wipe(pass, sizeof(pass));
-  uint32_t tags = 0;                         /* change-password state, never the values */
-  if (entry_summary(id, &tags, NULL, 0, NULL) == VLOG_OK && (tags & ((1uL << FIELD_PW_NEW) | (1uL << FIELD_PW_OLD)))) {
+  uint32_t tags = 0;                         /* change-password state and whether there is a note, never the values */
+  (void)entry_summary(id, &tags, NULL, 0, NULL);
+  bool note = (tags & (1uL << FIELD_NOTES)) != 0u;
+  if (tags & ((1uL << FIELD_PW_NEW) | (1uL << FIELD_PW_OLD))) {
     ui_text(UI_MARGIN, y - 2, (tags & (1uL << FIELD_PW_NEW)) ? "new password pending" : "old password kept", UF_12,
             GFX_BLACK);
     y += 14;
@@ -581,9 +644,24 @@ static void render_entry(void)
     }
     y += 16;
   }
-  y = ui_field(y, "type");
-  ui_text(UI_MARGIN, y, "user Tab pass Enter", UF_12, GFX_BLACK);
-  ui_text(UI_MARGIN, y + 16, "keyboard: US layout", UF_12, GFX_BLACK);
+  if (note) {
+    y = ui_field(y, "note");
+    if (v.reveal) {                                 /* the note while SHOW is held; the typing hint gives way */
+      static char nt[ENTRY_FIELD_MAX + 1u];
+      uint16_t nl = 0;
+      if (entry_field(id, FIELD_NOTES, nt, sizeof(nt) - 1u, &nl) != VLOG_OK) nl = 0;
+      y = draw_note(nt, nl, y, 244);
+      crypto_wipe(nt, sizeof(nt));
+    } else {
+      ui_text(UI_MARGIN, y, "hold SHOW to read", UF_12, GFX_BLACK);
+      y += 16;
+    }
+  }
+  if (!(note && v.reveal) && y <= 212) {
+    y = ui_field(y, "type");
+    ui_text(UI_MARGIN, y, "user Tab pass Enter", UF_12, GFX_BLACK);
+    ui_text(UI_MARGIN, y + 16, "keyboard: US layout", UF_12, GFX_BLACK);
+  }
 
   ui_key_t k[5] = { K_NONE, { "BACK", UK_NORMAL, -1 }, { "SHOW", v.reveal ? UK_PRIMARY : UK_NORMAL, -1 },
                     { "OTP", UK_NORMAL, -1 }, { "TYPE", UK_NORMAL, -1 } };
@@ -592,7 +670,7 @@ static void render_entry(void)
     k[3] = (strncmp(s, "https://", 8) == 0 || strncmp(s, "http://", 7) == 0) ? (ui_key_t){ "QR", UK_NORMAL, -1 }
                                                                              : K_NONE;
   }
-  if (plen == 0u) k[2] = K_NONE;
+  if (plen == 0u && !note) k[2] = K_NONE;
   ui_softkeys(k);
 }
 
@@ -788,8 +866,10 @@ static void jump_letter(void)
     if (c > c0 && c < next) next = c;
   }
   if (next == 0x100u) next = lowest;
-  for (uint16_t i = 0; i < v.count; i++) {
-    if (initial(i) == next) {
+  /* the first such row below the pinned ones (the pinned rows at the top keep their own order) */
+  for (uint16_t k = 0; k < 2u * v.count; k++) {
+    uint16_t i = (uint16_t)(k % v.count);
+    if (initial(i) == next && (k >= v.count || !v.pin[i])) {
       v.sel = i;
       if (v.sel < v.top || v.sel >= v.top + LIST_ROWS) v.top = v.sel;   /* the group starts at the top */
       ui_redraw();
@@ -809,6 +889,11 @@ uint16_t ui_vault_list(uint16_t *ids, uint16_t max)
 const char *ui_vault_list_title(uint16_t i)
 {
   return i < v.count ? v.title[i] : "";
+}
+
+bool ui_vault_list_pinned(uint16_t i)
+{
+  return i < v.count && v.pin[i];
 }
 
 uint16_t ui_vault_list_sel(void)
@@ -855,6 +940,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
     }
 
     case UI_ENTRY:
+      if (e->type == BTN_EVT_LONG && e->button == 1) { toggle_pin(); break; }   /* hold BACK: pin / unpin */
       if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */
         if (shortp && e->button == 1) ui_go(entry_back(), false);
         break;

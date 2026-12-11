@@ -451,6 +451,17 @@ void cmd_entry(int argc, char **argv)
     r = entry_update(&id, 0, &fd, 1);
     console_printf("entry exp: %s\n", vlog_result_name(r));
     ui_refresh_entries();
+  } else if (strcmp(sub, "pin") == 0 && argc > 3) {        /* entry pin <id> on|off: top of the list */
+    uint16_t id = (uint16_t)atoi(argv[2]);
+    uint8_t one = 1u;                         /* in RAM: the kernel refuses field data in flash */
+    bool on = strcmp(argv[3], "on") == 0;
+    entry_field_desc_t fd = { FIELD_PINNED, on ? 1u : 0u, on ? &one : NULL };
+    uint8_t type = 0;
+    if (!id || !vlog_exists(id, &type, NULL)) r = VLOG_ERR_NOT_FOUND;
+    else if (type == ENTRY_KEY) { console_puts("entry pin: a key record cannot be pinned\n"); return; }
+    else r = entry_update(&id, 0, &fd, 1);
+    console_printf("entry pin: %s\n", vlog_result_name(r));
+    ui_refresh_entries();
   } else if (strcmp(sub, "del") == 0 && argc > 2) {
     r = vlog_delete((uint16_t)atoi(argv[2]));
     console_printf("entry del: %s\n", vlog_result_name(r));
@@ -465,7 +476,7 @@ void cmd_entry(int argc, char **argv)
     console_printf("restore commit %s\n", strcmp(argv[2], "on") == 0 ? "will be cut (test)" : "normal");
   } else if (strcmp(sub, "stats") != 0) {
     console_puts("usage: entry [list | add <title> <user> <password> [url] | show <id> | type <id> [login|user|pass|code|name|address|<n>]"
-                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | del <id> | stats | gc | stress <n> | txntest stage|commit | txncut on|off]\n");
+                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | pin <id> on|off | del <id> | stats | gc | stress <n> | txntest stage|commit | txncut on|off]\n");
     return;
   }
   crypto_wipe(a, sizeof(a));

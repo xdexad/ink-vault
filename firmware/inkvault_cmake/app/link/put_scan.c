@@ -33,6 +33,7 @@ bool put_field_ok(uint8_t tag, const uint8_t *v, uint8_t len)
     case FIELD_CARD_HOLDER: return len <= 64u && printable(v, len);                /* payment card */
     case FIELD_CARD_NUMBER: return fill_card_number_ok((const char *)v, len);     /* digits + Luhn */
     case FIELD_CARD_EXPIRY: return fill_card_expiry_ok((const char *)v, len);     /* "MM/YY" */
+    case FIELD_PINNED:      return len == 1u && v[0] == 1u;                       /* remove it to unpin */
     case FIELD_EXPIRES: {   /* exactly 4 bytes, 2000-01-01 .. 2100-01-01 */
       if (len != 4u) return false;
       uint32_t t = (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;

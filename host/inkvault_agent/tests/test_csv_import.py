@@ -17,8 +17,9 @@ FIREFOX = """"url","username","password","httpRealm","formActionOrigin","guid","
 """
 
 BITWARDEN = """folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp
-,,login,Northwind Bank,,,0,https://northwind.example,demo.user,Demo-Northwind-7341,otpauth://totp/NW:demo?secret=JBSWY3DPEHPK3PXP&issuer=NW
+,1,login,Northwind Bank,,,0,https://northwind.example,demo.user,Demo-Northwind-7341,otpauth://totp/NW:demo?secret=JBSWY3DPEHPK3PXP&issuer=NW
 ,,note,Wifi,the code,,0,,,,
+,,card,Visa,,,0,,,,
 ,,login,Bad TOTP,,,0,https://bad.example,x,y,otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP
 """
 
@@ -93,10 +94,11 @@ class TestParse(unittest.TestCase):
     def test_protonpass_logins_and_email(self):
         fmt, entries, skipped = csv_import.parse(PROTON)
         self.assertEqual(fmt, "protonpass")
-        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(entries), 2)
         self.assertEqual(entries[0]["user"], "demo@mailwick.example")
         self.assertEqual(entries[0]["totp"]["secret"], "JBSWY3DPEHPK3PXP")
-        self.assertEqual([r for _, _, r in skipped], ["not a login (alias)", "not a login (note)"])
+        self.assertEqual(entries[1], {"type": "note", "title": "Wifi", "notes": "the code"})
+        self.assertEqual([r for _, _, r in skipped], ["not a login (alias)"])
 
     def test_dashlane_and_lastpass(self):
         fmt, entries, _ = csv_import.parse(DASHLANE)
@@ -106,7 +108,8 @@ class TestParse(unittest.TestCase):
         fmt, entries, skipped = csv_import.parse(LASTPASS)
         self.assertEqual(fmt, "lastpass")
         self.assertEqual((entries[0]["title"], entries[0]["notes"]), ("Termwell", "a note"))
-        self.assertEqual(skipped[0][2], "no password")
+        self.assertEqual(entries[1], {"type": "note", "title": "Secure note", "notes": "the note"})   # http://sn
+        self.assertEqual(skipped, [])
 
     def test_chrome(self):
         fmt, entries, skipped = csv_import.parse(CHROME)
@@ -125,8 +128,14 @@ class TestParse(unittest.TestCase):
     def test_bitwarden_totp_and_types(self):
         fmt, entries, skipped = csv_import.parse(BITWARDEN)
         self.assertEqual(fmt, "bitwarden")
-        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(entries), 2)
         self.assertEqual(entries[0]["totp"]["secret"], "JBSWY3DPEHPK3PXP")
+        self.assertIs(entries[0].get("pinned"), True)                    # favorite -> pinned
+        self.assertEqual(entries[1], {"type": "note", "title": "Wifi", "notes": "the code"})   # secure note
+        etype, fields = csv_import.put_spec(entries[1])
+        self.assertEqual((etype, dict(fields)), (3, {1: b"Wifi", 5: b"the code"}))
+        self.assertIn((14, b"\x01"), csv_import.put_spec(entries[0])[1])
+        self.assertNotIn((14, b"\x01"), csv_import.put_spec(entries[0], pin=False)[1])
         reasons = " ".join(r for _, _, r in skipped)
         self.assertIn("not a login", reasons)
         self.assertIn("HOTP", reasons)

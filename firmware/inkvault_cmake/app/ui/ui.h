@@ -47,6 +47,7 @@ bool ui_dark(void);
 /* Entry list in the on-screen order (console `ui list`): ids of the first `max` rows, total returned;
  * the title of row i (shown on the screen anyway, never a secret) and the selected row. */
 uint16_t ui_vault_list(uint16_t *ids, uint16_t max);
+bool ui_vault_list_pinned(uint16_t i);   /* row i (on-screen order) is pinned */
 const char *ui_vault_list_title(uint16_t i);
 uint16_t ui_vault_list_sel(void);
 void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code);   /* from HOST_STATUS (0 = no code) */
@@ -134,5 +135,8 @@ void ui_set_agent(uint8_t level);
 
 /* Development: current Grid PIN layout (same as on screen), "" if not on the PIN screen. */
 void ui_debug_grid(char out[17]);
+
+/* "24 entries, 3% full": backup-able entries and the live share of the flash store (About). */
+void ui_storage_str(char *out, unsigned size);
 
 #endif /* UI_H */

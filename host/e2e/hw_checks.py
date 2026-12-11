@@ -839,7 +839,9 @@ def _ui_list(uart):
     import re
     out = uart.cmd("ui list", 1.5)
     head = re.search(r"ui list: (\d+) entries, order (\S+), selected row (\d+)", out)
-    rows = [(int(m.group(1)), m.group(2)) for m in re.finditer(r"^\s+\d+ #(\d+)\s+(.*?)\s*$", out, re.M)]
+    rows = [(int(m.group(2)), m.group(3)) for m in re.finditer(r"^\s+\d+ (?:([* ]) )?#(\d+)\s+(.*?)\s*$", out, re.M)]
+    pinned = {int(m.group(1)) for m in re.finditer(r"^\s+\d+ \* #(\d+)", out, re.M)}
+    _ui_list.pinned = pinned
     return head, rows
 
 
@@ -856,15 +858,16 @@ def check_order(uart):
     bad = []
     uart.cmd("ui order added", 1.0)
     _, added = _ui_list(uart)
-    if [i for i, _ in added] != sorted(i for i, _ in added):
-        bad.append("added order is not by entry number")
+    pinned = _ui_list.pinned                           # pinned entries come first in either order
+    if [i for i, _ in added] != sorted((i for i, _ in added), key=lambda i: (i not in pinned, i)):
+        bad.append("added order is not pinned first, then by entry number")
     uart.cmd("ui open %d" % added[len(added) // 2][0], 1.5)
     uart.cmd("press 1", 1.5)                           # BACK to the list, that entry selected
     _, _ = _ui_list(uart)
     sel_id = added[len(added) // 2][0]
     uart.cmd("ui order az", 1.5)
     head, az = _ui_list(uart)
-    key = [(t.lower(), i) for i, t in az]
+    key = [(i not in pinned, t.lower(), i) for i, t in az]
     if key != sorted(key):
         bad.append("A-Z order wrong: %s" % [t for _, t in az][:8])
     if sorted(az) != sorted(added):
@@ -880,7 +883,8 @@ def check_order(uart):
         uart.cmd("long 3", 2.0)
         head2, _ = _ui_list(uart)
         row = int(head2.group(3)) - 1
-        want = next(i for i, (_, t) in enumerate(az) if t[:1].lower() == nxt)
+        cand = [r for r, (i, t) in enumerate(az) if t[:1].lower() == nxt]
+        want = next((r for r in cand if az[r][0] not in pinned), cand[0])
         if row != want:
             bad.append("hold B3 went to row %d (%r), expected row %d (%r)" % (row + 1, az[row][1], want + 1, az[want][1]))
     else:
@@ -929,10 +933,139 @@ def check_settings(uart):
     return 1 if bad else 0
 
 
+def check_pin(uart):
+    """Pinned entries: `entry pin` puts two entries at the top of the list in both orders (A-Z among
+    themselves), hold BACK on an open entry pins / unpins it, GET over the link reports the pin (field 14).
+    Unpins everything it pinned and restores the list order."""
+    ensure_unlocked(uart)
+    head, rows = _ui_list(uart)
+    if not head or len(rows) < 4:
+        print("ui list failed (old firmware?)")
+        return 1
+    before = head.group(2)
+    if _ui_list.pinned:
+        print("entries are pinned already: %s; skipped" % sorted(_ui_list.pinned))
+        return 0
+    bad = []
+    uart.cmd("ui order added", 1.0)
+    _, added = _ui_list(uart)
+    picked = []                                        # the last two entries that are not key records
+    for i, _ in reversed(added):
+        out = uart.cmd("entry pin %d on" % i, 1.5)
+        if "cannot be pinned" in out:                  # the smart-card key: refused, the device keeps running
+            continue
+        if "entry pin: ok" not in out:
+            bad.append("entry pin %d on: %s" % (i, out.strip().splitlines()[-1:]))
+        picked.append(i)
+        if len(picked) == 2:
+            break
+    if len(picked) < 2:
+        print("not enough entries to pin")
+        return 1
+    a, b, c = picked[0], picked[1], added[len(added) // 2][0]
+    if "screen boot" in uart.cmd("ui", 0.6):
+        bad.append("the device restarted")
+    _, rows = _ui_list(uart)
+    if [i for i, _ in rows[:2]] != [b, a] or _ui_list.pinned != {a, b}:
+        bad.append("added order: top rows %s, pinned %s (want #%d, #%d)" % (rows[:2], _ui_list.pinned, b, a))
+    uart.cmd("ui order az", 1.5)
+    _, rows = _ui_list(uart)
+    top = sorted(((t.lower(), i) for i, t in rows if i in (a, b)))
+    if [i for i, _ in rows[:2]] != [i for _, i in top]:
+        bad.append("A-Z order: top rows %s" % rows[:2])
+    # on the device: open an entry (one that opens on the entry screen, not 2FA), hold BACK -> pinned; again -> unpinned
+    for k in range(len(added)):
+        c = added[(len(added) // 2 + k) % len(added)][0]
+        if c in (a, b):
+            continue
+        uart.cmd("ui open %d" % c, 2.0)
+        if ui_screen(uart) == "entry":
+            break
+    uart.cmd("long 1", 2.0)
+    time.sleep(2.0)
+    _ui_list(uart)
+    if c not in _ui_list.pinned:
+        bad.append("hold BACK did not pin #%d (pinned %s)" % (c, sorted(_ui_list.pinned)))
+    res, _, _ = remote_py('import json\ndev.session()\nprint("@@RESULT " + json.dumps({k: v.hex() for k, v in dev.get(%d)[2].items()}))' % c,
+                          uart)
+    if not res or res.get("14") != "01":
+        bad.append("GET #%d does not report the pin: %s" % (c, res and sorted(res)))
+    if ui_screen(uart) != "entry":
+        uart.cmd("ui open %d" % c, 2.0)
+    uart.cmd("long 1", 2.0)
+    time.sleep(2.0)
+    _ui_list(uart)
+    if c in _ui_list.pinned:
+        bad.append("hold BACK again did not unpin #%d" % c)
+    for i in (a, b, c):
+        uart.cmd("entry pin %d off" % i, 1.5)
+    _ui_list(uart)
+    if _ui_list.pinned:
+        bad.append("still pinned at the end: %s" % sorted(_ui_list.pinned))
+    uart.cmd("ui order %s" % ("az" if before == "A-Z" else "added"), 1.0)
+    uart.cmd("press 1", 1.5)
+    for x in bad:
+        print("FAIL", x)
+    print("pinned entries:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def _fb(uart, path, cmds=(), wait=0.5):
+    """Frame buffer -> PNG (fb_png.py on the same UART: ours is closed meanwhile) -> PIL image."""
+    from PIL import Image
+    uart.s.close()
+    try:
+        args = [sys.executable, os.path.join(ROOT, "firmware", "tools", "fb_png.py"), path, "--wait", str(wait)]
+        for c in cmds:
+            args += ["--cmd", c]
+        subprocess.run(args, capture_output=True, timeout=120, cwd=os.path.join(ROOT, "firmware", "tools"))
+    finally:
+        uart.s.open()
+    return Image.open(path).convert("L")
+
+
+def check_notes(uart):
+    """Notes on the device: a synthetic note entry (link PUT, confirmed with B4) shows "hold SHOW to read";
+    while B2 is held its text is on the screen, after the release the screen is back to the masked state.
+    The entry is deleted again."""
+    ensure_unlocked(uart)
+    body = ('import json\ndev.session()\neid = dev.put(0, 3, [(1, b"HIL note"), (5, b"first line\\n'
+            'the second line is long enough to wrap twice on the e-paper")])\nprint("@@RESULT " + json.dumps(eid))')
+    eid, _, lines = remote_py(body, uart)
+    if not isinstance(eid, int):
+        print("note entry not added:", lines[-3:])
+        return 1
+    bad = []
+    try:
+        uart.cmd("ui open %d" % eid, 2.5)
+        if ui_screen(uart) != "entry":
+            bad.append("the note opens on screen %s" % ui_screen(uart))
+        tmp = "/tmp/ivhw_note_%s.png"
+        before = _fb(uart, tmp % "before")
+        held = _fb(uart, tmp % "held", ["long 2 9000"], 4.0)
+        time.sleep(9.0)
+        after = _fb(uart, tmp % "after")
+        ink = lambda im: sum(1 for p in im.getdata() if p < 100)
+        print("dark pixels: before %d, while held %d, after %d" % (ink(before), ink(held), ink(after)))
+        if ink(held) < ink(before) + 300:
+            bad.append("the note text did not appear while SHOW was held")
+        if list(after.getdata()) != list(before.getdata()):
+            bad.append("the screen after the release differs from before (note left on the screen?)")
+    finally:
+        uart.cmd("press 1", 1.5)
+        out = uart.cmd("entry del %d" % eid, 1.5)
+        if "ok" not in out:
+            bad.append("entry del %d: %s" % (eid, out.strip()[-60:]))
+    for x in bad:
+        print("FAIL", x)
+    print("notes:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
-          "order": check_order, "settings": check_settings}
+          "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes}
 
 
 def main():

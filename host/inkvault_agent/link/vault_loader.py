@@ -33,6 +33,8 @@ def entry_fields(e):
         if e.get("expires"):
             f.append((wire.TAG_EXPIRES, wire.encode_expires(e["expires"])))
         return wire.ENTRY_PASSWORD, f
+    if e.get("type") == "note":                       # a secure note: the text is added by the caller (csv_import)
+        return wire.ENTRY_NOTE, f
     if e.get("type") == "card":                       # holder / number (Luhn) / expiry, never a CVV
         return wire.ENTRY_CARD, f + wire.card_fields(e.get("holder"), e.get("number"), e.get("expiry"))
     if e.get("type") == "identity":

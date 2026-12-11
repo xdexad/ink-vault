@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Hardware-in-the-loop run: flash the board, then every board test in one go, with a summary.
+
+Runs on the development host that has the board (ST-LINK + CN13), from the repository root:
+
+    IV_LOCK_OWNER=qa IV_PIN=... PI_HOST=local python3 host/e2e/hil.py [options]
+
+Steps (each one PASS / FAIL / SKIP with its time and last lines):
+  flash     dev build with GAMES=ON (skipped with --no-flash), wait for the boot screen, set the clock
+  e2e       host/e2e/run.py --backend board (the fill cases on the real device)
+  hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
+            order, pin, notes, settings, gate, secure (secure forgets and re-pairs the computers)
+  demo      with --demo: flash the DEMO=1 build, run check_demo_build.py uart + link, flash dev again
+
+--quick leaves out e2e and the slow checks (lockcycle, usbloss, secure). --desk adds the checks that use the
+uConsole desktop (enroll opens a browser window); --idle adds the 10-minute USB idle watch. --report FILE writes
+the summary as Markdown. Exit code 1 if anything failed. Never touches option bytes (build_flash.sh does not).
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "settings",
+          "gate", "secure"]
+SLOW = {"lockcycle", "usbloss", "secure"}
+
+
+def run(cmd, timeout, env=None):
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+                           env=dict(os.environ, **(env or {})))
+        out, rc = p.stdout + p.stderr, p.returncode
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        out, rc = out + "\n(timeout after %d s)" % timeout, 124
+    return rc, out, time.time() - t0
+
+
+def uart(*cmds, timeout=60):
+    return run([sys.executable, "firmware/tools/uart.py", "cmd"] + list(cmds), timeout)[1]
+
+
+def screen():
+    for ln in uart("ui").splitlines():
+        if ln.strip().startswith("ui "):
+            return ln.split("screen", 1)[-1].split(",")[0].strip()
+    return "?"
+
+
+def wait_boot(limit=60):
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        if screen() not in ("boot", "?"):
+            return True
+        time.sleep(2)
+    return False
+
+
+def flash(opts, timeout=900):
+    env = dict(opts, BUILD_DIR="/tmp/ivhil_%s" % ("demo" if opts.get("DEMO") else "dev"))
+    rc, out, dt = run(["firmware/tools/build_flash.sh", "flash"], timeout, env)
+    warn = sum(1 for ln in out.splitlines() if "warning:" in ln)
+    ok = rc == 0 and warn == 0 and ("verified" in out.lower() or "Verify" in out or "verify" in out)
+    if ok:
+        wait_boot()
+        uart("time set %d" % int(time.time()))
+    return ok, "rc %d, %d warnings" % (rc, warn) + ("" if ok else "\n" + out[-1500:]), dt
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--no-flash", action="store_true", help="test the firmware that is on the board")
+    ap.add_argument("--quick", action="store_true", help="no e2e, no slow checks")
+    ap.add_argument("--demo", action="store_true", help="also flash and check the DEMO=1 build")
+    ap.add_argument("--desk", action="store_true", help="also the checks that use the uConsole desktop (enroll)")
+    ap.add_argument("--idle", action="store_true", help="also the 10-minute USB idle watch")
+    ap.add_argument("--only", help="comma-separated step names (flash, e2e, hw:<name>, demo)")
+    ap.add_argument("--report", help="write the summary as Markdown here")
+    a = ap.parse_args()
+    if not os.environ.get("IV_LOCK_OWNER"):
+        sys.exit("IV_LOCK_OWNER is not set (take the board lock first: firmware/tools/board_lock.sh)")
+    if not os.environ.get("IV_PIN"):
+        sys.exit("IV_PIN is not set (the debug PIN; never guessed: 3 wrong PINs wipe the vault)")
+
+    steps = []
+    if not a.no_flash:
+        steps.append(("flash", lambda: flash({"GAMES": "ON"})))
+    if not a.quick:
+        steps.append(("e2e", lambda: hw([sys.executable, "host/e2e/run.py", "--backend", "board"], 1500,
+                                        ok_text="E2E (board): 0 failed")))
+    names = [c for c in CHECKS if not (a.quick and c in SLOW)]
+    if a.desk:
+        names.append("enroll")
+    if a.idle:
+        names.append("idle")
+    for n in names:
+        steps.append(("hw:" + n, (lambda n=n: hw([sys.executable, "host/e2e/hw_checks.py", n], 900))))
+    if a.demo:
+        steps.append(("demo", demo))
+    if a.only:
+        want = set(a.only.split(","))
+        steps = [s for s in steps if s[0] in want]
+
+    rows, failed = [], 0
+    head = uart("info")
+    fw = next((x.strip() for x in head.splitlines() if "InkVault v" in x), "?")
+    print("HIL run on:", fw, flush=True)
+    for name, fn in steps:
+        ok, detail, dt = fn()
+        state = "PASS" if ok is True else "SKIP" if ok is None else "FAIL"
+        failed += state == "FAIL"
+        last = [ln for ln in detail.strip().splitlines() if ln.strip()][-1:] or [""]
+        rows.append((name, state, dt, last[0][:110]))
+        print("%-12s %-4s %6.0f s  %s" % (name, state, dt, last[0][:110]), flush=True)
+        if state == "FAIL":
+            print("    " + "\n    ".join(detail.strip().splitlines()[-12:]), flush=True)
+        if name == "flash" and state == "FAIL":
+            break
+    fw = next((x.strip() for x in uart("info").splitlines() if "InkVault v" in x), fw)
+    total = sum(r[2] for r in rows)
+    print("HIL: %d steps, %d failed, %.0f min" % (len(rows), failed, total / 60), flush=True)
+    if a.report:
+        with open(a.report, "w") as f:
+            f.write("# HIL run %s\n\nFirmware: %s\n\n| Step | Result | Time | Last line |\n|---|---|---|---|\n"
+                    % (time.strftime("%Y-%m-%d %H:%M"), fw))
+            for n, s, dt, last in rows:
+                f.write("| %s | %s | %.0f s | %s |\n" % (n, s, dt, last.replace("|", "/")))
+            f.write("\n%d steps, %d failed, %.0f min.\n" % (len(rows), failed, total / 60))
+    return 1 if failed else 0
+
+
+def unlocked():
+    """Wake the board from Standby, wait out the boot screen, unlock with IV_PIN when locked."""
+    if screen() in ("sleep", "?"):                       # Standby: a reset wakes it
+        run(["firmware/tools/build_flash.sh", "reset"], 300, {"BUILD_DIR": "/tmp/ivhil_dev", "GAMES": "ON"})
+    wait_boot()                                          # a reset (or a fault) shows the boot screen ~20 s
+    if screen() in ("lock", "idle"):
+        uart("press 4")
+        time.sleep(1.5)
+    if screen() == "pin":
+        run([sys.executable, "firmware/tools/ui_pin.py", os.environ["IV_PIN"]], 120)
+        time.sleep(2.0)
+    return screen() not in ("lock", "pin", "idle", "sleep", "boot", "?")
+
+
+def hw(cmd, timeout, ok_text=None):
+    if not unlocked():
+        return False, "could not unlock the vault (screen %s)" % screen(), 0.0
+    rc, out, dt = run(cmd, timeout)
+    last = out.strip().splitlines()[-1] if out.strip() else ""
+    if "skipped" in last:
+        return None, out, dt
+    ok = rc == 0 and (ok_text is None or ok_text in out)
+    return ok, out, dt
+
+
+def demo():
+    t0 = time.time()
+    ok, detail, _ = flash({"DEMO": "1", "GAMES": "ON"})
+    outs = [detail]
+    if ok:
+        for part in ("uart", "link"):
+            rc, out, _ = run([sys.executable, "host/tests/security/check_demo_build.py", part], 600)
+            outs.append(out)
+            ok = ok and rc == 0
+    back, d2, _ = flash({"GAMES": "ON"})
+    outs.append("dev build back: " + ("ok" if back else d2))
+    return ok and back, "\n".join(outs), time.time() - t0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

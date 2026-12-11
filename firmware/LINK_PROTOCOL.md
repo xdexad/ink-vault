@@ -158,6 +158,7 @@ made only on the device and is refused by PUT.
 | 10 | TOTP algorithm | u8: 0 SHA-1, 1 SHA-256, 2 SHA-512 | yes |
 | 11, 12 | new / previous password (change-password flow) | set by the device only | **no** |
 | 13 | expires | u32 LE unix UTC, see "Entry expiry" | yes |
+| 14 | pinned | u8 = 1 (length 0 unpins); the entry stays at the top of the device's list. Every entry type, also identity profiles and cards (firmware 0.15) | yes |
 | 32–43 | identity profile fields (type 5), see "Identity profiles" | | |
 | 44–47 | payment card fields (type 6), see "Payment card" | | |
 | 0x80 | generate password | empty: the device generates the password with its generator settings | — |

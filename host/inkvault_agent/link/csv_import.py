@@ -6,19 +6,21 @@ Formats (recognised by the header line):
 - Firefox: url, username, password, httpRealm, formActionOrigin, guid, ...
 - Safari / macOS Passwords: Title, URL, Username, Password, Notes, OTPAuth
 - Bitwarden: folder, favorite, type, name, notes, fields, reprompt, login_uri, login_username,
-  login_password, login_totp (only rows of type "login")
+  login_password, login_totp (rows of type "login"; type "note" becomes a note entry)
 - KeePassXC: Group, Title, Username, Password, URL, Notes, TOTP, ...
 - 1Password 8: Title, Url, Username, Password, OTPAuth, Favorite, Archived, Tags, Notes (archived rows
   are skipped)
-- Proton Pass: type, name, url, email, username, password, note, totp, ... (only rows of type "login";
-  the e-mail address is the user name when the user name is empty)
+- Proton Pass: type, name, url, email, username, password, note, totp, ... (rows of type "login", type
+  "note" becomes a note entry; the e-mail address is the user name when the user name is empty)
 - Dashlane: username, username2, username3, title, password, note, url, category, otpSecret
-- LastPass: url, username, password, totp, extra, name, grouping, fav (secure notes have no password
-  and are skipped)
+- LastPass: url, username, password, totp, extra, name, grouping, fav (secure notes, url "http://sn",
+  become note entries)
 - any other file with a header naming at least a password column and a title, name or URL column
 
 Each row becomes a password entry in the demo vault format (vault_loader.entry_fields): title, user,
-password, url, notes and an optional TOTP. The device types passwords with a US keyboard layout, so a
+password, url, notes and an optional TOTP; a secure note becomes a note entry (title and text, read on the
+device by holding SHOW). A favourite (Bitwarden, 1Password, LastPass) is pinned to the top of the device's
+list on firmware 0.15 and later. The device types passwords with a US keyboard layout, so a
 user name or password outside printable ASCII is reported and skipped, never changed. Notes are cut to
 what fits in one PUT request. The file is read in memory only; nothing is written to disk.
 
@@ -42,17 +44,17 @@ FORMATS = {
     "safari": {"title": "title", "url": "url", "user": "username", "password": "password", "notes": "notes",
                "totp": "otpauth"},
     "bitwarden": {"title": "name", "url": "login_uri", "user": "login_username", "password": "login_password",
-                  "notes": "notes", "totp": "login_totp", "kind": "type"},
+                  "notes": "notes", "totp": "login_totp", "kind": "type", "fav": "favorite"},
     "keepassxc": {"title": "title", "url": "url", "user": "username", "password": "password", "notes": "notes",
                   "totp": "totp", "group": "group"},
     "1password": {"title": "title", "url": "url", "user": "username", "password": "password", "notes": "notes",
-                  "totp": "otpauth", "archived": "archived"},
+                  "totp": "otpauth", "archived": "archived", "fav": "favorite"},
     "protonpass": {"title": "name", "url": "url", "user": "username", "email": "email", "password": "password",
                    "notes": "note", "totp": "totp", "kind": "type"},
     "dashlane": {"title": "title", "url": "url", "user": "username", "email": "username2", "password": "password",
                  "notes": "note", "totp": "otpsecret"},
     "lastpass": {"title": "name", "url": "url", "user": "username", "password": "password", "notes": "extra",
-                 "totp": "totp", "group": "grouping"},
+                 "totp": "totp", "group": "grouping", "fav": "fav"},
 }
 GENERIC = {"title": ("title", "name", "entry", "account"), "url": ("url", "uri", "website", "login_uri", "site"),
            "user": ("username", "user", "login", "login_username", "email"),
@@ -170,6 +172,19 @@ def parse(text):
         if not any(c.strip() for c in row):
             continue
         kind = get(row, "kind").lower()
+        fav = get(row, "fav").lower() in ("1", "true", "yes")
+        secure_note = (fmt in ("bitwarden", "protonpass") and kind == "note") or \
+            (fmt == "lastpass" and get(row, "url").lower() == "http://sn")
+        if secure_note:                          # a secure note: a note entry, readable on the device (hold SHOW)
+            title, notes = get(row, "title"), get(row, "notes")
+            if not title or not notes:
+                skipped.append((n, title, "empty secure note"))
+                continue
+            e = {"type": "note", "title": _cut_utf8(title, TITLE_MAX), "notes": notes}
+            if fav:
+                e["pinned"] = True
+            entries.append(e)
+            continue
         if fmt in ("bitwarden", "protonpass") and kind not in ("", "login"):
             skipped.append((n, get(row, "title"), "not a login (%s)" % kind))
             continue
@@ -202,6 +217,8 @@ def parse(text):
         notes = get(row, "notes")
         if notes:
             e["notes"] = notes
+        if fav:
+            e["pinned"] = True                  # a favourite: pinned to the top of the device's list (firmware 0.15)
         entries.append(e)
     return fmt, entries, skipped
 
@@ -230,9 +247,12 @@ def unique_titles(entries, taken):
     return kept, dropped
 
 
-def put_spec(e):
-    """(entry type, fields) for PUT, notes cut so that the request fits one frame (None = too big)."""
+def put_spec(e, pin=True):
+    """(entry type, fields) for PUT, notes cut so that the request fits one frame (None = too big).
+    pin: carry a favourite as pinned (tag 14; firmware before 0.15 refuses the tag)."""
     etype, fields = entry_fields(e)
+    if pin and e.get("pinned"):
+        fields.append((wire.TAG_PINNED, b"\x01"))
     size = 3 + sum(2 + len(v) for _, v in fields)
     if any(len(v) > 255 for _, v in fields) or size > framing.MAX_PAYLOAD:
         return None
@@ -244,16 +264,31 @@ def put_spec(e):
     return etype, fields
 
 
+def pins_supported(dev):
+    """Firmware 0.15 or later (or the mock) keeps pinned entries (tag 14)."""
+    try:
+        fw = dev.info().get("firmware", "")
+    except (LinkError, AttributeError):
+        return False
+    if fw == "mock":
+        return True
+    try:
+        return tuple(int(x) for x in fw.split(".")[:2]) >= (0, 15)
+    except ValueError:
+        return False
+
+
 def import_entries(dev, entries, out=print, on_pending=None, dry_run=False):
     """Add the entries that are not on the device yet. Returns (added, skipped titles)."""
     dev.session(on_pending=on_pending)
+    pin = pins_supported(dev)
     have = {title for _, _, _, title in dev.entries()}
     todo, dup = unique_titles(entries, have)
     for t in dup:
         out("skip   %s (already on the device)" % t)
     specs = []
     for e in todo:
-        spec = put_spec(e)
+        spec = put_spec(e, pin)
         if spec is None:
             out("skip   %s (too long for one entry)" % e["title"])
             dup.append(e["title"])

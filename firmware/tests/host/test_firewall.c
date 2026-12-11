@@ -99,6 +99,7 @@ static void test_shot(void)
   CHECK(fw_alive(&g) == before - 1, "one enemy destroyed (%d -> %d)", before, fw_alive(&g));
   CHECK(g.score == fw_points(2), "points for a bug: %u", (unsigned)g.score);
   CHECK(fw_enemy_at(&g, g.ox, g.oy + 6) < 0 && fw_enemy_at(&g, g.ox, g.oy + 4) == 2, "the lowest one went");
+  CHECK(g.kill_x == g.ox && g.kill_y == g.oy + 6, "burst where it was (%d,%d)", g.kill_x, g.kill_y);
   CHECK(fw_points(0) == 30 && fw_points(1) == 20 && fw_points(2) == 10, "points table");
 }
 

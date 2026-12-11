@@ -40,6 +40,7 @@ static sprite_t BUG[2] = {
   { ".#....#.", "...##...", ".######.", "##.##.##", ".######.", ".######.", "#.#..#.#", "#......#" },
 };
 static sprite_t CANNON = { "...##...", "...##...", "..####..", ".######.", "##.##.##", "###..###", "########", "########" };
+static sprite_t BURST = { "#..#..#.", ".#.#.#..", "..###...", "###.###.", "..###...", ".#.#.#..", "#..#..#.", "........" };
 static sprite_t PACKET = { "........", "########", "##....##", "#.#..#.#", "#..##..#", "#......#", "########", "........" };
 static sprite_t BRICK[2] = {
   { "#.#.#.#.", ".#...#..", "#.#.#.#.", "...#...#", "#.#.#.#.", ".#...#..", "#.#.#.#.", "...#...#" },   /* 1 hit left */
@@ -107,6 +108,7 @@ void firewall_render(bool full)
     for (int x = 0; x < FW_W; x++)
       if (g->wall[r][x]) sprite(BRICK[g->wall[r][x] >= FW_WALL_HP ? 1 : 0], x, FW_WALL_Y + r, false);
   if (g->bonus.on) sprite(PACKET, g->bonus.x, g->bonus.y, false);
+  if (g->last_kill && fw_enemy_at(g, g->kill_x, g->kill_y) < 0) sprite(BURST, g->kill_x, g->kill_y, false);
   for (int b = 0; b < FW_BOMBS; b++) {        /* a falling bug: a short zigzag */
     if (!g->bomb[b].on) continue;
     int x0 = g->bomb[b].x * CELL + 3, y0 = FIELD_Y + g->bomb[b].y * CELL;

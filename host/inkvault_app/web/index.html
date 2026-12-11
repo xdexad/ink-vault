@@ -180,6 +180,7 @@
             <label><input type="radio" name="etype" value="password" checked> Sign-in</label>
             <label><input type="radio" name="etype" value="identity"> Identity profile</label>
             <label id="e-type-card"><input type="radio" name="etype" value="card"> Payment card</label>
+            <label><input type="radio" name="etype" value="note"> Note</label>
           </div>
           <label class="field">Title<input id="e-title" maxlength="64" spellcheck="false"></label>
 
@@ -239,6 +240,14 @@
             </div>
             <p class="hint" id="e-exp-hint">optional · the device marks the entry when the date comes close</p>
           </div>
+          <div class="field" id="e-notes-row">Note
+            <textarea id="e-notes" rows="3" maxlength="160" spellcheck="false"
+              placeholder="optional · up to 160 characters"></textarea>
+            <p class="hint" id="e-notes-hint">stored on the device and never shown here: read it on the device by holding SHOW</p>
+            <label class="check plainc" id="e-notes-rm-row" hidden><input type="checkbox" id="e-notes-rm"> Remove the stored note</label>
+          </div>
+          <label class="check plainc" id="e-pin-row" hidden><input type="checkbox" id="e-pin"> Pinned: at the top of the
+            device's entry list (also: hold BACK on the entry, on the device)</label>
 
           <div class="confirm" id="e-confirm" hidden>
             <span class="confirm-icon" aria-hidden="true"></span>

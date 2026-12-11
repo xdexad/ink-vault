@@ -182,6 +182,14 @@ On the right a row may carry an **expiry marker**: `12d` when the entry expires 
 `!5d`, `!5h` or `!` when it expires within 7 days or has expired. Markers need a set clock. With host info on
 and the app connected, the status bar shows the computer's load (`c24 r67`) instead of the entry count.
 
+**Pinned entries** stay at the top of the list in either order (among themselves in the same order as the rest);
+their tag has a folded top-right corner. Pin or unpin an entry by **holding BACK** (B1) on its entry screen, in the
+desktop app (entry editor → "Pinned"), or on the console with `entry pin <id> on|off`.
+
+The desktop app's entry editor also writes **notes** (up to 160 characters; a "Note" entry is a title and its text).
+The app never reads a note back: it only knows that one is stored, can replace it or remove it. Read it on the
+device (section 8.2).
+
 Keys: **B1 / B2** move (hold to scroll; after about two seconds of holding the list moves a page at a time),
 **OPEN** (B4) opens the entry, **MENU** (B3) opens the main menu; **holding MENU** jumps to the next initial letter
 (in A-Z order the next letter group, after the last one back to the first). The list holds every entry of the
@@ -191,13 +199,15 @@ vault (up to 446), in the order the entries were added, or A-Z by title with the
 ### 8.2 Entry screen and manual typing
 
 The entry screen shows the title, user name, the password **masked as dots**, the URL, the expiry date and,
-for an entry with a 2FA secret, the current code with the seconds left. The bottom lines remind you that
+for an entry with a 2FA secret, the current code with the seconds left. An entry with a note shows "hold SHOW
+to read": the note text appears only while B2 is held (wrapped, as much as fits on the screen) and is cleared on
+release like the password. The bottom lines remind you that
 typing uses the US keyboard layout.
 
 | Button | Action |
 |---|---|
-| BACK (B1) | back to the list |
-| SHOW (B2) | **shows the password only while B2 is held**; on release a fast black/white refresh clears it |
+| BACK (B1) | back to the list; **hold** to pin the entry to the top of the list, or unpin it |
+| SHOW (B2) | **shows the password (and the note) only while B2 is held**; on release a fast black/white refresh clears it |
 | OTP (B3) | the big 2FA screen, if the entry has a 2FA secret |
 | QR (B3) | for an entry without 2FA but with an `http(s)` URL: the site address as a QR code for your phone (section 8.8) |
 | TYPE (B4) | opens the manual typing screen |
@@ -246,7 +256,7 @@ two seconds.
 | tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
-| about | name, firmware version, project link, thanks and licences; in geek mode Vix the fox wags (B4 plays it again) |
+| about | name, firmware version, project link, thanks, licences and how full the vault is ("24 entries, 3% full"); in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
 
 ### 8.4a firewall (game, `GAMES=ON`)
@@ -434,8 +444,9 @@ unlock. Until the first pairing, fill screens say `link PLAIN`. Forgetting is do
 Export the passwords as a CSV file (Chrome / Edge / Brave: Settings → Passwords → Export; Firefox: Passwords →
 ⋯ → Export; Safari: File → Export → Passwords; Bitwarden: Tools → Export vault → .csv; KeePassXC: Database →
 Export → CSV; 1Password 8: File → Export → CSV; Proton Pass: Settings → Export → CSV; Dashlane: Settings →
-Export → CSV; LastPass: Advanced options → Export). Only logins are imported: notes, aliases, cards and archived
-items are listed as skipped. Then, on the computer with the unlocked device attached:
+Export → CSV; LastPass: Advanced options → Export). Logins are imported, and the secure notes of Bitwarden,
+Proton Pass and LastPass become note entries (read them on the device by holding SHOW); aliases, cards and archived
+items are listed as skipped. Favourites (Bitwarden, 1Password, LastPass) are pinned to the top of the list. Then, on the computer with the unlocked device attached:
 
 ```bash
 cd host
@@ -489,8 +500,8 @@ An e-paper keeps its last picture without power, so the firmware is careful abou
 
 - titles, user names, URLs and expiry dates of entries; addresses and contact data of identity profiles;
 - 2FA codes (they expire within seconds);
-- a password only while B2 is held on its entry, a new password on the generator screen, and the backup words
-  once during their setup; each is cleaned off the panel with a fast refresh when you let go or leave;
+- a password or a note only while B2 is held on its entry, a new password on the generator screen, and the backup
+  words once during their setup; each is cleaned off the panel with a fast refresh when you let go or leave;
 - site QR codes (`scheme://host/path` only), for at most 120 s.
 
 **Never shown:**

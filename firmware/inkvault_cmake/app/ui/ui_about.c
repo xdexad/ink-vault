@@ -1,10 +1,14 @@
 /* About screen (menu "about", settings "firmware"): name, version, project
- * link, thanks and licenses. In geek mode Vix sits there and wags (B4 plays
+ * link, thanks, licenses and how full the vault is (entries, share of the
+ * flash store holding live records). In geek mode Vix sits there and wags (B4 plays
  * the animation again). Shows no secrets, reachable only while unlocked. */
 #include <stdio.h>
 
+#include "backup.h"
 #include "ui_internal.h"
+#include "ui.h"
 #include "vault.h"
+#include "vlog.h"
 #include "version.h"
 
 static ui_screen_t back_to;
@@ -13,6 +17,19 @@ void ui_about_open(ui_screen_t back)
 {
   back_to = back;
   ui_go(UI_ABOUT, false);
+}
+
+/* "24 entries, 3% full": entries a backup would hold, and live records (entries, history,
+ * device records) against the whole flash store, rounded up so a nonempty store never
+ * shows 0 %. */
+void ui_storage_str(char *out, unsigned size)
+{
+  vlog_stats_t st;
+  vlog_get_stats(&st);
+  uint32_t total = st.live_bytes + st.stale_bytes + st.free_bytes;
+  uint32_t pct = total ? (st.live_bytes * 100u + total - 1u) / total : 0u;
+  unsigned e = backup_entry_count();
+  snprintf(out, size, "%u entr%s, %lu%% full", e, e == 1u ? "y" : "ies", (unsigned long)pct);
 }
 
 void ui_about_render(bool full)
@@ -32,7 +49,8 @@ void ui_about_render(bool full)
   ui_text_center(y, "offline vault + 2FA", UF_12, GFX_BLACK);
   y += 16;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  y += 5;
+  y += geek ? 3 : 5;
+  int pitch = geek ? 12 : 13;                            /* geek: Vix takes the room of a line */
   static const char *const lines[] = {
     "STM32C5A3 Cortex-M33",
     "github.com/xdexad",
@@ -41,9 +59,13 @@ void ui_about_render(bool full)
     "MIT; Terminus OFL;",
     "EFF wordlist CC BY",
   };
-  for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-    ui_text(UI_MARGIN, y + 13 * (int)i, lines[i], UF_12, GFX_BLACK);
+  unsigned n = sizeof(lines) / sizeof(lines[0]);
+  for (unsigned i = 0; i < n; i++) {
+    ui_text(UI_MARGIN, y + pitch * (int)i, lines[i], UF_12, GFX_BLACK);
   }
+  char line[24];
+  ui_storage_str(line, sizeof(line));
+  ui_text(UI_MARGIN, y + pitch * (int)n, line, UF_12, GFX_BLACK);
 
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 },
                     { "BACK", UK_NORMAL, -1 }, { geek ? "WAG" : NULL, UK_NORMAL, -1 } };

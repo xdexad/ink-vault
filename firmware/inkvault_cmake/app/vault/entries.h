@@ -33,6 +33,7 @@ typedef enum {
   FIELD_PW_NEW = 11,       /* generated new password, typed but not confirmed yet (secret) */
   FIELD_PW_OLD = 12,       /* the password before the last confirmed change (secret) */
   FIELD_EXPIRES = 13,      /* u32 LE unix UTC seconds, 2000..2100 (public) */
+  FIELD_PINNED = 14,       /* u8 1: shown at the top of the entry list (public; absent = not pinned) */
   /* identity profile (ENTRY_IDENTITY); 41 / 42 are treated as secrets */
   FIELD_ID_GIVEN = 32,
   FIELD_ID_FAMILY = 33,

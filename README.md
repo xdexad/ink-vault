@@ -12,7 +12,7 @@ An optional desktop app with a local AI fills in logins and forms for you. The s
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Core: Cortex-M33" src="https://img.shields.io/badge/core-Cortex--M33-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 0.14" src="https://img.shields.io/badge/firmware-0.14-555?style=flat-square">
+  <img alt="Firmware: 0.15" src="https://img.shields.io/badge/firmware-0.15-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
@@ -57,7 +57,10 @@ second to load, then they loop. ↓
 **On its own**, with no software on the computer:
 
 - 🔑 **Stores** passwords, 2FA (TOTP) secrets, notes, identities and payment cards (never a CVV), encrypted in
-  the chip's flash. Warns before VPN, SSH and card entries expire.
+  the chip's flash. Warns before VPN, SSH and card entries expire. A password or note is shown only while a
+  button is held, then wiped from the screen.
+- 📌 **Finds entries fast**: pinned favourites on top, the list A-Z or as added, a jump to the next letter, and a
+  dark theme.
 - ⌨️ **Types** a password into any computer as a USB keyboard: pick an entry, press TYPE, click into the
   field; typing starts three seconds later.
 - ⏱️ **Shows 2FA codes** from its own real-time clock.
@@ -102,6 +105,23 @@ second to load, then they loop. ↓
 <td align="center"><sub>look-alike site:<br>nothing is typed</sub></td>
 <td align="center"><sub>fill history,<br>never a secret</sub></td>
 <td align="center"><sub>site QR code<br>for the phone</sub></td>
+</tr>
+</table>
+
+## Notes, pinned entries, dark theme and a game break (0.15)
+
+<table>
+<tr>
+<td align="center"><img src="media/screens/2026-12-11_pinned.png" width="128" alt="Entry list with two pinned entries at the top, marked by a folded corner"></td>
+<td align="center"><img src="media/screens/2026-12-11_dark-theme.png" width="128" alt="Entry list in the dark theme: white on black"></td>
+<td align="center"><img src="media/screens/2026-12-11_firewall.png" width="128" alt="firewall: a cannon defends four firewall walls against marching malware"></td>
+<td align="center"><img src="media/screens/2026-12-11_about-storage.png" width="128" alt="About screen with the number of entries and how full the vault is"></td>
+</tr>
+<tr>
+<td align="center"><sub>pinned entries on top<br>(hold BACK on an entry)</sub></td>
+<td align="center"><sub>dark theme,<br>list A-Z or as added</sub></td>
+<td align="center"><sub>firewall: a shooter<br>(build option GAMES)</sub></td>
+<td align="center"><sub>how full<br>the vault is</sub></td>
 </tr>
 </table>
 

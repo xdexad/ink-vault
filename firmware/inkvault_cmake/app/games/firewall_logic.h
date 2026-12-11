@@ -41,6 +41,7 @@ typedef struct {
   uint8_t lives, wave;
   uint8_t hit;                     /* steps left of the "hit" mark after losing a life */
   uint8_t last_kill;               /* kind + 1 of the enemy the last step destroyed (0 = none) */
+  int8_t kill_x, kill_y;           /* where it was (a burst is drawn there for one step) */
   bool over;
 } fw_game_t;
 

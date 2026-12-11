@@ -139,7 +139,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--iv-focus); 
 .list-card { flex: 1 1 420px; display: block; }
 .editor { flex: 1 1 380px; display: block; }
 .list-tools { display: flex; gap: var(--iv-s3); margin-bottom: var(--iv-s3); }
-input:not([type=radio]):not([type=checkbox]) { font: inherit; font-size: 14px; color: var(--iv-text); background: var(--iv-surface);
+input:not([type=radio]):not([type=checkbox]), textarea { font: inherit; font-size: 14px; color: var(--iv-text); background: var(--iv-surface);
   border: 1px solid var(--iv-line); border-radius: var(--iv-radius-sm); padding: var(--iv-s2) var(--iv-s3); width: 100%; min-width: 0; }
 input.mono { font-family: var(--iv-font-mono); }
 .list-tools input { flex: 1; }
@@ -158,7 +158,8 @@ input.mono { font-family: var(--iv-font-mono); }
 .empty-state { text-align: center; padding: var(--iv-s5) var(--iv-s3); }
 
 .field { display: block; font-size: 13px; color: var(--iv-text-2); margin-top: var(--iv-s3); }
-.field input { margin-top: var(--iv-s1); }
+.field input, .field textarea { margin-top: var(--iv-s1); }
+.field textarea { display: block; resize: vertical; font-family: var(--iv-font-mono); }
 .field .plain { color: var(--iv-text); font-size: 14px; margin: var(--iv-s1) 0; }
 .hint { font-size: 12px; color: var(--iv-text-2); margin: var(--iv-s1) 0 0; }
 .check { display: flex; gap: var(--iv-s2); align-items: center; color: var(--iv-accent-text); font-weight: 700; font-size: 14px; cursor: pointer; }
