@@ -4,7 +4,7 @@
     # on the uConsole (the board's own USB, CN13), board lock taken, inkvaultd stopped:
     python3 host/tests/security/check_demo_build.py link [--port /dev/ttyACM0]
     # on the laptop (ST-LINK UART console):
-    python3 host/tests/security/check_demo_build.py uart [--port /dev/ttyACM0]
+    python3 host/tests/security/check_demo_build.py uart [--port <ST-LINK VCP, found by USB id>]
 
 No button press is needed: every confirmation screen the test opens is withdrawn with CANCEL.
 Nothing is written to the vault. The clock is moved by +150 s, -150 s and (if a step is refused
@@ -136,7 +136,8 @@ def run_uart(port):
     tool = os.path.join(ROOT, "firmware", "tools", "uart.py")
 
     def cmd(*c):
-        r = subprocess.run([sys.executable, tool, "--port", port, "cmd", *c, "--wait", "2"],
+        where = ["--port", port] if port else []      # default: uart.py finds the ST-LINK console by USB id
+        r = subprocess.run([sys.executable, tool, *where, "cmd", *c, "--wait", "2"],
                            capture_output=True, text=True, timeout=30)
         return r.stdout + r.stderr
 
@@ -168,7 +169,7 @@ def main():
     if a.side == "link":
         run_link(a.port)
     else:
-        run_uart(a.port or "/dev/ttyACM0")
+        run_uart(a.port)
     fails = results.count(False)
     print("check_demo_build %s: %d checks, %d failed" % (a.side, len(results), fails))
     return 1 if fails else 0
