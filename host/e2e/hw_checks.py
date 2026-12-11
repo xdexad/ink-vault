@@ -864,9 +864,65 @@ def _check_defrag(uart):
     return bad
 
 
+def _worm_state(uart):
+    import re
+    out = uart.cmd("worm state", 0.8)
+    m = re.search(r"worm: (\w+), score (\d+), length (\d+), head (-?\d+) (-?\d+), heading (\w+), step (\d+)", out)
+    if not m:
+        return None, out
+    keys = ("state", "score", "length", "hx", "hy", "heading", "step")
+    st = {k: (v if k in ("state", "heading") else int(v)) for k, v in zip(keys, m.groups())}
+    st["paused"] = "PAUSED" in out
+    st["over"] = "GAME OVER" in out
+    st["grid"] = [ln.strip()[1:-1] for ln in out.splitlines() if ln.strip().startswith("|")]
+    return st, out
+
+
+def _check_worm(uart):
+    """worm: start state, B2 turns left at once, B3 back up, it crawls on its own, pause, B2+B3 quits.
+    The worm starts at column 7, row 18 heading up, so these few steps stay far from the edges."""
+    bad = []
+    uart.cmd("worm start", 2.0)
+    st, raw = _worm_state(uart)
+    if not st or st["state"] != "running":
+        return ["worm did not start: %s" % raw[-200:]]
+    print("worm       ", {k: st[k] for k in ("score", "length", "hx", "hy", "heading", "step")})
+    if (st["length"], st["hx"], st["heading"], len(st["grid"]), st["over"]) != (3, 7, "up", 24, False):
+        bad.append("worm start state %s" % {k: st[k] for k in ("length", "hx", "heading", "over")})
+    s0 = st["step"]
+    uart.cmd("press 2", 1.3)
+    st, _ = _worm_state(uart)
+    if st["heading"] != "left":
+        bad.append("worm LEFT: heading %s" % st["heading"])
+    uart.cmd("press 3", 1.3)
+    time.sleep(1.0)                                    # a turn pressed between two steps may wait for one
+    st, _ = _worm_state(uart)
+    if st["heading"] != "up" or st["step"] <= s0 or st["hx"] >= 7 or st["hy"] >= 18 or st["over"]:
+        bad.append("worm RIGHT: heading %s, head %d %d, steps %d -> %d%s"
+                   % (st["heading"], st["hx"], st["hy"], s0, st["step"], ", game over" if st["over"] else ""))
+    time.sleep(2.0)
+    st2, _ = _worm_state(uart)
+    if st2["step"] <= st["step"] or st2["hy"] >= st["hy"]:
+        bad.append("worm does not crawl on its own: steps %d -> %d, row %d -> %d"
+                   % (st["step"], st2["step"], st["hy"], st2["hy"]))
+    uart.cmd("press 1", 2.0)
+    p1, _ = _worm_state(uart)
+    time.sleep(2.5)
+    p2, _ = _worm_state(uart)
+    if not p1["paused"] or p2["step"] != p1["step"]:
+        bad.append("worm PAUSE: paused %s, steps %d -> %d" % (p1["paused"], p1["step"], p2["step"]))
+    uart.cmd("press 1", 1.5)
+    uart.cmd("chord 2 3", 2.0)
+    st, _ = _worm_state(uart)
+    if st["state"] != "off" or ui_screen(uart) != "menu":
+        bad.append("worm B2+B3: game %s, screen %s" % (st["state"], ui_screen(uart)))
+    return bad
+
+
 def check_games(uart):
     """Games build (GAMES=ON): firewall moves, fires, steps on its own, pauses, quits with B2+B3, ends on a
-    lock; the falling-blocks game starts and quits; defrag launches, steps, pauses and quits. Skipped on a build without games."""
+    lock; the falling-blocks game starts and quits; defrag launches, steps, pauses and quits; worm turns, crawls,
+    pauses and quits. Skipped on a build without games."""
     if "unknown" in uart.cmd("firewall state", 0.8).lower():
         print("games: not in this build (GAMES=OFF) - skipped")
         return 0
@@ -933,6 +989,7 @@ def check_games(uart):
     if "tetris: off" not in out or ui_screen(uart) != "menu":
         bad.append("tetris quit")
     bad += _check_defrag(uart)
+    bad += _check_worm(uart)
     for b in bad:
         print("FAIL", b)
     print("games:", "ok" if not bad else "%d problem(s)" % len(bad))
