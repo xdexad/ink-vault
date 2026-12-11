@@ -573,6 +573,9 @@ class MockVault:
                         it[TEXT_TAGS[tag]] = val.decode()
                     else:
                         it.pop(TEXT_TAGS[tag], None)
+                elif tag == T_PASSWORD and not val:          # removed, and its date with it
+                    it["flags"] &= ~FLAG_PASSWORD
+                    it.pop("changed", None)
                 elif tag in (T_GENERATE, T_PASSWORD):        # the value itself is not kept
                     it["flags"] |= FLAG_PASSWORD
                     it["changed"] = int(time.time())         # stamped like the device (its clock is set)

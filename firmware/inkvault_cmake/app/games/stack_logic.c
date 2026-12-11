@@ -1,5 +1,5 @@
-/* Falling-blocks game logic, see tetris_logic.h. */
-#include "tetris_logic.h"
+/* Falling-blocks game logic, see stack_logic.h. */
+#include "stack_logic.h"
 
 #include <string.h>
 

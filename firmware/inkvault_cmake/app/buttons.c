@@ -371,6 +371,19 @@ bool buttons_emulate_chord(uint8_t a, uint8_t b, uint16_t hold_ms)
   return script_add(s, 3);
 }
 
+bool buttons_emulate_over(uint8_t a, uint8_t b, uint16_t b_ms)
+{
+  if (!valid(a) || !valid(b) || a == b) return false;
+  if (b_ms == 0u) b_ms = EMU_CLICK_MS;
+  const script_step_t s[] = {
+    { 0, BUTTON_MASK(a) },
+    { 1500u, (uint8_t)(BUTTON_MASK(a) | BUTTON_MASK(b)) },
+    { b_ms, BUTTON_MASK(a) },
+    { 2000u, 0 },
+  };
+  return script_add(s, 4);
+}
+
 const char *buttons_evt_name(button_evt_type_t type)
 {
   switch (type) {

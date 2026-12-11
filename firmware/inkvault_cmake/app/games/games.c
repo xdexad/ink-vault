@@ -3,7 +3,7 @@
 
 #include "defrag.h"
 #include "firewall.h"
-#include "tetris.h"
+#include "stack.h"
 #include "ui.h"
 #include "ui_internal.h"
 #include "worm.h"
@@ -18,7 +18,7 @@ void games_set(game_id_t id)
 void games_render(bool full)
 {
   switch (active) {
-    case GAME_TETRIS:   tetris_render(full); break;
+    case GAME_STACK:   stack_render(full); break;
     case GAME_FIREWALL: firewall_render(full); break;
     case GAME_DEFRAG:   defrag_render(full); break;
     case GAME_WORM:     worm_render(full); break;
@@ -29,7 +29,7 @@ void games_render(bool full)
 void games_event(const button_evt_t *e)
 {
   switch (active) {
-    case GAME_TETRIS:   tetris_event(e); break;
+    case GAME_STACK:   stack_event(e); break;
     case GAME_FIREWALL: firewall_event(e); break;
     case GAME_DEFRAG:   defrag_event(e); break;
     case GAME_WORM:     worm_event(e); break;
@@ -40,7 +40,7 @@ void games_event(const button_evt_t *e)
 void games_tick(void)
 {
   switch (active) {
-    case GAME_TETRIS:   tetris_tick(); break;
+    case GAME_STACK:   stack_tick(); break;
     case GAME_FIREWALL: firewall_tick(); break;
     case GAME_DEFRAG:   defrag_tick(); break;
     case GAME_WORM:     worm_tick(); break;
@@ -52,7 +52,7 @@ void games_tick(void)
 
 void games_stop(void)
 {
-  tetris_stop();
+  stack_stop();
   firewall_stop();
   defrag_stop();
   worm_stop();

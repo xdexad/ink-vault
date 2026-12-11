@@ -86,6 +86,8 @@ bool buttons_emulate_click(uint8_t button);
 bool buttons_emulate_long(uint8_t button, uint16_t hold_ms);
 bool buttons_emulate_double(uint8_t button);
 bool buttons_emulate_chord(uint8_t a, uint8_t b, uint16_t hold_ms);
+/* Hold a; 1.5 s later press b on top of it for b_ms (0: a click), then a alone for 2 s more. */
+bool buttons_emulate_over(uint8_t a, uint8_t b, uint16_t b_ms);
 
 const char *buttons_evt_name(button_evt_type_t type);
 

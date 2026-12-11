@@ -36,7 +36,7 @@
 #include "pwgen.h"
 #include "wordlist.h"
 #if INKVAULT_GAMES
-#include "tetris.h"
+#include "stack.h"
 #endif
 #include "usb.h"
 #include "settings.h"

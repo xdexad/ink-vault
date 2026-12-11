@@ -95,6 +95,7 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
 
   const entry_field_desc_t *pw = given(fields, count, FIELD_PASSWORD);
   bool new_pw = pw && pw->len && !given(fields, count, FIELD_CHANGED);   /* stamp unless it differs not */
+  bool pw_gone = pw && pw->len == 0u;                       /* the password removed: its date goes too */
   if (*id != 0u) {
     r = vlog_get(*id, &old_type, plain, sizeof(plain), &old);
     if (r != VLOG_OK) {
@@ -112,7 +113,7 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
       uint8_t t = plain[i];
       uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
       if (i + 3u + l > old) break;
-      bool keep = given(fields, count, t) == NULL && !(new_pw && t == FIELD_CHANGED);
+      bool keep = given(fields, count, t) == NULL && !((new_pw || pw_gone) && t == FIELD_CHANGED);
       if (keep && !put_field(&n, t, &plain[i + 3], l)) r = VLOG_ERR_TOO_BIG;
       i += 3u + l;
     }

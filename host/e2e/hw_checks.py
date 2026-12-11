@@ -26,6 +26,7 @@ import shlex
 import subprocess
 import sys
 import time
+import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -982,12 +983,12 @@ def check_games(uart):
     if st["state"] != "off" or ui_screen(uart) != "lock":
         bad.append("lock during the game: game %s, screen %s" % (st["state"], ui_screen(uart)))
     unlock(uart)
-    out = uart.cmd("tetris start", 2.0) + uart.cmd("tetris state", 0.8)
-    if "tetris: running" not in out:
-        bad.append("tetris did not start")
-    out = uart.cmd("tetris quit", 1.5)
-    if "tetris: off" not in out or ui_screen(uart) != "menu":
-        bad.append("tetris quit")
+    out = uart.cmd("stack start", 2.0) + uart.cmd("stack state", 0.8)
+    if "stack: running" not in out:
+        bad.append("stack did not start")
+    out = uart.cmd("stack quit", 1.5)
+    if "stack: off" not in out or ui_screen(uart) != "menu":
+        bad.append("stack quit")
     bad += _check_defrag(uart)
     bad += _check_worm(uart)
     for b in bad:
@@ -1250,6 +1251,22 @@ def check_notes(uart):
             bad.append("the note text did not appear while SHOW was held")
         if list(after.getdata()) != list(before.getdata()):
             bad.append("the screen after the release differs from before (note left on the screen?)")
+        # another key while SHOW is held: the secret goes, and the key does nothing else (BACK, QR, TYPE)
+        for key, name in (("over 2 1", "BACK"), ("over 2 1 1200", "hold BACK"), ("over 2 3", "QR"),
+                          ("over 2 4", "TYPE")):
+            uart.cmd(key, 0.5)                  # hold SHOW; 1.5 s later the other key on top; SHOW 2 s more
+            time.sleep(6.5)
+            scr = ui_screen(uart)
+            again = _fb(uart, tmp % "again")
+            print("SHOW + %-9s -> screen %s" % (name, scr))
+            if scr != "entry":
+                bad.append("SHOW + %s left the entry screen (%s)" % (name, scr))
+                uart.cmd("ui open %d" % eid, 2.5)
+            elif list(again.getdata()) != list(before.getdata()):
+                bad.append("SHOW + %s: the screen differs from before" % name)
+        pins = uart.cmd("ui list", 1.0)
+        if re.search(r"\*\s+#%d\s" % eid, pins):
+            bad.append("SHOW + hold BACK pinned the entry")
     finally:
         uart.cmd("press 1", 1.5)
         out = uart.cmd("entry del %d" % eid, 1.5)

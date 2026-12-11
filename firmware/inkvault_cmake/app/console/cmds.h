@@ -19,6 +19,7 @@ void cmd_press(int argc, char **argv);
 void cmd_long(int argc, char **argv);
 void cmd_double(int argc, char **argv);
 void cmd_chord(int argc, char **argv);
+void cmd_over(int argc, char **argv);
 void cmd_led(int argc, char **argv);
 void cmd_dfu(int argc, char **argv);
 void cmd_icache(int argc, char **argv);

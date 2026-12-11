@@ -39,7 +39,7 @@
 #include "pwgen.h"
 #include "wordlist.h"
 #if INKVAULT_GAMES
-#include "tetris.h"
+#include "stack.h"
 #endif
 #include "usb.h"
 #include "settings.h"
@@ -166,7 +166,7 @@ static void vault_check(void)
       console_printf("  #%-3u %s    %-24s %s\n", r.row[i].id, (r.row[i].flags & PWCHECK_WEAK) ? "weak" : "old ", t, why);
     }
   }
-  if (r.reused + r.weak + r.old > r.n) console_printf("  (%u rows shown)\n", r.n);
+  if (r.n == PWSCAN_ROWS) console_printf("  (%u rows shown)\n", r.n);
 }
 
 /* Development console for the vault; the real UI enters the PIN with the

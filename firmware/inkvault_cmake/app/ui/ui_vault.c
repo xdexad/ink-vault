@@ -45,6 +45,8 @@ static struct {
   bool reveal;
   uint8_t note_page, note_pages;   /* the page of a long note shown while SHOW is held */
   uint32_t reveal_t;               /* when SHOW went down or the page last turned */
+  uint8_t eat, eat_long;           /* buttons whose gesture hid a secret: their events are dropped to its end */
+  uint32_t eat_t;                  /* last eaten event (a stuck mask clears itself) */
   uint32_t otp_slot;         /* last drawn 2-second slot */
   ui_screen_t back;          /* screen to return to from the manual_type screen */
   ui_screen_t entry_back;    /* BACK from an entry / its codes: the list, or the password check */
@@ -980,9 +982,23 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
       break;
     }
 
-    case UI_ENTRY:
+    case UI_ENTRY: {
+      uint8_t bit = (e->button >= 1u && e->button <= 4u) ? (uint8_t)(1u << (e->button - 1u)) : 0u;
+      if (bit && (v.eat & bit)) {                      /* the rest of a gesture that hid a secret: drop it */
+        v.eat_t = HAL_GetTick();
+        if (e->type == BTN_EVT_LONG || e->type == BTN_EVT_REPEAT) v.eat_long |= bit;
+        if (e->type == BTN_EVT_SHORT || e->type == BTN_EVT_DOUBLE ||
+            (e->type == BTN_EVT_UP && (v.eat_long & bit))) {
+          v.eat &= (uint8_t)~bit;
+          v.eat_long &= (uint8_t)~bit;
+        }
+        break;
+      }
       if (v.reveal && e->button != 2) {                /* another key while a secret is shown: hide it, nothing else */
         v.reveal = false;
+        v.eat |= (uint8_t)(bit | 0x2u);                /* that key's gesture and SHOW's own, to their ends */
+        v.eat_long = 0x2u;                             /* SHOW was held: its gesture ends with its release */
+        v.eat_t = HAL_GetTick();
         ui_go_clean(UI_ENTRY);
         break;
       }
@@ -1007,6 +1023,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
       else if (shortp && e->button == 3) (void)ui_vault_qr(v.ids[v.cur]);
       if (shortp && e->button == 4) open_manual(UI_ENTRY, AT_LOGIN);
       break;
+    }
 
     case UI_TOTP:
       if (shortp && (e->button == 1 || e->button == 2)) {
@@ -1058,6 +1075,11 @@ void ui_vault_tick(ui_screen_t s)
       }
     }
     return;
+  }
+  if (v.eat && HAL_GetTick() - v.eat_t > 1500u) {      /* a gesture that never ended (a chord, a lock) */
+    bool held = false;
+    for (uint8_t b = 1; b <= 4u; b++) held = held || ((v.eat & (1u << (b - 1u))) && buttons_is_pressed(b));
+    if (!held) v.eat = v.eat_long = 0u;
   }
   if (v.reveal && !buttons_is_pressed(2)) {   /* SHOW is up (its release went to another screen): hide */
     v.reveal = false;

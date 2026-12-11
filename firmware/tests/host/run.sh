@@ -32,11 +32,11 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_fill_policy.c" "$APP/link/fill_policy.c" -o "$OUT/test_fill_policy"
 "$OUT/test_fill_policy"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
-  "$HERE/test_tetris.c" "$APP/games/tetris_logic.c" -o "$OUT/test_tetris"
+  "$HERE/test_stack.c" "$APP/games/stack_logic.c" -o "$OUT/test_stack"
 gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_vault" -I"$APP/vault" -I"$APP/crypto" \
   "$HERE/test_pwcheck.c" "$APP/vault/pwcheck.c" "$APP/vault/pwscan.c" -o "$OUT/test_pwcheck"
 "$OUT/test_pwcheck"
-"$OUT/test_tetris"
+"$OUT/test_stack"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/games" \
   "$HERE/test_firewall.c" "$APP/games/firewall_logic.c" -o "$OUT/test_firewall"
 "$OUT/test_firewall"

@@ -387,6 +387,13 @@ int main(void)
     uint16_t pl = 0;
     CHECK(entry_field(e2, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 6u && memcmp(pwb, "fourth", 6) == 0,
           "changed: the password itself is stored");
+    fake_rtc_now = 1800000000u;
+    CHECK(entry_update(&e2, 0, pw2, 1) == VLOG_OK && entry_changed(e2, &t), "changed: stamped again");
+    const entry_field_desc_t nopw[] = { { FIELD_PASSWORD, 0, NULL } };
+    pl = 99;
+    CHECK(entry_update(&e2, 0, nopw, 1) == VLOG_OK && !entry_changed(e2, &t) &&
+          entry_field(e2, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 0u,
+          "changed: a removed password takes its date along");
     unlocked = false;
   }
   printf("test_vlog: %d checks, %d failures\n", checks, failures);

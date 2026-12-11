@@ -256,7 +256,7 @@ two seconds.
 | history | the fill history (8.7) |
 | password check | weak and reused passwords (8.9a) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
-| tetris | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
+| stack | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
 | defrag | break fragmented blocks with a bouncing ball (8.4b); builds with `GAMES=ON` only, stores nothing |
 | worm | a worm crawls through memory and eats packets (8.4c); builds with `GAMES=ON` only, stores nothing |

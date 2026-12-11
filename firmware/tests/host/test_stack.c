@@ -1,12 +1,12 @@
-/* Host tests for the falling-blocks game logic (app/games/tetris_logic.c):
+/* Host tests for the falling-blocks game logic (app/games/stack_logic.c):
  * shapes, rotation + wall kicks, collisions, line clears, scoring, game over,
  * and a random-play run that checks the well invariants.
- * Build and run: firmware/tests/host/run.sh (or the gcc line in run_tetris.sh) */
+ * Build and run: firmware/tests/host/run.sh (or the gcc line in run_stack.sh) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "tetris_logic.h"
+#include "stack_logic.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -93,7 +93,7 @@ static void test_line_clear(void)
   tt_drop(&g);
   CHECK(g.last_clear == 4 && g.lines == 4, "four lines (%u)", g.last_clear);
   CHECK(filled(&g) == 1 && g.cell[TT_H - 1][0] == 3, "rows above moved down");
-  CHECK(g.score >= 800u, "tetris scores 800 (+ drop) (%lu)", (unsigned long)g.score);
+  CHECK(g.score >= 800u, "four lines score 800 (+ drop) (%lu)", (unsigned long)g.score);
   /* single line in the middle of the stack keeps the rows below */
   tt_new(&g, 5);
   for (int x = 0; x < TT_W; x++) g.cell[TT_H - 1][x] = (x == 4) ? 0 : 1;   /* row 19 has a hole */
@@ -165,6 +165,6 @@ int main(void)
   test_line_clear();
   test_game_over();
   test_random_play();
-  printf("test_tetris: %s (%d failures)\n", fails ? "FAILED" : "ok", fails);
+  printf("test_stack: %s (%d failures)\n", fails ? "FAILED" : "ok", fails);
   return fails ? 1 : 0;
 }

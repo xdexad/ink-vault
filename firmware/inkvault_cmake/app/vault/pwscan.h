@@ -23,7 +23,7 @@ typedef struct {
   uint16_t reused;   /* entries whose password another entry has too */
   uint16_t groups;
   uint16_t weak;
-  uint16_t old;      /* passwords set over a year ago (not weak, not reused: listed last) */
+  uint16_t old;      /* passwords set over a year ago (counted like weak; a row only if neither reused nor weak) */
   uint16_t n;        /* rows (at most PWSCAN_ROWS; more entries are counted, not listed) */
   pwscan_row_t row[PWSCAN_ROWS];
 } pwscan_t;

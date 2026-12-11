@@ -1,8 +1,8 @@
 /* Falling-blocks game logic (no HAL, no drawing): a 10 x 20 well, seven
  * tetrominoes, rotation with simple wall kicks, line clears, score.
- * Host-tested in firmware/tests/host/test_tetris.c; drawn by tetris.c. */
-#ifndef TETRIS_LOGIC_H
-#define TETRIS_LOGIC_H
+ * Host-tested in firmware/tests/host/test_stack.c; drawn by stack.c. */
+#ifndef STACK_LOGIC_H
+#define STACK_LOGIC_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,4 +42,4 @@ bool tt_shape_cell(uint8_t k, uint8_t rot, int x, int y);
 /* Gravity period for the current level, ms. */
 uint32_t tt_gravity_ms(const tt_game_t *g);
 
-#endif /* TETRIS_LOGIC_H */
+#endif /* STACK_LOGIC_H */

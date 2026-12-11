@@ -9,7 +9,7 @@
 #if INKVAULT_GAMES
 #include "defrag.h"
 #include "firewall.h"
-#include "tetris.h"
+#include "stack.h"
 #include "worm.h"
 #endif
 
@@ -32,7 +32,7 @@ static const item_t items[] = {
   { "computers",  NULL,   ui_pairs_open },          /* value: count, filled in when drawn */
 #endif
 #if INKVAULT_GAMES
-  { "tetris",     NULL,   tetris_open },
+  { "stack",     NULL,   stack_open },
   { "firewall",   NULL,   firewall_open },
   { "defrag",     NULL,   defrag_open },
   { "worm",       NULL,   worm_open },

@@ -1,5 +1,5 @@
-/* Falling-blocks game screen, see tetris.h; game logic in tetris_logic.c. */
-#include "tetris.h"
+/* Falling-blocks game screen, see stack.h; game logic in stack_logic.c. */
+#include "stack.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +9,7 @@
 #include "display.h"
 #include "games.h"
 #include "main.h"
-#include "tetris_logic.h"
+#include "stack_logic.h"
 #include "ui.h"
 #include "ui_internal.h"
 #include "vault.h"
@@ -36,15 +36,15 @@ static void new_game(void)
   t.on = true;
 }
 
-void tetris_open(void)
+void stack_open(void)
 {
   if (vault_state() != VAULT_UNLOCKED) return;
   new_game();
-  games_set(GAME_TETRIS);
+  games_set(GAME_STACK);
   ui_go(UI_GAME, false);
 }
 
-void tetris_stop(void)
+void stack_stop(void)
 {
   if (t.g.score > t.best) t.best = t.g.score;
   memset(&t.g, 0, sizeof(t.g));
@@ -53,7 +53,7 @@ void tetris_stop(void)
 
 static void quit(void)
 {
-  tetris_stop();
+  stack_stop();
   ui_menu_open();
 }
 
@@ -71,12 +71,12 @@ static void draw_cell(int x, int y, uint8_t v, bool falling)
   }
 }
 
-void tetris_render(bool full)
+void stack_render(bool full)
 {
   (void)full;
   char s[16];
   snprintf(s, sizeof(s), "%lu", (unsigned long)t.g.score);
-  ui_status_bar("tetris", s, false);
+  ui_status_bar("stack", s, false);
   gfx_rect(WELL_X - 1, WELL_Y - 1, TT_W * CELL + 2, TT_H * CELL + 2, GFX_BLACK);
   for (int y = 0; y < TT_H; y++) {
     for (int x = 0; x < TT_W; x++) {
@@ -118,7 +118,7 @@ void tetris_render(bool full)
   ui_softkeys(k);
 }
 
-void tetris_event(const button_evt_t *e)
+void stack_event(const button_evt_t *e)
 {
   if (!t.on || vault_state() != VAULT_UNLOCKED) {
     quit();
@@ -145,19 +145,19 @@ void tetris_event(const button_evt_t *e)
   if (changed) ui_redraw();
 }
 
-void tetris_tick(void)
+void stack_tick(void)
 {
   if (!t.on) {
     if (ui_current() == UI_GAME) ui_menu_open();   /* came back after a request: the game is over */
     return;
   }
   if (vault_state() != VAULT_UNLOCKED) {      /* the vault closed under the game: full UI lock */
-    tetris_stop();
+    stack_stop();
     if (ui_current() == UI_GAME) ui_lock();
     return;
   }
   if (ui_current() != UI_GAME) {              /* lock, idle screen, companion request: end now */
-    tetris_stop();
+    stack_stop();
     return;
   }
   uint32_t now = HAL_GetTick();
@@ -169,23 +169,23 @@ void tetris_tick(void)
 
 /* ------------------------------------------------------------------ */
 
-void tetris_cmd(int argc, char **argv)
+void stack_cmd(int argc, char **argv)
 {
   const char *sub = argc > 1 ? argv[1] : "start";
   if (strcmp(sub, "start") == 0) {
     if (vault_state() != VAULT_UNLOCKED) {
-      console_puts("tetris: unlock the vault first\n");
+      console_puts("stack: unlock the vault first\n");
       return;
     }
     ui_screen_t cur = ui_current();
     if (cur != UI_LIST && cur != UI_MENU && cur != UI_GAME) {
-      console_printf("tetris: open the entry list or the menu first (screen %s)\n", ui_screen_name());
+      console_printf("stack: open the entry list or the menu first (screen %s)\n", ui_screen_name());
       return;
     }
-    tetris_open();
-    console_puts("tetris: started (B1 drop, B2 left, B3 right, B4 turn, B2+B3 quits)\n");
+    stack_open();
+    console_puts("stack: started (B1 drop, B2 left, B3 right, B4 turn, B2+B3 quits)\n");
   } else if (strcmp(sub, "state") == 0) {
-    console_printf("tetris: %s, score %lu, lines %u, level %u, next %u%s\n", t.on ? "running" : "off",
+    console_printf("stack: %s, score %lu, lines %u, level %u, next %u%s\n", t.on ? "running" : "off",
                    (unsigned long)t.g.score, t.g.lines, t.g.level, t.g.next, t.g.over ? ", GAME OVER" : "");
     if (!t.on) return;
     for (int y = 0; y < TT_H; y++) {
@@ -200,9 +200,9 @@ void tetris_cmd(int argc, char **argv)
       console_printf("  %s\n", row);
     }
   } else if (strcmp(sub, "quit") == 0) {
-    if (t.on && ui_current() == UI_GAME) quit(); else tetris_stop();
-    console_puts("tetris: off\n");
+    if (t.on && ui_current() == UI_GAME) quit(); else stack_stop();
+    console_puts("stack: off\n");
   } else {
-    console_puts("usage: tetris [start|state|quit]\n");
+    console_puts("usage: stack [start|state|quit]\n");
   }
 }

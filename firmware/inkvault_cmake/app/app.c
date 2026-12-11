@@ -60,7 +60,7 @@
 #if INKVAULT_GAMES
 #include "defrag.h"
 #include "firewall.h"
-#include "tetris.h"
+#include "stack.h"
 #include "worm.h"
 #endif
 #include "usb.h"
@@ -161,7 +161,7 @@ static const console_cmd_t commands[] = {
   { "ccid",  "[status|pub|selftest|gen|pinreset|apdu <hex>] smart card", ccid_cmd },
 #endif
 #if INKVAULT_GAMES
-  { "tetris", "[start|state|quit] falling-blocks game (menu)", tetris_cmd },
+  { "stack", "[start|state|quit] falling-blocks game (menu)", stack_cmd },
   { "firewall", "[start|state|quit] shooter game (menu)", firewall_cmd },
   { "defrag", "[start|state|quit] block-breaking game (menu)", defrag_cmd },
   { "worm", "[start|state|quit] worm game: eat packets, grow (menu)", worm_cmd },
@@ -178,6 +178,7 @@ static const console_cmd_t commands[] = {
   { "long",  "<1-4> [ms] emulate a long press",               cmd_long },
   { "double","<1-4> emulate a double click",                  cmd_double },
   { "chord", "<a> <b> [ms] emulate a two-button chord",       cmd_chord },
+  { "over",  "<a> <b> [ms] hold a, press b on top of it",     cmd_over },
   { "led",   "[red|blue|all <mode>|flash [n]] status LEDs",   cmd_led },
   { "rot",   "<0-3> [m] screen rotation, m = mirror",         display_cmd_rot },
   { "fb",    "dump the frame buffers (dev: tools/fb_png.py)", display_cmd_fb },

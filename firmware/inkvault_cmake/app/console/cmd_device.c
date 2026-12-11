@@ -41,7 +41,7 @@
 #include "pwgen.h"
 #include "wordlist.h"
 #if INKVAULT_GAMES
-#include "tetris.h"
+#include "stack.h"
 #endif
 #include "usb.h"
 #include "settings.h"
@@ -481,6 +481,18 @@ void cmd_chord(int argc, char **argv)
   }
   uint16_t hold = (argc > 3) ? (uint16_t)atoi(argv[3]) : 0u;
   emu_result(buttons_emulate_chord((uint8_t)a, (uint8_t)b, hold));
+}
+
+void cmd_over(int argc, char **argv)
+{
+  int a = arg_button(argc, argv, 1);
+  int b = arg_button(argc, argv, 2);
+  if (!a || !b || a == b) {
+    console_puts("usage: over <held 1-4> <pressed 1-4> [press ms]\n");
+    return;
+  }
+  uint16_t ms = (argc > 3) ? (uint16_t)atoi(argv[3]) : 0u;
+  emu_result(buttons_emulate_over((uint8_t)a, (uint8_t)b, ms));
 }
 
 void cmd_led(int argc, char **argv)
