@@ -297,6 +297,17 @@ secret, because no link command returns one (§6.1). The device reports its opti
   enabled on the device, at most every 5 s, and it does not count as activity for the auto-lock.
 - **Device clock** **[done]** — the app sets the device clock (2FA codes depend on it) only from an
   NTP-synchronised computer; changes beyond a small budget need the owner's confirmation (§10).
+- **Password age** **[done, 1.0]** — the device stamps the date a password was set (public field, tag 15)
+  whenever a write brings a different password and the clock is set. A computer can neither give nor
+  remove it (the link refuses the tag), and since 1.1 the kernel calls that write entries refuse it from
+  application code as well; a restore keeps the dates of the backup. The date follows the device clock, so
+  it is as good as that clock (§10).
+- **Device fingerprint** **[done, 1.1]** — the lock and about screens show a 5 x 5 picture and a code made in
+  the kernel from the hardware unique key (SAES with DHUK -> SHA-256 -> 5 public bytes). Nothing readable
+  over SWD gives it, so another board cannot compute it. It is shown openly, though: a look-alike built by
+  someone who has seen the screen can show a copy. It helps the owner notice a swapped device, it does not
+  prove that a device is genuine (a paired computer notices a swap anyway: the stored pair key no longer
+  resumes the encrypted link).
 
 ### 6.8 Smart card (PIV) **[option: CCID]**
 
@@ -445,6 +456,8 @@ Findings from our own reviews, fuzzing and board tests:
 | Field order | the device types the confirmed set of fields, not in a fixed order | by design (§6.3) |
 | Restore was not transactional | the vault was replaced entry by entry; a power cut or unplugging during that pass left a partial vault | **fixed**: the new entries are staged next to the old ones and switched on by one commit record; a cut, lock or error before it leaves the old vault intact (host test with power cuts inside writes and garbage collection, board test with a reset while a restore is open) |
 | Crash with secrets in RAM (review) | a fault handler that only looped kept the vault key in RAM until power-off; a debugger or a warm reset could read it | **fixed**: faults wipe all SRAM in hardware and reset (§6.5) |
+| Device id on the lock screen (review, 1.1) | the old "device XXXX-XXXX" line was a hash of the chip's unique id, which a debugger reads, so it could be computed for a look-alike | **fixed**: the fingerprint comes from the hardware unique key inside the kernel (§6.7); a copy shown by someone who saw the screen stays possible |
+| Password date from application code (review, 1.1) | compromised application code could write any "password set" date through the entry-writing kernel calls | **fixed** for those calls (the kernel refuses tag 15); still open: such code can move the clock within the confirmation rules, which run in application code, or restore a self-made backup |
 | Plain lock in encrypted-link builds | a program that did not pair can lock the vault and end the session | **by design** (denial of service only, §6.4) |
 
 ## 11. Cryptography summary
