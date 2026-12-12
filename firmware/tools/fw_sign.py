@@ -30,7 +30,7 @@ import time
 
 # -- flash layout (boot_image.h) ----------------------------------------------------------------
 BOOT_BASE = 0x08000000
-BOOT_SIZE = 0x8000
+BOOT_SIZE = 0x6000                 # bootloader code; 0x08006000 is the version floor page
 MAN_ADDR = 0x08008000
 APP_ADDR = 0x0800A000
 APP_END = 0x08080000
@@ -116,12 +116,12 @@ def _rfc6979_k(d, h):
 def sign(d, h):
     """(r, s) of the 32-byte hash h, low-s form."""
     e = int.from_bytes(h, "big")
-    while True:
-        k = _rfc6979_k(d, h)
-        r = pub_of(k)[0] % N
-        s = pow(k, -1, N) * (e + r * d) % N
-        if r and s:
-            return r, min(s, N - s)
+    k = _rfc6979_k(d, h)
+    r = pub_of(k)[0] % N
+    s = pow(k, -1, N) * (e + r * d) % N
+    if not (r and s):                       # probability ~2^-256; RFC 6979 would give the same k again
+        raise ValueError("signature with r or s = 0: change the input (e.g. the build time) and sign again")
+    return r, min(s, N - s)
 
 
 def verify(pt, h, r, s):
@@ -242,12 +242,16 @@ def pack_version(s):
     if not m:
         raise ValueError("version %r is not x.y.z" % s)
     a, b, c = (int(x) for x in m.groups())
+    if max(a, b, c) > 255:
+        raise ValueError("version %r: each part must be 0..255" % s)
     return a << 24 | b << 16 | c << 8
 
 
 def make_manifest(image, d, version, git="", flags=0, build_time=None):
     if len(image) > APP_MAX:
         raise ValueError("image of %d bytes does not fit the %d-byte slot" % (len(image), APP_MAX))
+    if len(image) < 1024:
+        raise ValueError("image of %d bytes: the bootloader takes 1024 bytes or more" % len(image))
     pt = pub_of(d)
     pages = [hashlib.sha256(image[i:i + PAGE]).digest() for i in range(0, len(image), PAGE)]
     head = struct.pack("<IHHIIIIII", MAN_MAGIC, MAN_FORMAT, MAN_SIZE, pack_version(version), APP_ADDR, len(image),

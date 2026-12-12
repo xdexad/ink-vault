@@ -20,7 +20,9 @@ no InkVault bootloader yet. After that, updates go over USB.
     bootloader also refuses development images and older versions.
   - **While writing**, every page is checked against its signed hash; the manifest is written last.
   - **An update that is cut off** leaves the device in update mode until a good file arrives. B1 + B4 held at
-    power-up also starts update mode without the firmware.
+    power-up also starts update mode without the firmware. A flash word left with a double ECC error by lost
+    power, in the manifest or floor page, is erased by the bootloader's NMI handler instead of stopping the device.
+  - Signatures with r or s outside 1 … n−1 are refused before the PKA sees them.
   - **Release package:** the release bootloader trusts only the release key (id `875574c4095cdfca`). The
     development bootloader also trusts a public development key that every build is signed with.
   - **Version floor (anti-rollback):** the release bootloader keeps the highest version it has started or

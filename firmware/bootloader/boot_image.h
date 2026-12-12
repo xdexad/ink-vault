@@ -1,7 +1,8 @@
 /* InkVault signed firmware image: flash layout and manifest format.
  *
  * Flash bank 1 (512 KB):
- *   0x08000000  bootloader (32 KB): checks the application's signature at every start, receives updates
+ *   0x08000000  bootloader (24 KB): checks the application's signature at every start, receives updates
+ *   0x08006000  version floor page (8 KB): lowest version a release bootloader still takes (boot_floor.c)
  *   0x08008000  manifest page (8 KB): the manifest of the installed application (2048 bytes used)
  *   0x0800A000  application slot (472 KB)
  * Flash bank 2 (512 KB, 0x08080000): the vault (app/storage/nvm.h); the bootloader never touches it.
@@ -18,8 +19,10 @@
 #include <stdint.h>
 
 #define IV_BOOT_BASE        0x08000000u
-#define IV_BOOT_SIZE        0x8000u          /* 32 KB */
+#define IV_BOOT_SIZE        0x8000u          /* 32 KB: 24 KB of code + the version floor page */
+#ifndef IV_FLOOR_ADDR                         /* (a host test maps it elsewhere) */
 #define IV_FLOOR_ADDR       0x08006000u      /* last bootloader page: release version floor (anti-rollback) */
+#endif
 #define IV_FLOOR_MAGIC      0x31524C46u      /* "FLR1" */
 #define IV_MAN_ADDR         0x08008000u      /* manifest page */
 #define IV_APP_ADDR         0x0800A000u

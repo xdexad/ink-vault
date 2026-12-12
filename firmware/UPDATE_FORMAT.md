@@ -74,7 +74,8 @@ fields are little endian. `firmware/bootloader/boot_image.h` is the reference.
 | 1984 | 32 | signature r (big endian) |
 | 2016 | 32 | signature s (big endian) |
 
-The signature is ECDSA P-256 over SHA-256 of bytes 0–1983. `fw_sign.py` makes it deterministic (RFC 6979)
+The signature is ECDSA P-256 over SHA-256 of bytes 0–1983. The bootloader refuses r or s outside 1 … n−1 before
+it hands the signature to the PKA, which does the rest of the verification. `fw_sign.py` makes it deterministic (RFC 6979)
 with a low s.
 
 The build (`firmware/tools/build_flash.sh`) writes three files next to `inkvault.elf`:
@@ -102,6 +103,11 @@ The bootloader writes in this order:
    damaged page stops the update.
 4. The SHA-256 of the whole written image is checked, the manifest is written last, and the bootloader checks
    everything once more and restarts.
+
+Power lost in the middle of erasing or writing a flash word can leave that word with a double ECC error, which
+raises an NMI at every read. If that happens while the bootloader reads the manifest page or the floor page, it
+erases that page and restarts. A damaged manifest then means "no firmware" (update mode), and a damaged floor page
+means "no floor recorded" (the installed firmware raises it again). The device does not stop at every start.
 
 The update can be cut off at any point: a cable pulled, power lost, the computer gone (3 s without data, or the
 port closed and opened again). The device then has no valid manifest, and the bootloader stays in update mode
@@ -134,7 +140,7 @@ Reasons for a refusal include:
 - `size differs from the manifest`
 - `page hash differs`
 - `image hash differs after writing`
-- `erase failed` / `write failed`
+- `erase failed` / `write failed` / `version floor write failed`
 
 While update mode waits, the blue LED (LD3) blinks; red (LD2) means the last attempt failed. If nothing happens
 for 5 minutes and nothing was erased, the bootloader starts the installed firmware.

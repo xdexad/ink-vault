@@ -18,7 +18,7 @@
 
 static const volatile uint32_t *rec(uint32_t i)
 {
-  return (const volatile uint32_t *)(IV_FLOOR_ADDR + i * REC_WORDS * 4u);
+  return (const volatile uint32_t *)(uintptr_t)(IV_FLOOR_ADDR + i * REC_WORDS * 4u);
 }
 
 static bool rec_free(uint32_t i)
@@ -29,30 +29,34 @@ static bool rec_free(uint32_t i)
 
 uint32_t floor_get(void)
 {
+  uint32_t guard = boot_ecc_page;
+  boot_ecc_page = IV_FLOOR_ADDR;
   uint32_t best = 0;
   for (uint32_t i = 0; i < RECS; i++) {
     const volatile uint32_t *r = rec(i);
     if (r[0] == IV_FLOOR_MAGIC && r[1] == ~r[2] && r[1] > best && r[1] != 0xFFFFFFFFu) best = r[1];
   }
+  boot_ecc_page = guard;
   return best;
 }
 
-static bool append(uint32_t version)
+/* 1 = written, 0 = the write failed, -1 = no free record (page full) */
+static int append(uint32_t version)
 {
   uint32_t w[REC_WORDS] = { IV_FLOOR_MAGIC, version, ~version, 0u };
   for (uint32_t i = 0; i < RECS; i++) {
-    if (rec_free(i)) return bf_program(IV_FLOOR_ADDR + i * REC_WORDS * 4u, w, sizeof(w));
+    if (rec_free(i)) return bf_program(IV_FLOOR_ADDR + i * REC_WORDS * 4u, w, sizeof(w)) ? 1 : 0;
   }
-  return false;
+  return -1;
 }
 
 bool floor_raise(uint32_t version)
 {
   if (boot_is_dev()) return true;
+  boot_ecc_page = IV_FLOOR_ADDR;            /* an unreadable record: the page is erased (no floor recorded) */
   uint32_t f = floor_get();
-  if (version <= f) return true;
-  if (append(version)) return true;
-  /* full (or a damaged record): start the page again with the new floor */
-  if (!bf_erase(IV_FLOOR_ADDR)) return false;
-  return append(version);
+  int r = version <= f ? 1 : append(version);
+  if (r < 0 && bf_erase(IV_FLOOR_ADDR)) r = append(version);   /* full: start the page again with the new floor */
+  boot_ecc_page = 0u;
+  return r > 0;                             /* a failed write never erases the page: the old floor stays */
 }

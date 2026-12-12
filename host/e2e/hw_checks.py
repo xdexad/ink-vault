@@ -1569,6 +1569,12 @@ def check_signed(uart):
         sig[fw_sign.MAN_SIGNED + 5] ^= 1
         if not refused(port, bytes(sig), "bad signature"):
             bad.append("a bad signature erased the installed image")
+        for name, val in (("r = s = 0", 0), ("r = s = n", fw_sign.N)):      # out of range: refused before the PKA
+            z = bytearray(blob)
+            z[fw_sign.MAN_SIGNED:fw_sign.MAN_SIZE] = val.to_bytes(32, "big") * 2
+            print("  signature %s:" % name, end="")
+            if not refused(port, bytes(z), "bad signature"):
+                bad.append("a signature with %s erased the installed image" % name)
         d = fw_sign.secrets.randbelow(fw_sign.N - 1) + 1
         image = blob[fw_sign.MAN_SIZE:]
         other = fw_sign.make_manifest(image, d, "9.9.9") + image

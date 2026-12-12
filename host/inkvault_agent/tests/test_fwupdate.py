@@ -134,6 +134,10 @@ class Manifest(unittest.TestCase):
             fwupdate.parse(b"\0" * 4096)
         with self.assertRaises(ValueError):
             fw_sign.make_manifest(b"\0" * (fw_sign.APP_MAX + 1), fw_sign.dev_key(), "1.0.0")
+        with self.assertRaises(ValueError):
+            fw_sign.make_manifest(b"\0" * 1000, fw_sign.dev_key(), "1.0.0")      # the bootloader takes >= 1024
+        with self.assertRaises(ValueError):
+            fw_sign.pack_version("1.256.0")                                         # would pack to 2.0.0
 
     def test_elf_and_hex(self):
         chunks = [(0x08000000, b"\x01\x02\x03"), (0x0800A000, bytes(range(40)))]

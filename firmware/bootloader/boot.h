@@ -32,6 +32,12 @@ bool busb_start(void);
 void busb_poll(void);
 bool busb_configured(void);
 
+/* A flash word whose program or erase was cut off (power lost) can carry a double ECC error, which raises an NMI
+ * on every read. Code that reads a page it may erase sets boot_ecc_page to that page; the NMI handler
+ * (boot_vectors.c) then erases the page and restarts: a torn manifest becomes "no firmware" (update mode), a torn
+ * floor page "no floor recorded", instead of a device that stops at every start. 0 = no such page. */
+extern volatile uint32_t boot_ecc_page;
+
 /* boot_floor.c: lowest version a release bootloader still takes (anti-rollback; 0 = none recorded) */
 uint32_t floor_get(void);
 bool floor_raise(uint32_t version);           /* records `version` when it is above the floor */

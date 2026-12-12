@@ -11,6 +11,9 @@ gcc -std=c11 -Wall -Wextra -Werror -DINKVAULT_CCID=1 -I"$HERE/stub" -I"$APP/usb"
   "$HERE/test_usb.c" "$APP/usb/usb_keymap.c" "$APP/usb/usb_desc.c" -o "$OUT/test_usb_ccid"
 "$OUT/test_usb_ccid"
 "$OUT/test_usb"
+gcc -std=gnu11 -Wall -Wextra -Werror -include "$HERE/stub/floor_test.h" -I"$HERE/../../bootloader" \
+  "$HERE/test_floor.c" "$HERE/../../bootloader/boot_floor.c" -o "$OUT/test_floor"
+"$OUT/test_floor"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_link.c" "$APP/link/cobs.c" -o "$OUT/test_link"
 "$OUT/test_link"

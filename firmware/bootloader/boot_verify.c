@@ -83,9 +83,21 @@ static bool pka_start(void)
   return HAL_PKA_Init(&pka, HAL_PKA1) == HAL_OK;
 }
 
+/* 1 <= v <= n - 1 (big endian): the PKA does steps 4-7 of the verification only (RM0522 30.3.5), step 1 is ours */
+static bool in_range(const uint8_t v[32])
+{
+  bool nonzero = false;
+  for (int i = 0; i < 32; i++) nonzero |= v[i] != 0u;
+  if (!nonzero) return false;
+  for (int i = 0; i < 32; i++) {
+    if (v[i] != N[i]) return v[i] < N[i];
+  }
+  return false;                              /* equal to n */
+}
+
 bool bv_p256_verify(const uint8_t pub[65], const uint8_t h[32], const uint8_t r[32], const uint8_t s[32])
 {
-  if (pub[0] != 0x04u || !pka_start()) return false;
+  if (pub[0] != 0x04u || !in_range(r) || !in_range(s) || !pka_start()) return false;
   hal_pka_ecdsa_verif_config_t c = {
     .prime_order_size_byte = 32, .modulus_size_byte = 32, .coeff_sign = 1u, .p_coeff = A_ABS, .p_modulus = P,
     .p_base_pt_x = GX, .p_base_pt_y = GY, .p_pub_key_curve_pt_x = pub + 1, .p_pub_key_curve_pt_y = pub + 33,
@@ -135,7 +147,10 @@ const char *bv_manifest(const iv_manifest_t *m, int *key_index)
 bool bv_installed(int *key_index)
 {
   const iv_manifest_t *m = (const iv_manifest_t *)IV_MAN_ADDR;
-  if (bv_manifest(m, key_index) != NULL) return false;
+  boot_ecc_page = IV_MAN_ADDR;              /* an unreadable manifest or image: erase the manifest (update mode) */
+  bool ok = bv_manifest(m, key_index) == NULL;
   uint8_t h[32];
-  return bv_sha256((const void *)IV_APP_ADDR, m->image_size, h) && memcmp(h, m->image_sha256, 32u) == 0;
+  ok = ok && bv_sha256((const void *)IV_APP_ADDR, m->image_size, h) && memcmp(h, m->image_sha256, 32u) == 0;
+  boot_ecc_page = 0u;
+  return ok;
 }

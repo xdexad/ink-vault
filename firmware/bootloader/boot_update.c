@@ -157,10 +157,12 @@ static const char *finish(void)
   if (!bv_sha256((const void *)IV_APP_ADDR, man.image_size, h) || memcmp(h, man.image_sha256, 32u) != 0) {
     return "image hash differs after writing";
   }
+  /* release bootloader: this version is the new floor, recorded before the manifest makes the image valid, so a
+   * cut-off update after this one cannot go back below it */
+  if (!floor_raise(man.version)) return "version floor write failed";
   if (!bf_program(IV_MAN_ADDR, &man, sizeof(man))) return "manifest write failed";
   int k;
   if (!bv_installed(&k)) return "check after writing failed";
-  floor_raise(man.version);                               /* release bootloader: this version is the new floor */
   return NULL;
 }
 
