@@ -9,7 +9,7 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
   flash     dev build with GAMES=ON (skipped with --no-flash), wait for the boot screen, set the clock
   e2e       host/e2e/run.py --backend board (the fill cases on the real device)
   hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
-            order, pin, notes, settings, gate, secure (secure forgets and re-pairs the computers)
+            order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers)
   demo      with --demo: flash the DEMO=1 build, run check_demo_build.py uart + link, flash dev again
 
 --quick leaves out e2e and the slow checks (lockcycle, usbloss, secure). --desk adds the checks that use the
@@ -23,7 +23,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "settings",
+CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
           "gate", "secure"]
 SLOW = {"lockcycle", "usbloss", "secure"}
 

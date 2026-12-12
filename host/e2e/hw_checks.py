@@ -1327,11 +1327,57 @@ def check_notes(uart):
     return 1 if bad else 0
 
 
+def check_fp(uart):
+    """Device fingerprint: `fp` prints a Crockford base32 code XXXX-XXXX and a mirrored 5 x 5 picture; the lock
+    screen draws it; the same code after a hardware reset (it comes from the hardware unique key)."""
+    import re
+    alpha = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    bad = []
+
+    def read():
+        out = uart.cmd("fp", 0.8)
+        m = re.search(r"fp\s+([%s]{4}-[%s]{4})" % (alpha, alpha), out)
+        rows = [ln.strip() for ln in out.splitlines() if re.fullmatch(r"[.#]{10}", ln.strip())]
+        return (m.group(1) if m else None), rows, out
+
+    ensure_unlocked(uart)
+    code, rows, out = read()
+    print("fp", code)
+    if not code:
+        bad.append("no code in: %r" % out[-200:])
+    if len(rows) != 5:
+        bad.append("picture: %d rows, expected 5" % len(rows))
+    for r in rows:
+        cells = [r[i:i + 2] for i in range(0, 10, 2)]
+        if cells != cells[::-1]:
+            bad.append("picture row not mirrored: %s" % r)
+    if rows and not 4 <= sum(r[i:i + 2] == "##" for r in rows for i in (0, 2, 4)) <= 11:
+        bad.append("picture fill out of range: %s" % rows)
+    uart.cmd("ui lock", 1.0)
+    time.sleep(4.0)
+    if ui_screen(uart) != "lock":
+        bad.append("lock screen not shown (%s)" % ui_screen(uart))
+    r = subprocess.run(["firmware/tools/build_flash.sh", "reset"], cwd=ROOT, capture_output=True, text=True,
+                       timeout=300, env=dict(os.environ, BUILD_DIR="/tmp/ivhil_dev", GAMES="ON"))
+    if r.returncode != 0:
+        bad.append("reset failed: %s" % r.stderr.strip()[-120:])
+    time.sleep(3.0)
+    ensure_unlocked(uart)
+    code2, rows2, _ = read()
+    print("after the reset", code2)
+    if code2 != code or rows2 != rows:
+        bad.append("fingerprint changed over a reset: %s -> %s" % (code, code2))
+    for x in bad:
+        print("FAIL", x)
+    print("device fingerprint:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage}
+          "pwage": check_pwage, "fp": check_fp}
 
 
 def main():
