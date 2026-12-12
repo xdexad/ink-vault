@@ -9,8 +9,10 @@
 
 #include "console.h"
 #include "crypto.h"
+#include "devfp.h"
 #include "display.h"
 #include "epd_ssd1680.h"
+#include "fp_art.h"
 #include "leds.h"
 #include "link_fill.h"
 #include "main.h"
@@ -25,6 +27,8 @@
 #if INKVAULT_GAMES
 #include "games.h"
 #endif
+
+_Static_assert(DEVFP_LEN == FP_ART_LEN, "fingerprint length");
 
 #define BOOT_SHOW_MS       3000u
 #define USB_LOST_LOCK_MS   1500u   /* the host is gone this long -> lock */
@@ -50,7 +54,8 @@ static struct {
   uint32_t entered_ms;
   uint32_t last_input_ms;
   uint32_t drawn_minute;
-  char fingerprint[10];
+  char fp_line[4 + FP_CODE_SIZE];   /* "fp 7K3Q-9XAB" */
+  uint32_t fp_pattern;
   /* message screen */
   char msg_title[22];
   char msg[3][22];
@@ -171,14 +176,43 @@ static void local_time(uint32_t unix_s, rtc_datetime_t *dt)
   rtc_unix_to_datetime((uint32_t)((int32_t)unix_s + (int32_t)u.set.tz_min * 60), dt);
 }
 
+/* Device fingerprint: the kernel derives it from the hardware unique key (devfp.c), so a
+ * look-alike board cannot compute it from anything readable over SWD; only the 5 public
+ * bytes come out. */
 static void make_fingerprint(void)
 {
-  uint8_t h[32];
-  /* The UID area allows 32-bit reads only (errata IV-ERR-013): copy it word by word first. */
-  const volatile uint32_t *src = (const volatile uint32_t *)UID_BASE;
-  uint32_t uid[3] = { src[0], src[1], src[2] };
-  (void)crypto_sha256(uid, sizeof(uid), h);
-  snprintf(u.fingerprint, sizeof(u.fingerprint), "%02X%02X-%02X%02X", h[0], h[1], h[2], h[3]);
+  uint8_t fp[DEVFP_LEN];
+  if (devfp_get(fp)) {
+    char code[FP_CODE_SIZE];
+    fp_code(fp, code);
+    snprintf(u.fp_line, sizeof(u.fp_line), "fp %s", code);
+    u.fp_pattern = fp_pattern(fp);
+  } else {
+    snprintf(u.fp_line, sizeof(u.fp_line), "fp ----");
+    u.fp_pattern = 0;
+  }
+}
+
+const char *ui_fp_line(void)
+{
+  return u.fp_line;
+}
+
+void ui_fp_block(int y, const char *caption)
+{
+  const int cell = 6, box = FP_BLOCK_H;               /* 5 cells of 6 px, 1 px white gap, 1 px frame */
+  _Static_assert(FP_BLOCK_H == FP_GRID * 6 + 4, "fingerprint block height");
+  int tw = ui_text_w(u.fp_line, UF_12);
+  if (ui_text_w(caption, UF_12) > tw) tw = ui_text_w(caption, UF_12);
+  int x = (UI_W - (box + 6 + tw)) / 2;
+  gfx_rect(x, y, box, box, GFX_BLACK);
+  for (int r = 0; r < FP_GRID; r++) {
+    for (int c = 0; c < FP_GRID; c++) {
+      if (fp_cell(u.fp_pattern, r, c)) gfx_fill_rect(x + 2 + c * cell, y + 2 + r * cell, cell, cell, GFX_BLACK);
+    }
+  }
+  ui_text(x + box + 6, y + 4, u.fp_line, UF_12, GFX_BLACK);
+  ui_text(x + box + 6, y + 18, caption, UF_12, GFX_BLACK);
 }
 
 static const ui_key_t K_NONE = { NULL, UK_NORMAL, -1 };
@@ -276,16 +310,12 @@ static void render_lock(bool full)
     ui_anim_sprite(IVG_ANIM_DOZE, 14, 76, 3);     /* Vix dozes: a few breaths, then rests */
     ui_text(98, 92, "z", UF_12, GFX_BLACK);
     ui_text(104, 84, "Z", UF_14B, GFX_BLACK);
-    snprintf(s, sizeof(s), "device %s", u.fingerprint);
-    ui_text_center(180, s, UF_12, GFX_BLACK);
-    ui_text_center(193, "is it yours?", UF_12, GFX_BLACK);
-    y = 212;
+    ui_fp_block(180, "is it yours?");             /* device fingerprint: 180..213 */
+    y = 218;
   } else {
     ui_logo(IVG_LOGO_DROP, 49, y, full);                 /* lock (strict mode), ink drop */
-    snprintf(s, sizeof(s), "device %s", u.fingerprint);
-    ui_text_center(y + 48, s, UF_12, GFX_BLACK);
-    ui_text_center(y + 61, "is it yours?", UF_12, GFX_BLACK);
-    y += 80;
+    ui_fp_block(y + 44, "is it yours?");          /* device fingerprint: 132..165 */
+    y += 82;
   }
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   if (u.set.host_info && hs.have) {                   /* framed, fixed labels, numbers only */

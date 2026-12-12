@@ -25,6 +25,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/display.c
   app/crypto/crypto.c
   app/crypto/crypto_selftest.c
+  app/crypto/devfp.c
   app/epd_ssd1680.c
   app/gen/pwgen.c
   app/gen/wordlist.c
@@ -86,6 +87,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_settings.c
   app/ui/ui_vault.c
   app/ui/list_sort.c
+  app/ui/fp_art.c
   app/ui/ui_qr.c
   app/third_party/qrcodegen/qrcodegen.c
   app/usb/usb_cdc.c

@@ -169,6 +169,7 @@ static const console_cmd_t commands[] = {
   { "packer", "[start|state|quit] sliding-blocks game: pack equal blocks (menu)", packer_cmd },
 #endif
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
+  { "fp",    "device fingerprint (lock / about screen)",     cmd_fp },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },
   { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
   { "mpu",   INKVAULT_DEV_COMMANDS ? "[calls [reset]|test ramexec|nullwrite|sandbox ..] memory protection, kernel calls" : "[calls [reset]] memory protection, kernel calls",
