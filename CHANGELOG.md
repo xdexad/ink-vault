@@ -25,8 +25,9 @@ unchanged; paired computers stay paired. The desktop app has no changes beyond i
 
 ### Fixed
 
-- The password date (field tag 15) can no longer be written by application code at all: the kernel call that
-  writes entries refuses the tag (before, only the link refused it from a computer).
+- The kernel calls that write entries refuse the password date (field tag 15) from application code; before,
+  only the link refused it from a computer. (The date still follows the device clock, and a restore keeps the
+  dates stored in the backup.)
 - A password change in a record with no room left for the 7 date bytes is saved without the date instead of
   being refused.
 

@@ -195,6 +195,7 @@ static void make_fingerprint(void)
 
 const char *ui_fp_line(void)
 {
+  if (u.fp_pattern == 0u) make_fingerprint();         /* SAES/HASH failed at boot: try again */
   return u.fp_line;
 }
 
@@ -202,6 +203,7 @@ void ui_fp_block(int y, const char *caption)
 {
   const int cell = 6, box = FP_BLOCK_H;               /* 5 cells of 6 px, 1 px white gap, 1 px frame */
   _Static_assert(FP_BLOCK_H == FP_GRID * 6 + 4, "fingerprint block height");
+  if (u.fp_pattern == 0u) make_fingerprint();         /* SAES/HASH failed at boot: try again */
   int tw = ui_text_w(u.fp_line, UF_12);
   if (ui_text_w(caption, UF_12) > tw) tw = ui_text_w(caption, UF_12);
   int x = (UI_W - (box + 6 + tw)) / 2;

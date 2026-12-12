@@ -6,7 +6,8 @@
 # Two builds with firmware/tools/build_flash.sh (no flashing): release/ = DEMO=1 GAMES=ON (no USB debug console,
 # no development commands on the UART console), dev/ = GAMES=ON (development console). Each as .elf/.bin/.hex;
 # the .elf files lose their debug information (it would carry this machine's paths). Plus SHA256SUMS and
-# FLASHING.txt. The build refuses if a home path or the local user name is left in any file, or if a build has a
+# FLASHING.txt. Build options from the caller's environment are ignored (only the two sets above). The build
+# refuses if this machine's home path is left in any file, or if a build has a
 # compiler warning. Needs bash, coreutils, tar, gzip, sha256sum and the ARM toolchain build_flash.sh finds.
 set -euo pipefail
 
@@ -29,7 +30,7 @@ fi
 build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three images to $PKG/<dir>
     local dir="$1" suffix="$2"; shift 2
     local out="$STAGE/b-$dir" log="$STAGE/$dir.log"
-    if ! env "$@" BUILD_DIR="$out" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
+    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES "$@" BUILD_DIR="$out" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
         tail -20 "$log" >&2; echo "firmware: the $dir build failed" >&2; exit 1
     fi
     if grep -q "warning:" "$log"; then

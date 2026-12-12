@@ -70,7 +70,7 @@ second to load, then they loop. ↓
 - 💾 **Encrypted backups**, opened with six words that the device makes and shows only on its own screen.
   A backup restores on any InkVault ([format](firmware/BACKUP_FORMAT.md)).
 - 🔏 **Shows its own fingerprint** on the lock screen, made from the chip's hardware unique key, so a swapped
-  device stands out.
+  device is easier to spot.
 - 💤 **Sleeps** when idle. The e-paper keeps its picture without power.
 
 **With a computer** (Linux desktop app, all local):

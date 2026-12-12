@@ -262,7 +262,6 @@ void cmd_tamp(int argc, char **argv)
   tamp_print(tamp_last());
 }
 
-/* pvd [test]: supply monitor state; test = raise the interrupt by software (locks the vault). */
 /* Device fingerprint (public, the same on the lock and about screens): code and picture. */
 void cmd_fp(int argc, char **argv)
 {
@@ -286,6 +285,7 @@ void cmd_fp(int argc, char **argv)
   }
 }
 
+/* pvd [test]: supply monitor state; test = raise the interrupt by software (locks the vault). */
 void cmd_pvd(int argc, char **argv)
 {
 #if INKVAULT_DEV_COMMANDS
