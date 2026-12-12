@@ -80,14 +80,17 @@ typedef struct {
 bool entry_changed(uint16_t id, uint32_t *unix_s);
 
 /* Create (id = 0) or replace (id != 0) an entry from a field list. A password in the list stamps
- * FIELD_CHANGED with the current time (clock set) unless the list gives FIELD_CHANGED itself. */
+ * FIELD_CHANGED with the current time (clock set) unless the list gives FIELD_CHANGED itself (kernel
+ * callers only: the kernel call refuses the tag from application code). A record with no room left for
+ * the 7 date bytes is saved without the date. */
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count);
 /* Create (*id = 0) or update an entry. For an existing entry each given
  * field replaces the stored field with the same tag, a field with len 0
  * removes it, all other stored fields stay (so a host can change the title
  * without knowing the password). type 0 keeps the stored type. A password that
  * differs from the stored one stamps FIELD_CHANGED (now; dropped when the clock is
- * not set) unless the list gives FIELD_CHANGED itself. */
+ * not set, or when the record has no room left for it) unless the list gives FIELD_CHANGED itself
+ * (kernel callers only). */
 vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count);
 /* One decryption: bit (1 << tag) set for every stored field, and the title
  * (truncated to max bytes, not NUL-terminated; title may be NULL). */

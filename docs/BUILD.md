@@ -107,3 +107,16 @@ flashes the development build back. It never touches option bytes. The smart-car
 `libssl-dev`; `firmware/tools/ccid_check.sh` checks the card with OpenSC and SSH. Measured results:
 [TEST_RESULTS.md](TEST_RESULTS.md). CI (`.github/workflows/ci.yml`) runs the host tests, a short fuzz run and
 the five firmware builds on every push.
+
+## Release packages
+
+```bash
+release/firmware.sh   # release/dist/inkvault-firmware-<version>.tar.gz: DEMO=1 and development builds
+release/build.sh      # release/dist/inkvault-host-<version>.tar.gz: the desktop app
+```
+
+Both take the version from the sources (`firmware/inkvault_cmake/app/version.h`, `host/inkvault_app/__init__.py`),
+warn when the working tree has uncommitted changes and refuse to package a file that holds a home path.
+`firmware.sh` builds with `GAMES=ON` (`release/` with `DEMO=1` as well), refuses compiler warnings, strips the
+debug information from the `.elf` files and writes `SHA256SUMS` and `FLASHING.txt` (ST-LINK with
+STM32_Programmer_CLI or ST's OpenOCD).

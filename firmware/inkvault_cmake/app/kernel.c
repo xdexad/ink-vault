@@ -223,6 +223,7 @@ static bool custom_check(uint16_t ck, const uint32_t *a)
       if (!kernel_user_range((const void *)a[2], n * sizeof(entry_field_desc_t), false)) return false;
       const entry_field_desc_t *f = (const entry_field_desc_t *)a[2];
       for (uint32_t i = 0; i < n; i++) {
+        if (f[i].tag == FIELD_CHANGED) return false;   /* the password date is stamped by the kernel only */
         if (f[i].len != 0u && !kernel_user_range(f[i].data, f[i].len, false)) return false;
       }
       return true;

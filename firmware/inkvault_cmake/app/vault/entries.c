@@ -50,11 +50,7 @@ vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_des
     memcpy(&plain[n], fields[i].data, fields[i].len);
     n += fields[i].len;
   }
-  if (stamp) {
-    if (n + 7u > sizeof(plain)) {
-      crypto_wipe(plain, n);
-      return VLOG_ERR_TOO_BIG;
-    }
+  if (stamp && n + 7u <= sizeof(plain)) {   /* a record too full for the date is saved without it */
     plain[n++] = FIELD_CHANGED;
     plain[n++] = 4u;
     plain[n++] = 0u;
@@ -122,7 +118,7 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
     if (fields[k].len != 0u && !put_field(&n, fields[k].tag, fields[k].data, fields[k].len)) r = VLOG_ERR_TOO_BIG;
   }
   uint8_t when[4];
-  if (r == VLOG_OK && new_pw && stamp_now(when) && !put_field(&n, FIELD_CHANGED, when, 4u)) r = VLOG_ERR_TOO_BIG;
+  if (r == VLOG_OK && new_pw && stamp_now(when)) (void)put_field(&n, FIELD_CHANGED, when, 4u);   /* no room: no date */
   if (type == 0u) type = old_type;
   if (r == VLOG_OK && type == 0u) r = VLOG_ERR_NOT_FOUND;
   uint16_t use = *id;

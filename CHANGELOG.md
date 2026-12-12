@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The password date (field tag 15) can no longer be written by application code at all: the kernel call that
+  writes entries refuses the tag (before, only the link refused it from a computer).
+- A password change in a record with no room left for the 7 date bytes is saved without the date instead of
+  being refused.
+
+### Tools
+
+- `release/firmware.sh` builds the firmware release package (both builds, debug information stripped,
+  `SHA256SUMS`, `FLASHING.txt` now also with ST's OpenOCD), refusing warnings and home paths.
+
 ## 1.0.0 — 2026-12-12
 
 First stable release: firmware and desktop app 1.0.0. A vault made with 0.15 (or any earlier 0.x with the

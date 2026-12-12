@@ -394,6 +394,20 @@ int main(void)
     CHECK(entry_update(&e2, 0, nopw, 1) == VLOG_OK && !entry_changed(e2, &t) &&
           entry_field(e2, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 0u,
           "changed: a removed password takes its date along");
+    /* a record with no room left for the 7 date bytes is saved without the date (not refused) */
+    static char big[VLOG_MAX_DATA];
+    memset(big, 'n', sizeof(big));
+    uint16_t note_len = (uint16_t)(VLOG_MAX_DATA - 7u - 12u - 3u - 3u);   /* 3997 bytes in all */
+    const entry_field_desc_t full[] = { { FIELD_TITLE, 4, "Full" }, { FIELD_PASSWORD, 9, "p4ss-full" },
+                                        { FIELD_NOTES, note_len, big } };
+    uint16_t e3 = 0;
+    CHECK(entry_write(&e3, ENTRY_PASSWORD, full, 3) == VLOG_OK && !entry_changed(e3, &t),
+          "changed: a full record is written without the date");
+    const entry_field_desc_t fullpw[] = { { FIELD_PASSWORD, 9, "p4ss-new!" } };
+    pl = 0;
+    CHECK(entry_update(&e3, 0, fullpw, 1) == VLOG_OK && !entry_changed(e3, &t) &&
+          entry_field(e3, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 9u && memcmp(pwb, "p4ss-new!", 9) == 0,
+          "changed: a new password in a full record is saved without the date");
     unlocked = false;
   }
   printf("test_vlog: %d checks, %d failures\n", checks, failures);
