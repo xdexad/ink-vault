@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-12
+
+Firmware and desktop app 1.1.0. A vault made with 1.0 (or any earlier 0.x with the same vault format) opens
+unchanged; paired computers stay paired. The desktop app has no changes beyond its version number.
 
 ### New
 

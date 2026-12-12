@@ -12,7 +12,7 @@ An optional desktop app with a local AI fills in logins and forms for you. The s
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Core: Cortex-M33" src="https://img.shields.io/badge/core-Cortex--M33-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 1.0" src="https://img.shields.io/badge/firmware-1.0-555?style=flat-square">
+  <img alt="Firmware: 1.1" src="https://img.shields.io/badge/firmware-1.1-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
@@ -69,6 +69,8 @@ second to load, then they loop. ↓
   when USB is unplugged, or by hand.
 - 💾 **Encrypted backups**, opened with six words that the device makes and shows only on its own screen.
   A backup restores on any InkVault ([format](firmware/BACKUP_FORMAT.md)).
+- 🔏 **Shows its own fingerprint** on the lock screen, made from the chip's hardware unique key, so a swapped
+  device stands out.
 - 💤 **Sleeps** when idle. The e-paper keeps its picture without power.
 
 **With a computer** (Linux desktop app, all local):
@@ -108,13 +110,31 @@ second to load, then they loop. ↓
 </tr>
 </table>
 
+## 1.1: a device fingerprint and a fifth game
+
+- 🔏 **Device fingerprint** on the lock screen and the about screen: a small picture and a code such as
+  `fp J7W3-W2TN`, made inside the kernel from the chip's hardware unique key. Write it down once; a device that
+  shows a different one is not yours.
+- 🧩 **packer**, a fifth game: push data blocks around a 4 x 4 grid; two equal blocks pack into one twice the
+  size, from 1K up to 2M.
+
+<table>
+<tr>
+<td align="center"><img src="media/screens/2026-12-12_lock-fingerprint.png" width="128" alt="Lock screen with the device fingerprint: a 5 by 5 picture and the code fp J7W3-W2TN"></td>
+<td align="center"><img src="media/screens/2026-12-12_packer.png" width="128" alt="packer: data blocks of 1K to 16K in a 4 by 4 grid"></td>
+</tr>
+<tr>
+<td align="center"><sub>device fingerprint:<br>is it yours?</sub></td>
+<td align="center"><sub>packer</sub></td>
+</tr>
+</table>
+
 ## 1.0: password age, four games, the app in the device's look
 
 - 🕰️ **Password age**: the device notes when each password was set and shows "3 d ago" on the entry screen; the
   password check now also lists passwords set over a year ago, next to reused and weak ones.
-- 🎮 **Five games** for a break (build option `GAMES`): **stack** (falling blocks), **firewall** (a shooter),
-  **defrag** (a ball breaks fragmented blocks), **worm** (eats data packets, dodges firewall cells) and
-  **packer** (pushes equal data blocks together until they pack into 2M).
+- 🎮 **Four games** for a break (build option `GAMES`): **stack** (falling blocks), **firewall** (a shooter),
+  **defrag** (a ball breaks fragmented blocks) and **worm** (eats data packets, dodges firewall cells).
 - 📄 **Long notes** turn their pages while SHOW is held.
 - 🖥️ **The desktop app in the device's look**: terminal style, light and dark, the editor beside the list.
 
