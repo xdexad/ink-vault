@@ -119,13 +119,25 @@ void fuzz_on_device_output(const uint8_t *buf, size_t len)
   for (size_t i = 0; i < len; i++) {
     if (buf[i] != 0u) continue;
     size_t n = cobs_decode(buf + s, i - s, dec);
+    const uint8_t *raw = buf + s;
+    size_t raw_n = i - s;
     s = i + 1;
-    if (n == (size_t)-1 || n < 7u) continue;
+    if (n == (size_t)-1 || n < 7u) {
+      fuzz_no_secret(raw, raw_n, "a link answer that is not a frame");
+      continue;
+    }
     uint16_t plen = (uint16_t)(dec[2] | (dec[3] << 8));
     if ((size_t)plen + 6u != n) fuzz_fail("device sent a frame with a wrong length");
     if (crc16_ccitt(dec, n - 2u) != (uint16_t)(dec[n - 2u] | (dec[n - 1u] << 8))) fuzz_fail("device CRC");
     if (getenv("FUZZ_DEBUG")) fprintf(stderr, "  device: rsp %02X seq %u status %u len %u data %02X %02X\n", dec[0], dec[1], dec[4], plen, plen > 1u ? dec[5] : 0u, plen > 2u ? dec[6] : 0u);
     fuzz_no_card_number(dec, n, "a link answer");             /* the card number never leaves */
+    /* No "PW-" marker in an answer. Random fields are left out: they hold the three bytes by chance now and then
+     * (a device public key, a resume nonce, SECURE ciphertext; the SECURE plaintext: check_secure_answer). */
+    size_t scan = n;
+    if (dec[0] == (LINK_CMD_SECURE | 0x80u)) scan = 9u;                                  /* rsp seq len status ctr */
+    if (dec[4] == LINK_OK && (dec[0] == (LINK_CMD_PAIR_COMMIT | 0x80u) || dec[0] == (LINK_CMD_PAIR_RESUME | 0x80u)))
+      scan = 5u;
+    fuzz_no_secret(dec, scan < n ? scan : n, "a link answer");
     if (dec[0] == (LINK_CMD_POLL | 0x80u) && dec[4] == LINK_OK && plen >= 4u) fm.last_fill_id = dec[5];
     if (dec[0] == (LINK_CMD_PAIR_COMMIT | 0x80u) && dec[4] == LINK_OK && plen == 1u + ECC_P256_PUB) {
       memcpy(hs.dev_pub, dec + 5, ECC_P256_PUB);
@@ -615,6 +627,7 @@ static void secure_op(rd_t *r, uint8_t v, uint8_t *seq)
       uint8_t pick = next(r), ip[64];
       size_t il = 0;
       uint8_t icmd;
+      hs.expect_inner = 0;                                /* an earlier expectation whose answer never came */
       switch (pick % 9u) {
         case 0: icmd = LINK_CMD_FILL_BEGIN; memcpy(ip, devhub_login, sizeof(devhub_login)); il = sizeof(devhub_login); break;
         case 1: icmd = LINK_CMD_POLL; break;

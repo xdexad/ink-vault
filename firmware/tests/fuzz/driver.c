@@ -2,12 +2,15 @@
  * machine). Targets export LLVMFuzzerTestOneInput, so the same files also
  * build with clang -fsanitize=fuzzer.
  *
- *   ./fuzz_x                 random inputs (FUZZ_ITERS, FUZZ_SEED, FUZZ_MAXLEN)
+ *   ./fuzz_x                 random inputs (FUZZ_ITERS, FUZZ_SEED, FUZZ_MAXLEN; FUZZ_DEBUG_AT=<n> sets
+ *                            FUZZ_DEBUG for input n only, to trace a finding that needs the earlier inputs;
+ *                            FUZZ_SAVE_FROM=<n> writes input n and every later one to in-<number>.bin)
  *   ./fuzz_x file...         replay saved inputs
  *
  * Inputs are random or mutated from earlier inputs. On abort (oracle, ASan
  * with abort_on_error=1, UBSan with halt_on_error) the current input is
  * written to crash-<target>-<n>.bin in the working directory. */
+#define _POSIX_C_SOURCE 200809L      /* setenv */
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
@@ -22,6 +25,7 @@ void fuzz_report(void);
 static uint8_t cur[4096];
 static size_t cur_len;
 static const char *name = "target";
+static unsigned long cur_it;          /* number of the input being run (random mode) */
 
 static void on_abort(int sig)
 {
@@ -33,8 +37,9 @@ static void on_abort(int sig)
     (void)w;
     close(fd);
   }
-  static const char msg[] = "input saved as crash-*.bin\n";
-  ssize_t w = write(2, msg, sizeof(msg) - 1u);
+  char msg[96];
+  int m = snprintf(msg, sizeof(msg), "input saved as %s (input number %lu of this seed)\n", fn, cur_it);
+  ssize_t w = write(2, msg, m > 0 ? (size_t)m : 0u);
   (void)w;
   signal(sig, SIG_DFL);
   raise(sig);
@@ -67,7 +72,11 @@ int main(int argc, char **argv)
   if (s == 0) s = 1;
   static uint8_t prev[4096];
   size_t prev_len = 0;
+  unsigned long debug_at = getenv("FUZZ_DEBUG_AT") ? strtoul(getenv("FUZZ_DEBUG_AT"), NULL, 0) : ~0ul;
+  unsigned long save_from = getenv("FUZZ_SAVE_FROM") ? strtoul(getenv("FUZZ_SAVE_FROM"), NULL, 0) : ~0ul;
   for (unsigned long it = 0; it < iters; it++) {
+    cur_it = it;
+    if (it == debug_at) setenv("FUZZ_DEBUG", "1", 1);
     if (prev_len && (rnd() & 1u)) {                     /* mutate the previous input */
       memcpy(cur, prev, prev_len);
       cur_len = prev_len;
@@ -83,6 +92,12 @@ int main(int argc, char **argv)
     } else {
       cur_len = 1u + (size_t)(rnd() % maxlen);
       for (size_t i = 0; i < cur_len; i++) cur[i] = (uint8_t)rnd();
+    }
+    if (it >= save_from) {
+      char fn[64];
+      snprintf(fn, sizeof(fn), "in-%lu.bin", it);
+      FILE *fp = fopen(fn, "wb");
+      if (fp) { fwrite(cur, 1, cur_len, fp); fclose(fp); }
     }
     LLVMFuzzerTestOneInput(cur, cur_len);
     memcpy(prev, cur, cur_len);

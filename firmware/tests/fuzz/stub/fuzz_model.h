@@ -64,6 +64,7 @@ void fuzz_fail(const char *what);
 void fuzz_on_device_output(const uint8_t *buf, size_t len);
 bool fuzz_link_paired(void);             /* fuzz_link.c: the device's session state */
 void fuzz_vault_reset(void);
+void fuzz_no_secret(const void *p, size_t n, const char *where);         /* no "PW-" marker, no card number */
 void fuzz_no_card_number(const void *p, size_t n, const char *where);   /* 8 digits of the test card */             /* stub/fuzz_stubs.c: password changes back to the start */
 
 #endif /* FUZZ_MODEL_H */

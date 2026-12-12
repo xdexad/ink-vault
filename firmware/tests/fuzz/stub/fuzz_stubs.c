@@ -107,13 +107,16 @@ void fuzz_fail(const char *what)
   abort();
 }
 
-static void no_secret(const void *p, size_t n, const char *where)
+void fuzz_no_secret(const void *p, size_t n, const char *where)
 {
   const uint8_t *b = p;
   fuzz_no_card_number(p, n, where);
   for (size_t i = 0; i + 3 <= n; i++) {
     if (b[i] == 'P' && b[i + 1] == 'W' && b[i + 2] == '-') {
       char m[96];
+      fprintf(stderr, "  %zu bytes:", n);
+      for (size_t k = 0; k < n && k < 64u; k++) fprintf(stderr, " %02X", b[k]);
+      fprintf(stderr, "%s\n", n > 64u ? " ..." : "");
       snprintf(m, sizeof(m), "secret marker in %s", where);
       fuzz_fail(m);
     }
@@ -298,7 +301,9 @@ size_t usb_cdc_read(usb_cdc_port_t port, uint8_t *buf, size_t max)
 size_t usb_cdc_write(usb_cdc_port_t port, const uint8_t *buf, size_t len)
 {
   if (port != USB_CDC_LINK) return 0;
-  no_secret(buf, len, "link response (encoded)");
+  /* Plain answers are checked frame by frame once decoded (fuzz_on_device_output); a SECURE answer is
+   * checked after decryption there: its ciphertext is random bytes and holds "PW-" by chance now and then. */
+  fuzz_no_card_number(buf, len, "link response (encoded)");
   fuzz_on_device_output(buf, len);
   return len;
 }
@@ -451,8 +456,8 @@ int ui_link_answer(void)
 void ui_link_done(const char *m1, const char *m2, bool to_list)
 {
   (void)to_list;
-  if (m1) no_secret(m1, strlen(m1), "screen");
-  if (m2) no_secret(m2, strlen(m2), "screen");
+  if (m1) fuzz_no_secret(m1, strlen(m1), "screen");
+  if (m2) fuzz_no_secret(m2, strlen(m2), "screen");
   fm.approved = false;
   fm.ask_open = false;
   field_reset();
@@ -460,7 +465,7 @@ void ui_link_done(const char *m1, const char *m2, bool to_list)
 
 void ui_link_done3(const char *m1, const char *m2, const char *m3, bool to_list)
 {
-  if (m3) no_secret(m3, strlen(m3), "screen");
+  if (m3) fuzz_no_secret(m3, strlen(m3), "screen");
   ui_link_done(m1, m2, to_list);
 }
 
@@ -469,7 +474,7 @@ bool ui_link_fill_ask(bool form, const char *site, const char *const *titles, co
                       const uint8_t *types, uint8_t ntypes, const char *link)
 {
   (void)form; (void)types; (void)ntypes;
-  no_secret(site, strlen(site), "FILL REQUEST screen (site)");
+  fuzz_no_secret(site, strlen(site), "FILL REQUEST screen (site)");
   if (n == 0 || n > FUZZ_MAX_CHOICES) fuzz_fail("ask with 0 or too many choices");
   /* the screen must tell the truth about the link (paired indicator) */
   if (strcmp(link, fuzz_link_paired() ? "SECURE" : "PLAIN") != 0) fuzz_fail("FILL REQUEST shows the wrong link state");
@@ -483,8 +488,8 @@ bool ui_link_fill_ask(bool form, const char *site, const char *const *titles, co
   fm.ask_domain_len = fm.pending_domain_len;
   for (uint8_t i = 0; i < n; i++) {
     snprintf(fm.choices[i], sizeof(fm.choices[i]), "%s", titles[i]);
-    no_secret(titles[i], strlen(titles[i]), "choice title");
-    if (users && users[i]) no_secret(users[i], strlen(users[i]), "choice user");
+    fuzz_no_secret(titles[i], strlen(titles[i]), "choice title");
+    if (users && users[i]) fuzz_no_secret(users[i], strlen(users[i]), "choice user");
     if (!find_title(titles[i])) fuzz_fail("a choice that is not an entry title");
   }
   fm.asks++;
@@ -495,8 +500,8 @@ uint8_t ui_link_choice(void) { return fm.choice; }
 
 static void refusal_screen(const char *a1, const char *a2)
 {
-  if (a1) no_secret(a1, strlen(a1), "refusal screen");
-  if (a2) no_secret(a2, strlen(a2), "refusal screen");
+  if (a1) fuzz_no_secret(a1, strlen(a1), "refusal screen");
+  if (a2) fuzz_no_secret(a2, strlen(a2), "refusal screen");
   fm.approved = false;
   fm.ask_open = false;
   field_reset();
@@ -525,8 +530,8 @@ void ui_link_fill_step(uint8_t step, uint8_t max_steps)
 
 bool ui_link_moved(const char *from, const char *to)
 {
-  no_secret(from, strlen(from), "SIGN-IN MOVED screen");
-  no_secret(to, strlen(to), "SIGN-IN MOVED screen");
+  fuzz_no_secret(from, strlen(from), "SIGN-IN MOVED screen");
+  fuzz_no_secret(to, strlen(to), "SIGN-IN MOVED screen");
   if (fm.approved) fuzz_fail("SIGN-IN MOVED shown while the grant is still alive");
   if (strcmp(from, to) == 0) fuzz_fail("SIGN-IN MOVED for the same host");
   fm.moved++;
@@ -536,7 +541,7 @@ bool ui_link_moved(const char *from, const char *to)
 void ui_link_fill_done(const char *why, uint32_t done, int8_t partial, uint16_t chars_typed, uint16_t chars_total)
 {
   (void)done;
-  if (why) no_secret(why, strlen(why), "fill done screen");
+  if (why) fuzz_no_secret(why, strlen(why), "fill done screen");
   if (chars_typed > chars_total) fuzz_fail("fill done: more characters typed than the value has");
   if (partial < 0 && (chars_typed || chars_total)) fuzz_fail("fill done: character counts without a partial field");
   fm.approved = false;                       /* the approval is over: nothing more may be typed */
@@ -547,8 +552,8 @@ void ui_link_fill_done(const char *why, uint32_t done, int8_t partial, uint16_t 
 void ui_link_fill(const char *site, const char *entry, const uint8_t *types, uint8_t n, uint32_t done, int8_t typing)
 {
   (void)types; (void)n; (void)done; (void)typing;
-  no_secret(site, strlen(site), "fill screen");
-  no_secret(entry, strlen(entry), "fill screen");
+  fuzz_no_secret(site, strlen(site), "fill screen");
+  fuzz_no_secret(entry, strlen(entry), "fill screen");
 }
 
 void ui_set_agent(uint8_t level) { (void)level; }
@@ -670,8 +675,8 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
 
 bool ui_link_newpw(const char *site, const char *entry)
 {
-  no_secret(site, strlen(site), "NEW PASSWORD screen");
-  no_secret(entry, strlen(entry), "NEW PASSWORD screen");
+  fuzz_no_secret(site, strlen(site), "NEW PASSWORD screen");
+  fuzz_no_secret(entry, strlen(entry), "NEW PASSWORD screen");
   if (fm.ask_kind != 3u) fuzz_fail("NEW PASSWORD screen after a fill that was not a change-password request");
   fm.np_shown = true;
   return true;
@@ -688,8 +693,8 @@ int ui_link_newpw_answer(void)
 
 void ui_link_newpw_close(const char *m1, const char *m2)
 {
-  no_secret(m1, strlen(m1), "NEW PASSWORD close");
-  no_secret(m2, strlen(m2), "NEW PASSWORD close");
+  fuzz_no_secret(m1, strlen(m1), "NEW PASSWORD close");
+  fuzz_no_secret(m2, strlen(m2), "NEW PASSWORD close");
   if (!fm.np_yes) fm.np_kept++;
   fm.np_shown = false;
   fm.np_yes = false;
@@ -701,8 +706,8 @@ void audit_add(uint8_t result, uint8_t reason, uint8_t kind, const char *domain,
   (void)reason; (void)kind; (void)types; (void)done; (void)step;
   if (result < 1u || result > 12u) fuzz_fail("audit record with an unknown result");
   if (n > 16u) fuzz_fail("audit record with too many field types");
-  if (domain) no_secret(domain, strlen(domain), "audit record (domain)");
-  if (title) no_secret(title, strlen(title), "audit record (title)");
-  if (note) no_secret(note, strlen(note), "audit record (note)");
+  if (domain) fuzz_no_secret(domain, strlen(domain), "audit record (domain)");
+  if (title) fuzz_no_secret(title, strlen(title), "audit record (title)");
+  if (note) fuzz_no_secret(note, strlen(note), "audit record (note)");
   fm.audits++;
 }
