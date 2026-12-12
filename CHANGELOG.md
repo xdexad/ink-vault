@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### New
+
+- **packer**, a fifth game (`GAMES=ON`): push data blocks around a 4 x 4 grid (B1 up, B4 down, B2 left, B3 right);
+  two equal blocks that meet pack into one twice the size, from 1K up to the 2M goal and beyond. A new block comes
+  in after every push that moved something; the game is over when nothing moves. Logic host-tested (pack rules in
+  all four directions, no block packed twice in one push, game over, determinism; a scripted player makes a 128K
+  block in every one of 100 games); console `packer [start|state|quit]`.
+- The main menu leaves out its hint lines when the rows reach the soft keys (14 rows with games and the encrypted
+  link).
+
 ### Fixed
 
 - The password date (field tag 15) can no longer be written by application code at all: the kernel call that

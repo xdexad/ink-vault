@@ -256,10 +256,11 @@ two seconds.
 | history | the fill history (8.7) |
 | password check | weak and reused passwords (8.9a) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
-| stack | falling blocks fill a memory stack (8.4d); builds with `GAMES=ON` only, stores nothing |
+| stack | falling blocks fill a memory stack (8.4e); builds with `GAMES=ON` only, stores nothing |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
 | defrag | break fragmented blocks with a bouncing ball (8.4b); builds with `GAMES=ON` only, stores nothing |
 | worm | a worm crawls through memory and eats packets (8.4c); builds with `GAMES=ON` only, stores nothing |
+| packer | push data blocks together until they pack into a 2M block (8.4d); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
 | about | name, firmware version, project link, thanks, licences and how full the vault is ("24 entries, 3% full"); in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
@@ -303,7 +304,25 @@ fine) or a firewall cell.
 the other games it stores nothing (the best score lasts until the next restart), and a lock, the idle screen or
 a request from the computer ends it. Console: `worm [start|state|quit]` (`state` prints the grid).
 
-### 8.4d stack (game, `GAMES=ON`)
+### 8.4d packer (game, `GAMES=ON`)
+
+Data blocks of 1K, 2K, 4K ... lie in a 4 x 4 grid. Each key pushes every block as far as it goes: **UP** (B1),
+**DOWN** (B4), **LEFT** (B2), **RIGHT** (B3). Two equal blocks that meet pack into one block twice the size
+(1K + 1K = 2K ... 1M + 1M = 2M), and the size of the new block is added to the score. A block packed in a push
+does not pack again in the same push, and of three equal blocks in a row the two nearest the edge pack. After
+every push that moved something a new block (1K, now and then 2K) comes in on a free cell, drawn with a dashed
+outline. A push that moves nothing changes nothing.
+
+The goal is a **2M** block ("2M packed!" at the top); the game goes on after it and is over when no push moves
+anything. Bigger blocks look heavier (an outline, a dark top strip, solid black, solid with a white outline), and
+the gauge at the bottom of each block fills towards 2M.
+
+**B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). The screen changes only after a push
+(no timer). Like the other games it stores nothing (the best score lasts until the next restart), and a lock, the
+idle screen or a request from the computer ends it. Console: `packer [start|state|quit]` (`state` prints the
+grid).
+
+### 8.4e stack (game, `GAMES=ON`)
 
 Blocks of four cells fall into a stack 10 cells wide and 20 high. **LEFT** (B2) / **RIGHT** (B3) move the falling
 block, **TURN** (B4) turns it, **DROP** (B1) drops it to the bottom. A full row clears; clearing several rows at once

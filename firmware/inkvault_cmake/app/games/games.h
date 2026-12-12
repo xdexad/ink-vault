@@ -7,7 +7,7 @@
 
 #include "buttons.h"
 
-typedef enum { GAME_NONE = 0, GAME_STACK, GAME_FIREWALL, GAME_DEFRAG, GAME_WORM } game_id_t;
+typedef enum { GAME_NONE = 0, GAME_STACK, GAME_FIREWALL, GAME_DEFRAG, GAME_WORM, GAME_PACKER } game_id_t;
 
 void games_set(game_id_t id);             /* called by a game when it opens */
 void games_render(bool full);

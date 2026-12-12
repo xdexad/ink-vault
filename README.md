@@ -112,8 +112,9 @@ second to load, then they loop. ↓
 
 - 🕰️ **Password age**: the device notes when each password was set and shows "3 d ago" on the entry screen; the
   password check now also lists passwords set over a year ago, next to reused and weak ones.
-- 🎮 **Four games** for a break (build option `GAMES`): **stack** (falling blocks), **firewall** (a shooter),
-  **defrag** (a ball breaks fragmented blocks) and **worm** (eats data packets, dodges firewall cells).
+- 🎮 **Five games** for a break (build option `GAMES`): **stack** (falling blocks), **firewall** (a shooter),
+  **defrag** (a ball breaks fragmented blocks), **worm** (eats data packets, dodges firewall cells) and
+  **packer** (pushes equal data blocks together until they pack into 2M).
 - 📄 **Long notes** turn their pages while SHOW is held.
 - 🖥️ **The desktop app in the device's look**: terminal style, light and dark, the editor beside the list.
 
