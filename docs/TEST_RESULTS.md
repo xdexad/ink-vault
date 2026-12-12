@@ -1,6 +1,6 @@
 # Test results
 
-Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.15.0 and 1.0.0) with the
+Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.15.0, 1.0.0 and 1.1.0) with the
 WeAct 2.9" black/white/red e-paper module, unless a line says otherwise. Every number here can be
 reproduced with the console command or script named next to it; the board-side suites run from a second
 computer over the ST-LINK (`firmware/tools/remote.sh`).
@@ -21,6 +21,7 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | `host/e2e/hil.py --only hw:…` (runs of 2026-12-11/12 on the 1.0 feature builds: password age, the defrag and worm games, note pages) | `pwage` (a new password is stamped with the device time, 400 days later it is listed as old, clock and vault put back), `pwcheck` with the new summary line, `notes` incl. a 24-line note over two pages, `pin`, `games` (stack, firewall, defrag, worm) | all passed |
 | `host/e2e/hil.py --demo` (1.0.0 development build, commit 2023fc7; run of 2026-12-12) | flash, the board e2e cases, all 15 hardware checks (`usb`, `msc`, `lockcycle`, `usbloss`, `put`, `import`, `pwcheck`, `games`, `order`, `pin`, `notes` incl. a key pressed while SHOW is held, `pwage`, `settings`, `gate`, `secure`) and the `DEMO=1` release build checklist | 18 of 18 steps passed in 24 min: e2e 0 failed, every hardware check passed, demo checklist passed |
 | the published 1.0.0 binaries (`inkvault-firmware-1.0.0.tar.gz` from the GitHub release, checksums verified, written with OpenOCD and verified) | `release/inkvault-1.0.0.elf`: `check_demo_build.py uart` and `link`; `dev/inkvault-1.0.0-dev.elf`: boots as v1.0.0 (commit 2023fc7), then `hil.py --no-flash --quick` (12 hardware checks) | UART 6 of 6, link 10 of 10; 12 of 12 hardware checks passed |
+| `host/e2e/hil.py --demo --elf … --demo-elf …` on the published 1.1.0 binaries (`inkvault-firmware-1.1.0.tar.gz`, checksums verified, flashed as they are; run of 2026-12-12) | flash, the board e2e cases, all 16 hardware checks (the 15 of 1.0 plus `fp`: code and mirrored picture, the lock screen shows it, the same code after a reset), then the release build `check_demo_build.py uart` + `link` and the development build back | 19 of 19 steps passed, 24 min |
 | build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options; `firmware/tools/check_kapi.py` after each build (application code reaches the kernel only through its kernel calls) | 0 warnings, check passed in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)
