@@ -26,6 +26,23 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
           "gate", "secure"]
 SLOW = {"lockcycle", "usbloss", "secure"}
+UART_ONLY = {"games", "order", "fp"}          # these talk to the board over the ST-LINK UART only
+
+
+def on_usb(wait=25.0):
+    """The InkVault USB device (VID:PID 1209:0001) is enumerated; waits a little (re-enumeration after a reset)."""
+    from serial.tools import list_ports
+    t0 = time.time()
+    while True:
+        if any(p.vid == 0x1209 and p.pid == 0x0001 for p in list_ports.comports()):
+            return True
+        if time.time() - t0 > wait:
+            return False
+        time.sleep(1.0)
+
+
+NO_USB = ("the device is not on USB (VID:PID 1209:0001 missing; dmesg: error -71?): check the CN13 cable / "
+          "the hub port, then run the failed steps again")
 
 
 def run(cmd, timeout, env=None):
@@ -98,7 +115,8 @@ def main():
     if a.idle:
         names.append("idle")
     for n in names:
-        steps.append(("hw:" + n, (lambda n=n: hw([sys.executable, "host/e2e/hw_checks.py", n], 900))))
+        steps.append(("hw:" + n, (lambda n=n: hw([sys.executable, "host/e2e/hw_checks.py", n], 900,
+                                                 usb=n not in UART_ONLY))))
     if a.demo:
         steps.append(("demo", demo))
     if a.only:
@@ -147,7 +165,9 @@ def unlocked():
     return screen() not in ("lock", "pin", "idle", "sleep", "boot", "?")
 
 
-def hw(cmd, timeout, ok_text=None):
+def hw(cmd, timeout, ok_text=None, usb=True):
+    if usb and not on_usb():
+        return False, NO_USB, 0.0
     if not unlocked():
         return False, "could not unlock the vault (screen %s)" % screen(), 0.0
     rc, out, dt = run(cmd, timeout)
