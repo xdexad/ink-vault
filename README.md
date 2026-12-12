@@ -12,7 +12,7 @@ confirm on its own screen.
 <p>
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 1.1" src="https://img.shields.io/badge/firmware-1.1-555?style=flat-square">
+  <img alt="Firmware: 1.2" src="https://img.shields.io/badge/firmware-1.2-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
