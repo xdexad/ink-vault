@@ -57,17 +57,21 @@ InkVault firmware $VERSION for the NUCLEO-C5A3ZG (STM32C5A3ZGT6)
 https://github.com/xdexad/ink-vault
 
 Files
-  release/inkvault-${VERSION}_full.hex release bootloader + DEMO=1 build with the games (no USB debug console, no
-                                      development commands on the UART console): the one to use on a device
-                                      you keep secrets on. The release bootloader takes only images signed with
-                                      the release key, and no development builds.
-  release/inkvault-$VERSION.ivfw       the same application as a signed update file (USB, no ST-LINK)
-  dev/inkvault-$VERSION-dev_full.hex   development bootloader (also takes the public development key) + the
-                                      development build with the games (development console on the ST-LINK UART
-                                      and USB)
-  dev/inkvault-$VERSION-dev.ivfw       the same as a signed update file
-  */*.elf                             the applications without debug information (build from the tag for that)
-  SHA256SUMS                          check with: sha256sum -c SHA256SUMS
+  release/inkvault-${VERSION}_full.hex
+      Release bootloader + DEMO=1 build with the games (no USB debug console, no development commands on the
+      UART console): the one to use on a device you keep secrets on. The release bootloader takes only images
+      signed with the release key, and no development builds.
+  release/inkvault-${VERSION}.ivfw
+      The same application as a signed update file (USB, no ST-LINK).
+  dev/inkvault-${VERSION}-dev_full.hex
+      Development bootloader (also takes the public development key) + the development build with the games
+      (development console on the ST-LINK UART and USB). Never keep real secrets on it.
+  dev/inkvault-${VERSION}-dev.ivfw
+      The same as a signed update file.
+  */*.elf
+      The applications without debug information (build from the tag for that).
+  SHA256SUMS
+      Check with: sha256sum -c SHA256SUMS
 
 Release signing key: id $(python3 "$ROOT/firmware/tools/fw_sign.py" pubkey "$SIGN_KEY" | tail -1 | cut -d' ' -f3)
 (firmware/bootloader/keys/release.pub.pem in the repository).
