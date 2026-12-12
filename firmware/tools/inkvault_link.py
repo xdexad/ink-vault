@@ -7,7 +7,7 @@ Command-line companion for the device and a test client for the protocol.
   inkvault_link.py pair               pair this computer (code on both screens, hold B4); kept for later
   inkvault_link.py ping [--count N]   round trips with random payloads, timing
   inkvault_link.py time [sync]        device clock vs host clock / set it from the host (UTC)
-  inkvault_link.py dfu                reboot into the ROM USB DFU bootloader (confirm on the device)
+  inkvault_link.py dfu                reboot into the signed update mode of the InkVault bootloader (confirm on the device)
   inkvault_link.py lock               lock the vault
 
 Vault (the device must be unlocked; the first command asks for access on the device):
@@ -623,7 +623,7 @@ def main():
         elif a.cmd == "dfu":
             # link v4: confirmed on the device ("UPDATE FIRMWARE?", hold B4), then it reboots
             link.confirmed(CMD_ENTER_DFU, what="the firmware update mode")
-            print("device reboots into the ROM DFU bootloader (USB 0483:df11)")
+            print("device restarts into its bootloader's update mode (USB serial port \"InkVault update\")")
         elif a.cmd == "time":
             if a.action == "sync":
                 link.sync_time()

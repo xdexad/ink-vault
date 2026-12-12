@@ -178,6 +178,7 @@ static const console_cmd_t commands[] = {
              cmd_kc },
   { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
                                    : "[clear] last fault, stack use", fault_cmd },
+  { "dfu",   "[enter|rom] bootloader, signature, update mode (dev)", cmd_dfu },
 #if INKVAULT_DEV_COMMANDS   /* development only: emulate buttons, read/type secrets, change the vault; never in the demo build */
   { "press", "<1-4> emulate a click",                         cmd_press },
   { "long",  "<1-4> [ms] emulate a long press",               cmd_long },
@@ -202,7 +203,6 @@ static const console_cmd_t commands[] = {
   { "audit", "[n] newest audit records (no secrets)",       cmd_audit },
   { "backup","[status|words|testkey <6 numbers>|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
-  { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
   { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|open|grid|anim] UI", cmd_ui },
   { "sleep", "[now|<s>] standby status / sleep now (BTN4 or the RTC after <s> wakes)", cmd_sleep },

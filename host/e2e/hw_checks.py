@@ -13,8 +13,10 @@
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py kconfirm    # the kernel refuses changes without a hold
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py migrate     # SSH keys + long note in, backup opened
                                          # here with test words, keys back byte for byte (sets a test backup key)
-    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> hold update, PIN -> USB DFU,
-                                         # flash-usb with dfu-util, the vault is kept (IV_UPDATE_ELF)
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py signed      # bootloader refuses bad / foreign /
+                                         # damaged / interrupted files, installs the signed one (IV_UPDATE_IVFW)
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> hold update, PIN -> update
+                                         # mode, flash-usb sends the .ivfw, the vault is kept (IV_UPDATE_IVFW)
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
                                          # pairing, encrypted vault + fill, resume without a code (v5),
                                          # plain refused, lock / unlock, B1 refuses, "pair forget"
@@ -1513,20 +1515,140 @@ def wait_screen(uart, want, timeout=45.0):
     return False
 
 
+def check_signed(uart):
+    """Signed firmware (InkVault bootloader): the running image was checked at this start. In update mode
+    (`dfu enter`) the bootloader refuses a file with a broken signature and one signed with an unknown key
+    and keeps the installed image (BOOT starts it again); a damaged page is refused (the old image is gone
+    by then: the device stays in update mode); an interrupted transfer is abandoned; a good file installs and
+    starts. The vault and the clock are kept. IV_UPDATE_IVFW: the file (default: the development build)."""
+    sys.path.insert(0, os.path.join(ROOT, "host"))
+    sys.path.insert(0, os.path.join(ROOT, "firmware", "tools"))
+    from inkvault_agent.link import fwupdate
+    import fw_sign
+    ivfw = _ivfw()
+    if not ivfw:
+        print("FAIL no signed update file (IV_UPDATE_IVFW)")
+        return 1
+    blob = open(ivfw, "rb").read()
+    bad = []
+
+    def storage():
+        out = uart.cmd("ui", 0.8)
+        return next((ln.split("storage", 1)[1].strip() for ln in out.splitlines() if ln.startswith("storage")), "?")
+
+    def checked():
+        return "signature checked by the bootloader at this start" in uart.cmd("dfu", 1.0)
+
+    def enter():
+        uart.cmd("dfu enter", 2.0)
+        return fwupdate.wait_port(20.0)
+
+    def refused(port, data, want):
+        with fwupdate.Bootloader(port) as bl:
+            try:
+                bl.write(data)
+                return "installed"
+            except fwupdate.UpdateError as e:
+                msg = str(e)
+            info = bl.info()
+        ok = want in msg
+        print("  %-28s -> %s; installed image valid: %s" % (want, msg, info["valid"]))
+        if not ok:
+            bad.append("expected '%s', got: %s" % (want, msg))
+        return info["valid"]
+
+    ensure_unlocked(uart)
+    before = storage()
+    if not checked():
+        bad.append("the running image was not checked by the bootloader")
+    port = enter()
+    if not port:
+        bad.append("update mode: no serial port")
+    else:
+        sig = bytearray(blob)
+        sig[fw_sign.MAN_SIGNED + 5] ^= 1
+        if not refused(port, bytes(sig), "bad signature"):
+            bad.append("a bad signature erased the installed image")
+        d = fw_sign.secrets.randbelow(fw_sign.N - 1) + 1
+        image = blob[fw_sign.MAN_SIZE:]
+        other = fw_sign.make_manifest(image, d, "9.9.9") + image
+        if not refused(port, other, "unknown signing key"):
+            bad.append("an unknown key erased the installed image")
+        with fwupdate.Bootloader(port) as bl:
+            print("  BOOT:", bl.boot())
+        time.sleep(6.0)
+        if fwupdate.find_port() or not checked():
+            bad.append("BOOT did not start the kept image")
+        port = enter()
+        dmg = bytearray(blob)
+        dmg[fw_sign.MAN_SIZE + 3 * fw_sign.PAGE + 100] ^= 0x40
+        if refused(port, bytes(dmg), "page hash differs"):
+            bad.append("a damaged page left a valid image")
+        with fwupdate.Bootloader(port) as bl:            # interrupted: 100 KB, then the port closes
+            assert bl.cmd("WRITE %d" % len(blob)) == "OK"
+            for i in range(0, 100 * 1024, 1024):
+                bl.s.write(blob[i:i + 1024])
+                bl.s.readline()
+        time.sleep(0.5)
+        with fwupdate.Bootloader(port) as bl:
+            info = bl.info()
+            print("  after an interrupted transfer: answers INFO, valid %s" % info["valid"])
+            if info["valid"]:
+                bad.append("an interrupted transfer left a valid image")
+            t0 = time.time()
+            v = bl.write(blob)
+            print("  good file: DONE %s in %.1f s" % (v, time.time() - t0))
+        t0 = time.time()
+        while time.time() - t0 < 20 and fwupdate.find_port():
+            time.sleep(0.3)
+        time.sleep(5.0)
+        if not checked():
+            bad.append("the new image did not start checked")
+    ensure_unlocked(uart)
+    after = storage()
+    out = uart.cmd("time", 0.8)
+    m = re.search(r"unix (\d+)", out)
+    drift = (int(m.group(1)) - time.time()) if m else None
+    print("storage %s -> %s; clock %s s off" % (before, after, "%.0f" % drift if drift is not None else "?"))
+    if after != before:
+        bad.append("the vault changed: %s -> %s" % (before, after))
+    if drift is None or abs(drift) > 5:
+        bad.append("the clock was not kept")
+    for x in bad:
+        print("FAIL", x)
+    print("signed firmware:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def _ivfw():
+    """The signed update file the USB checks send: IV_UPDATE_IVFW, else the hil.py build, else the default build."""
+    for f in (os.environ.get("IV_UPDATE_IVFW"), "/tmp/ivhil_dev/inkvault.ivfw",
+              os.path.join(ROOT, "firmware", "inkvault_cmake", "build", "debug_GCC_NUCLEO-C5A3ZG", "inkvault.ivfw")):
+        if f and os.path.isfile(f):
+            return f
+    return None
+
+
 def _usb_ids():
+    """Which USB devices are there: the firmware, the InkVault bootloader (same VID:PID, its own product name),
+    ST's ROM DFU."""
+    sys.path.insert(0, os.path.join(ROOT, "host"))
+    from inkvault_agent.link import fwupdate
     out = subprocess.run(["lsusb"], capture_output=True, text=True).stdout
-    return {"app": "1209:0001" in out, "dfu": "0483:df11" in out}
+    boot = fwupdate.find_port() is not None
+    return {"app": "1209:0001" in out and not boot, "boot": boot, "dfu": "0483:df11" in out}
 
 
 def check_update(uart):
     """Firmware update from the device: settings -> update asks the PIN (cancel goes back), then the vault locks,
-    the update screen stays and the chip restarts into ST's USB bootloader (0483:df11); build_flash.sh flash-usb
-    writes the development build with dfu-util (read back, compared) and starts it; the vault is kept (same
-    storage line, unlocks with the same PIN). `ui update show` draws the screen without restarting."""
+    the update screen stays and the chip restarts into the InkVault bootloader's update mode (USB serial port
+    "InkVault update"); build_flash.sh flash-usb sends the signed development build (.ivfw), the bootloader
+    checks and installs it and starts it; the vault is kept (same storage line, unlocks with the same PIN).
+    `ui update show` draws the screen without restarting."""
     bad = []
-    elf = os.environ.get("IV_UPDATE_ELF", "/tmp/ivhil_dev/inkvault.elf")
-    if not os.path.isfile(elf):
-        print("FAIL no ELF to write over USB: %s (IV_UPDATE_ELF)" % elf)
+    ivfw = _ivfw()
+    if not ivfw:
+        print("FAIL no signed update file to send over USB (IV_UPDATE_IVFW)")
         return 1
 
     def storage():
@@ -1589,23 +1711,23 @@ def check_update(uart):
         subprocess.run([sys.executable, os.path.join(ROOT, "firmware", "tools", "ui_pin.py"), os.environ["IV_PIN"]],
                        capture_output=True, timeout=120)
         t0 = time.time()
-        while time.time() - t0 < 40 and not _usb_ids()["dfu"]:
+        while time.time() - t0 < 40 and not _usb_ids()["boot"]:
             time.sleep(0.5)
         ids = _usb_ids()
-        print("after the PIN: bootloader %s, InkVault %s (%.0f s)" % (ids["dfu"], ids["app"], time.time() - t0))
-        if not ids["dfu"] or ids["app"]:
-            bad.append("the chip did not restart into the USB bootloader: %s" % ids)
+        print("after the PIN: bootloader %s, InkVault %s (%.0f s)" % (ids["boot"], ids["app"], time.time() - t0))
+        if not ids["boot"] or ids["app"]:
+            bad.append("the chip did not restart into the update mode: %s" % ids)
         else:
             r = subprocess.run(["firmware/tools/build_flash.sh", "flash-usb"], cwd=ROOT, capture_output=True,
-                               text=True, timeout=600, env=dict(os.environ, FLASH_ELF=elf))
-            last = [ln for ln in (r.stdout + r.stderr).splitlines() if "verify" in ln.lower()]
+                               text=True, timeout=600, env=dict(os.environ, FLASH_ELF=ivfw))
+            last = [ln for ln in (r.stdout + r.stderr).splitlines() if "installed" in ln.lower()]
             print("flash-usb rc %d: %s" % (r.returncode, last[-1] if last else (r.stdout + r.stderr)[-200:]))
             if r.returncode != 0:
                 bad.append("flash-usb failed: %s" % (r.stdout + r.stderr)[-300:])
             t0 = time.time()
             while time.time() - t0 < 30 and not _usb_ids()["app"]:
                 time.sleep(0.5)
-            if not _usb_ids()["app"] or _usb_ids()["dfu"]:
+            if not _usb_ids()["app"] or _usb_ids()["boot"]:
                 bad.append("the new firmware did not start: %s" % _usb_ids())
             time.sleep(2.0)
             ensure_unlocked(uart)
@@ -1624,7 +1746,7 @@ CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enr
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
           "pwage": check_pwage, "fp": check_fp, "kconfirm": check_kconfirm, "migrate": check_migrate,
-          "update": check_update}
+          "signed": check_signed, "update": check_update}
 
 
 def main():

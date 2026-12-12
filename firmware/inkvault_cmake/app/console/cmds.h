@@ -16,6 +16,7 @@ void cmd_fp(int argc, char **argv);
 
 
 
+void cmd_dfu(int argc, char **argv);
 #if INKVAULT_DEV_COMMANDS
 void cmd_press(int argc, char **argv);
 void cmd_long(int argc, char **argv);
@@ -23,7 +24,6 @@ void cmd_double(int argc, char **argv);
 void cmd_chord(int argc, char **argv);
 void cmd_over(int argc, char **argv);
 void cmd_led(int argc, char **argv);
-void cmd_dfu(int argc, char **argv);
 void cmd_icache(int argc, char **argv);
 void cmd_rng(int argc, char **argv);
 void cmd_ui(int argc, char **argv);

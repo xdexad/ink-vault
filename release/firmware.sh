@@ -4,9 +4,12 @@
 #   release/firmware.sh            version from firmware/inkvault_cmake/app/version.h
 #
 # Two builds with firmware/tools/build_flash.sh (no flashing): release/ = DEMO=1 GAMES=ON (no USB debug console,
-# no development commands on the UART console), dev/ = GAMES=ON (development console). Each as .elf/.bin/.hex;
-# the .elf files lose their debug information (it would carry this machine's paths). Plus SHA256SUMS and
-# FLASHING.txt. Build options from the caller's environment are ignored (only the two sets above). The build
+# no development commands on the UART console) with the release bootloader, dev/ = GAMES=ON (development console)
+# with the development bootloader. Both signed with the release key (SIGN_KEY, default release/keys/
+# release_signing_key.pem, never in the repository): <name>_full.hex (bootloader + manifest + application, for
+# the ST-LINK), <name>.ivfw (signed update file for USB), <name>.elf (application, no debug information: it
+# would carry this machine's paths). Plus SHA256SUMS and FLASHING.txt. Build options from the caller's
+# environment are ignored (only the two sets above). The build
 # refuses if this machine's home path is left in any file, or if a build has a
 # compiler warning. Needs bash, coreutils, tar, gzip, sha256sum and the ARM toolchain build_flash.sh finds.
 set -euo pipefail
@@ -19,6 +22,8 @@ DIST="$ROOT/release/dist"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 PKG="$STAGE/$NAME"
+SIGN_KEY="${SIGN_KEY:-$ROOT/release/keys/release_signing_key.pem}"
+[ -f "$SIGN_KEY" ] || { echo "firmware: no release signing key at $SIGN_KEY (SIGN_KEY=...)" >&2; exit 1; }
 mkdir -p "$PKG/release" "$PKG/dev" "$DIST"
 # Toolchain as in build_flash.sh: arm-none-eabi-* in PATH, else the one bundled with STM32CubeIDE.
 if ! command -v arm-none-eabi-objcopy >/dev/null; then
@@ -30,19 +35,21 @@ fi
 build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three images to $PKG/<dir>
     local dir="$1" suffix="$2"; shift 2
     local out="$STAGE/b-$dir" log="$STAGE/$dir.log"
-    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF "$@" BUILD_DIR="$out" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
+    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF -u BOOT_RELEASE "$@" BUILD_DIR="$out" \
+         SIGN_KEY="$SIGN_KEY" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
         tail -20 "$log" >&2; echo "firmware: the $dir build failed" >&2; exit 1
     fi
     if grep -q "warning:" "$log"; then
         grep "warning:" "$log" | head -5 >&2; echo "firmware: the $dir build has warnings" >&2; exit 1
     fi
-    local base="inkvault-$VERSION$suffix" objcopy
-    objcopy=arm-none-eabi-objcopy
-    "$objcopy" --strip-debug "$out/inkvault.elf" "$PKG/$dir/$base.elf"
-    "$objcopy" -O binary "$PKG/$dir/$base.elf" "$PKG/$dir/$base.bin"
-    "$objcopy" -O ihex "$PKG/$dir/$base.elf" "$PKG/$dir/$base.hex"
+    local base="inkvault-$VERSION$suffix"
+    arm-none-eabi-objcopy --strip-debug "$out/inkvault.elf" "$PKG/$dir/$base.elf"
+    cp "$out/inkvault_full.hex" "$PKG/$dir/${base}_full.hex"
+    cp "$out/inkvault.ivfw" "$PKG/$dir/$base.ivfw"
+    python3 "$ROOT/firmware/tools/fw_sign.py" check "$PKG/$dir/$base.ivfw" --key "$SIGN_KEY" >"$log.check" ||
+        { cat "$log.check" >&2; echo "firmware: the $dir update file does not check" >&2; exit 1; }
 }
-build release "" DEMO=1 GAMES=ON
+build release "" DEMO=1 GAMES=ON BOOT_RELEASE=1
 build dev "-dev" GAMES=ON
 
 cat > "$PKG/FLASHING.txt" <<EOF
@@ -50,41 +57,51 @@ InkVault firmware $VERSION for the NUCLEO-C5A3ZG (STM32C5A3ZGT6)
 https://github.com/xdexad/ink-vault
 
 Files
-  release/inkvault-$VERSION.{elf,bin,hex}   DEMO=1 build with the games (GAMES=ON): no USB debug console, no
-                                           development commands on the UART console - the one to use on a
-                                           device you keep secrets on
-  dev/inkvault-$VERSION-dev.{elf,bin,hex}    development build with the games: development console on the
-                                           ST-LINK UART and USB
-  The .elf files carry no debug information (build from the tag for that).
-  SHA256SUMS                               check with: sha256sum -c SHA256SUMS
+  release/inkvault-${VERSION}_full.hex release bootloader + DEMO=1 build with the games (no USB debug console, no
+                                      development commands on the UART console): the one to use on a device
+                                      you keep secrets on. The release bootloader takes only images signed with
+                                      the release key, and no development builds.
+  release/inkvault-$VERSION.ivfw       the same application as a signed update file (USB, no ST-LINK)
+  dev/inkvault-$VERSION-dev_full.hex   development bootloader (also takes the public development key) + the
+                                      development build with the games (development console on the ST-LINK UART
+                                      and USB)
+  dev/inkvault-$VERSION-dev.ivfw       the same as a signed update file
+  */*.elf                             the applications without debug information (build from the tag for that)
+  SHA256SUMS                          check with: sha256sum -c SHA256SUMS
 
-The .bin starts at 0x08000000 (flash bank 1). The vault lives in flash bank 2 and is kept by an update:
-a vault made with an earlier release opens unchanged. Make a backup first anyway (menu -> backup words).
+Release signing key: id $(python3 "$ROOT/firmware/tools/fw_sign.py" pubkey "$SIGN_KEY" | tail -1 | cut -d' ' -f3)
+(firmware/bootloader/keys/release.pub.pem in the repository).
 
-Flash over the ST-LINK (CN1), e-paper module connected BEFORE the board is powered. Either
+Flash bank 1: bootloader 0x08000000 (32 KB), manifest 0x08008000, application 0x0800A000. The vault lives in
+flash bank 2 and is kept by every way of updating: a vault made with an earlier release opens unchanged.
+Make a backup first anyway (menu -> backup words).
 
-  STM32_Programmer_CLI -c port=SWD mode=UR -w release/inkvault-$VERSION.elf -v -rst
+A device that already has an InkVault bootloader (1.3.0 or later): update over USB, no ST-LINK:
 
-or ST's OpenOCD (the one with the STM32C5 flash loader), with firmware/tools/openocd/nucleo-c5a3.cfg
-from the repository:
+  python3 -m inkvault_agent.link update release/inkvault-$VERSION.ivfw     (from host/ of the repository)
+
+  The device asks for a hold of B4 (or: settings -> update on the device), restarts into its bootloader, which
+  checks the signature before it erases anything. B1 + B4 held while plugging in starts the bootloader's
+  update mode without the firmware.
+
+First install (or from 1.2.0 and earlier), over the ST-LINK (CN1), e-paper module connected BEFORE the board is
+powered. Either
+
+  STM32_Programmer_CLI -c port=SWD mode=UR -w release/inkvault-${VERSION}_full.hex -v -rst
+
+or ST's OpenOCD (the one with the STM32C5 flash loader), with firmware/tools/openocd/nucleo-c5a3.cfg:
 
   openocd -f nucleo-c5a3.cfg -c init -c "reset halt" \\
-          -c "flash write_image erase release/inkvault-$VERSION.elf" \\
-          -c "verify_image release/inkvault-$VERSION.elf" -c "reset run" -c exit
-
-  (on a chip that was fully erased before, power-cycle the board once afterwards: until then it starts
-  the ROM bootloader; build_flash.sh clears that flag for you)
+          -c "flash write_image erase release/inkvault-${VERSION}_full.hex" \\
+          -c "verify_image release/inkvault-${VERSION}_full.hex" -c "reset run" -c exit
 
 or, from a checkout of the repository, this file as it is (no build):
 
-  FLASH_ELF=release/inkvault-$VERSION.elf firmware/tools/build_flash.sh flash
-
-or built from the sources at the tag of this release:
-
-  DEMO=1 GAMES=ON firmware/tools/build_flash.sh flash
+  FLASH_ELF=release/inkvault-${VERSION}_full.hex firmware/tools/build_flash.sh flash
 
 All of them write the application flash only. Never write option bytes or readout protection for this
-firmware: InkVault does not need them, and RDP level 2 cannot be undone.
+firmware: InkVault does not need them, and RDP level 2 cannot be undone. (Locking the bootloader pages with
+write protection and setting RDP is the owner's decision for a finished device; it is not needed to use it.)
 
 What is new: CHANGELOG.md in the repository.
 EOF

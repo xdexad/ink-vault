@@ -22,7 +22,7 @@ the STM32C5 datasheet, the NUCLEO-C5A3ZG user manual, and [SECURITY.md](SECURITY
 | No readout protection | a debugger can read the flash and run its own code, which can use the device key (DHUK) to try all PINs without the attempt counter | RDP (section 2) |
 | Firmware area writable from SWD, the ROM bootloader and the firmware itself | modified firmware could capture the PIN at the next unlock | RDP, write protection, boot lock (sections 2–4) |
 | Development console on the ST-LINK serial port and a second USB serial port | can press buttons and enter a PIN; host malware could unlock and approve | the demo build, then a production build (section 5) |
-| USB firmware update mode (ROM DFU) reachable after "UPDATE FIRMWARE?" | needs a hold of B4, but then accepts any image | a signed update path or none (section 5) |
+| The InkVault bootloader (signed updates, since 1.3.0) sits in writable flash; ST's ROM bootloader can be started with BOOT0 | someone with the board in hand can replace the bootloader and its keys, or write any image through the ROM bootloader | WRP over the bootloader pages, RDP, boot lock (sections 3, 4) |
 | No enclosure switch, no backup battery | tamper detection covers only internal sources; the clock is lost on power loss | sections 6 and 7 |
 | One USB cable from an untrusted computer for power and data | the computer sees the supply current | section 8 |
 | The trusted path (screen, buttons, approvals) is unprivileged application code, like the USB stack | a bug in the USB or link code cannot read the vault key, but could show a false screen or approve on its own | section 10 |
@@ -119,7 +119,20 @@ counter), not a finished signature check of the application. A final InkVault wo
    version than the one installed (no downgrade).
 3. It raises the HDPL, which hides itself and its key, and starts the application.
 
-None of this is implemented today; it is the natural next step after RDP.
+Since 1.3.0 InkVault has steps 1 and 2 without the option bytes. A first stage at `0x0800 0000` (32 KB,
+`firmware/bootloader/`) checks the signed manifest and the image hash on the HASH and PKA engines at every start.
+It is also the only USB update path, and it refuses unsigned, foreign and (in the release bootloader) older
+images ([firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md)).
+
+What a final device adds:
+
+- WRP over its four pages (two WRP groups), so it becomes immutable;
+- `BOOTADD` at `0x0800 0000` with `BOOT_LOCK`, so BOOT0 can no longer start the ROM bootloader;
+- RDP.
+
+It deliberately does not raise the HDPL: the vault key and the device fingerprint come from the DHUK, which
+depends on the HDPL (section 3). A device that adds HDP for the bootloader has to move its vault with a backup
+and a restore.
 
 ## 5. Consoles and firmware updates
 
@@ -135,15 +148,21 @@ final device goes one step further:
 - replace the test USB id. The firmware uses the pid.codes test product id `1209:0001` (`app/usb/usb_desc.h`),
   which is for development only.
 
-**Firmware update.** Today two paths restart the chip into ST's ROM USB bootloader (`app/boot_dfu.c`, compiled
-in with `INKVAULT_DFU_ENTRY=1` in every build): settings → update on the device, after the PIN, and the link
-command behind "UPDATE FIRMWARE?", after a hold of B4. Both erase the RAM in hardware before the restart (the
-settings path locks the vault first), so the bootloader finds no key in memory, but it then accepts any image. At RDP L2 the ROM bootloader cannot be started at all (section 2).
-A final device therefore either:
+**Firmware update.** Since 1.3.0 the USB update goes through the InkVault bootloader, which takes only images
+signed with a key it trusts. There are two ways in:
 
-- builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field, or
-- updates through the first stage of section 4: the new image is accepted only with a valid signature and a
-  version not lower than the current one, and only after the owner confirms on the device's own screen.
+- settings → update on the device, after the PIN;
+- the link command behind "UPDATE FIRMWARE?", after a hold of B4.
+
+Both erase the RAM in hardware before the restart (the settings path locks the vault first). The release
+bootloader trusts only the release key, takes no development image and no version lower than the installed one.
+ST's ROM bootloader is no longer reachable from the firmware of a release build: only development builds have
+`dfu rom`, and BOOT0 needs the board in hand. A final device:
+
+- keeps the signing key offline;
+- protects the bootloader pages with WRP and locks the boot address (sections 3, 4), so the trusted keys cannot
+  be swapped;
+- or builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field.
 
 The vault in bank 2 survives an application update, as it does today.
 

@@ -207,6 +207,8 @@ foreach(line IN LISTS IV_KAPI_LINES)
   target_link_options(${CMAKE_PROJECT_NAME} PUBLIC "-Wl,--wrap=${name}")
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/kapi.h)
+# Signed-firmware bootloader (second executable, firmware/bootloader/).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../bootloader/bootloader.cmake)
 
 target_link_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional linker search directories here

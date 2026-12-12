@@ -103,6 +103,9 @@ KAPI(58, backup_restore_active,     0)
 KAPI(59, boot_dfu_possible,         0)
 KAPI(60, boot_enter_dfu,            0)
 KAPI(61, boot_get_info,             1, K_W(0, sizeof(boot_info_t)))
+KAPI(180, boot_enter_rom,            0)
+KAPI(181, boot_signed_info,          1, K_W(0, sizeof(boot_signed_t)))
+KAPI(182, boot_rom_possible,         0)
 
 /* paired computers and the encrypted link */
 KAPI(62, link_pairs_forget,         0)

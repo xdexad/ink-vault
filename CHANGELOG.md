@@ -1,9 +1,39 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-12
+
+Firmware and desktop app 1.3.0. A vault made with 1.2 (or earlier) opens unchanged; paired computers stay paired.
+**Coming from 1.2.0 or earlier, flash the `_full.hex` once with the ST-LINK** (`FLASHING.txt`): older devices have
+no InkVault bootloader yet. After that, updates go over USB.
 
 ### New
 
+- **Signed firmware and a bootloader of its own** (`firmware/bootloader/`, `firmware/UPDATE_FORMAT.md`).
+  - **Flash layout:** a 32 KB bootloader at `0x0800 0000`, the manifest at `0x0800 8000`, the firmware at
+    `0x0800 A000` (472 KB slot). The vault stays in bank 2.
+  - **At every start** the bootloader checks the firmware's manifest: an ECDSA P-256 signature on the PKA, plus
+    the SHA-256 of the image on the HASH engine. Only then does it start the firmware.
+  - **USB updates** go only through it. It is a USB serial port "InkVault update", so no DFU driver or udev
+    rule is needed.
+  - **An update file (`.ivfw`)** is a signed manifest with a hash of every 8 KB page, followed by the image.
+  - **Before anything is erased**, the bootloader checks the signature and refuses unknown keys. A release
+    bootloader also refuses development images and older versions.
+  - **While writing**, every page is checked against its signed hash; the manifest is written last.
+  - **An update that is cut off** leaves the device in update mode until a good file arrives. B1 + B4 held at
+    power-up also starts update mode without the firmware.
+  - **Release package:** the release bootloader trusts only the release key (id `875574c4095cdfca`). The
+    development bootloader also trusts a public development key that every build is signed with.
+- `python3 -m inkvault_agent.link update FILE.ivfw` asks the running device for update mode (hold B4) and sends the
+  file. `build_flash.sh` signs every build (`inkvault.ivfw`, `inkvault_full.hex`, `SIGN_KEY=`, `BOOT_RELEASE=1`).
+  The other modes:
+  - `flash` writes bootloader + firmware over SWD;
+  - `flash-usb` sends the signed file;
+  - `rom-usb` uses ST's ROM DFU.
+
+  `firmware/tools/fw_sign.py` (pure Python) signs, checks and makes keys.
+- Console `dfu` (now also in the release build) shows the bootloader, the signature of the running firmware and
+  whether ST's ROM DFU is reachable. `dfu enter` starts update mode; `dfu rom` (development builds only) starts
+  ST's ROM DFU.
 - **Moving in and out.** Long notes: a note keeps up to 3900 bytes (link protocol 6, APPEND: the computer adds the
   rest of a note to the entry it has just added; the kernel checks it again). The CSV import keeps long notes
   whole. **SSH keys**: `import-ssh` (desktop app: Vault → Import SSH keys) stores every private key of `~/.ssh`
@@ -28,9 +58,30 @@
 
 ### Changed
 
-- Settings → **update**: hold UPDATE (B4) instead of a click.
+- Settings → **update**: hold UPDATE (B4) instead of a click. It now restarts into the InkVault bootloader's
+  signed update mode instead of ST's ROM bootloader, which the release build no longer starts.
+- Release package: `<name>_full.hex` (bootloader + firmware, for the ST-LINK) and `<name>.ivfw` (update file)
+  instead of `.bin` / `.hex`; the `.elf` files stay.
 
 ### Tests
+
+- `host/e2e/hw_checks.py signed` on the board. It sends the bootloader each of these:
+  - a file with a broken signature;
+  - a file signed with an unknown key;
+  - a file with a damaged page;
+  - a transfer cut off after 100 KB.
+
+  All of them are refused; the first two leave the installed firmware running. Then the good file installs in
+  about 8 s, and the vault and the clock are kept. `hw_checks.py update` now goes through the signed update
+  mode. Tried by hand:
+  - a cut-off update followed by a reset comes back in update mode;
+  - firmware changed in flash over SWD is not started;
+  - the release bootloader refuses development-key files and development images.
+- `host/inkvault_agent/tests/test_fwupdate.py`:
+  - the signatures against the `cryptography` package and RFC 6979;
+  - the manifest layout against the C header;
+  - damaged files;
+  - the update protocol against a model of the bootloader.
 
 - `host/inkvault_agent/tests/test_migrate.py`: long notes, SSH keys (Ed25519, ECDSA with a passphrase, RSA 4096,
   PEM) through import, a backup in the device's format and export byte for byte, every export format read back

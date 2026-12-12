@@ -402,10 +402,19 @@ device.
   their own code on the chip. Such code can use the DHUK and therefore try all ≈ 16.7 million PINs
   on the chip without the attempt counter, in minutes. On a released device RDP is enabled (by the
   owner) and this path is closed; then every PIN guess goes through the firmware's counter.
-- **Firmware update.** A command on the InkVault link can reboot the device into the chip's USB
-  bootloader only after the owner confirms "UPDATE FIRMWARE?" on the device; otherwise malicious
-  firmware could capture the PIN on the next unlock. **[done]** The development console (next point)
-  and the debugger port can still flash anything.
+- **Firmware update.** **[done, 1.3]** The device has its own bootloader, which checks the ECDSA P-256
+  signature of the firmware at every start. It is the only USB update path, and it takes only signed files,
+  checked before anything is erased:
+  - the release bootloader trusts only the release key, takes no development image and no version lower than
+    the installed one;
+  - an update that is cut off leaves the device in update mode, never with half an image running.
+
+  A link command can start update mode only after the owner confirms "UPDATE FIRMWARE?" on the device.
+  Malware on the computer therefore cannot install firmware that captures the PIN. The bootloader sits in
+  writable flash, though (no WRP, option bytes). The debugger port, and ST's ROM bootloader through the BOOT0
+  pin (or `dfu rom` on a development build), can still replace everything, bootloader included, for someone
+  with the board in hand. A development bootloader also trusts the public development key.
+  [firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md).
 - **Development console.** Development builds expose a test console on the debugger's serial port and
   as a second USB serial port, with commands for automated testing: emulated button presses, PIN
   entry, typing entries, entering the bootloader, setting a test backup key from word numbers. On a development build malware on the computer can
@@ -484,6 +493,7 @@ Findings from our own reviews, fuzzing and board tests:
 | Link pairing **[option: SECURE]** | ECDH P-256, SAS = 6 digits from SHA-256 over both public keys | PKA, HASH |
 | Link session **[option: SECURE]** | HKDF-SHA256 → two AES-256-GCM keys, counter nonces | HASH, AES |
 | Paired computers **[option: SECURE]** | pair key from the pairing's ECDH secret (HKDF); resume: HKDF over the pair key and two 16-byte nonces | HASH, RNG |
+| Firmware signature (bootloader) | ECDSA P-256 over the manifest (SHA-256 of the image and of every 8 KB page), checked at every start and before an update erases anything | PKA, HASH |
 | Smart-card signatures **[option: CCID]** | ECDSA P-256 in the PKA's protected mode, random nonce, every signature verified before it is returned | PKA, RNG |
 
 Known-answer self-tests for AES-GCM, SHA-256, HMAC, TOTP (RFC test vectors) and the hardware key run

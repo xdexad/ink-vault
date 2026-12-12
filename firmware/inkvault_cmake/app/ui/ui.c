@@ -447,7 +447,7 @@ static void render_update(void)
   y += 52;
   ui_text_center(y, "ready for new", UF_12, GFX_BLACK);
   ui_text_center(y + 13, "firmware over USB", UF_12, GFX_BLACK);
-  ui_text_center(y + 26, "(ST bootloader, DFU)", UF_12, GFX_BLACK);
+  ui_text_center(y + 26, "(signed images only)", UF_12, GFX_BLACK);
   y += 46;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   ui_text_center(y + 8, "vault locked,", UF_12, GFX_BLACK);
@@ -456,7 +456,7 @@ static void render_update(void)
   ui_text_center(y + 53, ui_fp_line(), UF_12, GFX_BLACK);
   y += 72;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  ui_text_center(y + 8, "flash it from the", UF_12, GFX_BLACK);
+  ui_text_center(y + 8, "send it from the", UF_12, GFX_BLACK);
   ui_text_center(y + 21, "computer; power off", UF_12, GFX_BLACK);
   ui_text_center(y + 34, "to cancel", UF_12, GFX_BLACK);
 }

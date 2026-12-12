@@ -71,7 +71,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x02 | GET_INFO | — | `proto u8`, `fw_major u8`, `fw_minor u8`, `fw_patch u8`, `flags u16`, `uid 3×u32`, `name` ASCII (rest) |
 | 0x03 | GET_TIME | — | `valid u8`, `unix u32` (UTC seconds), `ms u16` |
 | 0x04 | SET_TIME | `unix u32` (2000-01-01 … 2099-12-31) | — |
-| 0x05 | ENTER_DFU | — | 7: "UPDATE FIRMWARE?" on the device → POLL 0, then the device reboots into the ROM USB DFU bootloader after ~300 ms; 4 if refused, not compiled in or not possible (v4: confirmed) |
+| 0x05 | ENTER_DFU | — | 7: "UPDATE FIRMWARE?" on the device → POLL 0, then the device restarts into the update mode of its own bootloader after ~300 ms (signed images only, `UPDATE_FORMAT.md`; before 1.3.0: ST's ROM DFU); 4 if refused, not compiled in or not possible (v4: confirmed) |
 | 0x06 | LOCK | — | — (locks the vault now; v2) |
 | 0x07 | POLL | — | outcome of the last confirmed request: status 7 while it waits, then its status and data (v2) |
 | 0x08 | CANCEL | — | — (withdraws a pending request, the device screen goes back; v2) |

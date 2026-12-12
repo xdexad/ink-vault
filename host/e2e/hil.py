@@ -10,11 +10,14 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
   e2e       host/e2e/run.py --backend board (the fill cases on the real device)
   hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
             order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers),
-            update (settings -> update with the PIN, then the same development build written again over USB DFU)
+            signed (the bootloader refuses a bad signature, an unknown key, a damaged page and an interrupted
+            transfer, then installs the signed file), update (settings -> update with the PIN, the bootloader's
+            update mode, the same development build sent again over USB as a signed .ivfw)
   demo      with --demo: flash the DEMO=1 build, run check_demo_build.py uart + link, flash dev again
 
---elf FILE flashes that development ELF instead of building one (e.g. dev/inkvault-X.elf of a release package);
---demo-elf FILE does the same for the demo step (release/inkvault-X.elf), so the exact published binaries are tested.
+--elf FILE flashes that development image instead of building one (dev/inkvault-X-dev_full.hex of a release package:
+bootloader + application; the .ivfw next to it is what hw:signed and hw:update send over USB);
+--demo-elf FILE does the same for the demo step (release/inkvault-X_full.hex), so the exact published binaries are tested.
 
 --quick leaves out e2e and the slow checks (lockcycle, usbloss, secure, update). --desk adds the checks that use the
 uConsole desktop (enroll opens a browser window); --idle adds the 10-minute USB idle watch. --report FILE writes
@@ -28,8 +31,8 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
-          "gate", "secure", "kconfirm", "migrate", "update"]
-SLOW = {"lockcycle", "usbloss", "secure", "migrate", "update"}
+          "gate", "secure", "kconfirm", "migrate", "signed", "update"]
+SLOW = {"lockcycle", "usbloss", "secure", "migrate", "signed", "update"}
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
 UART_ONLY = {"games", "order", "fp", "kconfirm"}          # these talk to the board over the ST-LINK UART only
 
@@ -105,8 +108,8 @@ def main():
     ap.add_argument("--idle", action="store_true", help="also the 10-minute USB idle watch")
     ap.add_argument("--only", help="comma-separated step names (flash, e2e, hw:<name>, demo)")
     ap.add_argument("--report", help="write the summary as Markdown here")
-    ap.add_argument("--elf", help="flash this development ELF instead of building one")
-    ap.add_argument("--demo-elf", help="the demo step flashes this ELF instead of building one")
+    ap.add_argument("--elf", help="flash this development image (_full.hex or ELF) instead of building one")
+    ap.add_argument("--demo-elf", help="the demo step flashes this image (_full.hex or ELF) instead of building one")
     a = ap.parse_args()
     for kind, f in (("dev", a.elf), ("demo", a.demo_elf)):
         if f:
@@ -182,8 +185,8 @@ def unlocked():
 
 
 def hw(cmd, timeout, ok_text=None, usb=True):
-    if ELF["dev"]:
-        os.environ["IV_UPDATE_ELF"] = ELF["dev"]           # hw:update writes the build under test back over USB
+    if ELF["dev"] and ELF["dev"].endswith("_full.hex"):   # hw:signed / hw:update send the build under test over USB
+        os.environ["IV_UPDATE_IVFW"] = ELF["dev"][:-len("_full.hex")] + ".ivfw"
     if usb and not on_usb():
         return False, NO_USB, 0.0
     if not unlocked():

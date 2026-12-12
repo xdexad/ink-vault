@@ -91,9 +91,14 @@ second to load, then they loop. ↓
 - 📜 **Fill history** on the device (64 records, never a secret), and a QR code of a site's address for
   your phone.
 - 📊 **Idle screen** with the computer's CPU and memory load while the app is connected.
-- ⬆️ **Updates its firmware over its own USB**, no programmer needed: settings → update, the PIN, and the screen
-  says **UPDATE MODE** until the new firmware starts; the vault stays (signed updates for a finished device:
-  [notes](docs/HARDENING.md#5-consoles-and-firmware-updates)).
+- ⬆️ **Signed firmware, updated over its own USB.** The device's own bootloader:
+  - checks the firmware's ECDSA signature at every start;
+  - over USB, takes only files signed with the release key, checking them before it erases anything;
+  - takes no older version than the one installed.
+
+  An update that is cut off leaves the device in update mode until a good file arrives (B1 + B4 at power-up
+  also starts it), so an update cannot brick the device. The vault stays
+  ([details](firmware/UPDATE_FORMAT.md)).
 
 ## Is it really your device?
 

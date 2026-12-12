@@ -8,6 +8,7 @@
     python3 -m inkvault_agent.link backup-info BACKUP.ivb
     python3 -m inkvault_agent.link export BACKUP.ivb --format browser|bitwarden|keepassxc|txt|json -o OUT
     python3 -m inkvault_agent.link export-ssh BACKUP.ivb -o DIR
+    python3 -m inkvault_agent.link update FIRMWARE.ivfw
 
 `import-csv` adds the logins of a browser or password manager CSV export (Chrome, Edge, Firefox, Safari,
 Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one confirmation on the device per 250 entries; entries whose title is already
@@ -18,6 +19,10 @@ the key files stay where they are. `export` and `export-ssh` open an encrypted b
 (desktop app or `inkvault_link.py backup`) with the six backup words, typed here, and write its entries
 for a browser or another password manager, or its SSH keys back as key files. Both write clear-text
 secrets (mode 0600): delete them when done. `--words-stdin` reads the words from standard input.
+
+`update` installs a signed firmware file: the running firmware is asked for update mode (hold B4 on the
+device), then the device's bootloader checks the signature and takes the file over USB; the vault stays.
+A device that does not start any more: hold B1 and B4 while plugging it in (update mode without firmware).
 
 `fill` sends the plan, waits for the owner's decision on the device and then types every
 non-"other" field in plan order, waiting --delay seconds before each one (time to focus the
@@ -34,7 +39,7 @@ from . import Device, LinkError, MockDevice, Refused, wire
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m inkvault_agent.link")
     ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv", "import-ssh", "backup-info", "export",
-                                    "export-ssh"])
+                                    "export-ssh", "update"])
     ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file / "
                                             "import-ssh: the key directory / export: the backup file")
     ap.add_argument("-o", "--output", help="export: the file to write / export-ssh: the directory")
@@ -52,6 +57,8 @@ def main(argv=None):
 
     if a.cmd in ("backup-info", "export", "export-ssh"):          # files only, no device
         return backup_cmd(ap, a)
+    if a.cmd == "update":
+        return update_cmd(ap, a)
     if a.cmd == "import-ssh":
         from . import ssh_keys
         try:
@@ -134,6 +141,27 @@ def main(argv=None):
         return 1
     finally:
         dev.close()
+
+
+def update_cmd(ap, a):
+    from . import fwupdate
+    if not a.plan:
+        ap.error("update needs a firmware file (.ivfw)")
+    try:
+        blob = open(a.plan, "rb").read()
+        last = [0]
+
+        def progress(sent, total):
+            pct = 100 * sent // total
+            if pct >= last[0] + 10 or sent == total:
+                last[0] = pct
+                print("  %3d%%  %d of %d bytes" % (pct, sent, total), flush=True)
+        fwupdate.update(blob, open_device=lambda: Device.open(a.port), progress=progress,
+                        on_pending=lambda: print("  confirm on the device: hold B4", flush=True))
+        return 0
+    except (fwupdate.UpdateError, LinkError, OSError) as e:
+        print("error: %s" % e)
+        return 1
 
 
 def backup_cmd(ap, a):

@@ -315,6 +315,16 @@ class Device:
             "mock": False,
         }
 
+    def enter_update(self, on_pending=None):
+        """Restart into the bootloader's update mode (signed images only, fwupdate.py). The device asks the
+        owner first (hold B4); then it locks the vault, erases RAM and restarts, so the answer may be lost."""
+        try:
+            self._confirmed(wire.CMD_ENTER_DFU, on_pending=on_pending)
+        except LinkError as e:
+            if getattr(e, "status", None) == wire.DENIED or "denied" in str(e).lower():
+                raise
+            # timeout or a closed port: the device restarted
+
     # -- host status -------------------------------------------------------------
 
     def host_status(self, cpu_pct, ram_pct, codes=()):

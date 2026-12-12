@@ -25,7 +25,9 @@ APP_STACK_SIZE = 0x2000; /* InkVault: stack of the unprivileged main loop (PSP) 
 
 MEMORY
 {
-  ROM (rx) : org = 0x8000000, len = 0x100000
+  /* Flash bank 1 after the bootloader (32 KB) and the manifest page (8 KB): the application slot,
+   * 472 KB up to the vault in bank 2 (firmware/bootloader/boot_image.h). */
+  ROM (rx) : org = 0x800A000, len = 0x76000
   /* SRAM1: kernel data and stack (privileged), then the application's data,
    * heap and stack (unprivileged). SRAM2: secrets only, erased in hardware by a
    * tamper detection and blocked until the flag is cleared: the application's

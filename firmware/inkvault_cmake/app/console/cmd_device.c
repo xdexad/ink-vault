@@ -526,6 +526,47 @@ void cmd_mpu(int argc, char **argv)
   console_printf("sandbox  %lu calls (link frames, PUT and smart-card data parsing)\n", (unsigned long)sandbox_calls());
 }
 
+void cmd_dfu(int argc, char **argv)
+{
+  boot_info_t b;
+  boot_signed_t si;
+  boot_get_info(&b);
+  boot_signed_info(&si);
+  if (si.present) {
+    char kid[17];
+    for (int i = 0; i < 8; i++) snprintf(kid + 2 * i, 3, "%02x", si.key_id[i]);
+    console_printf("boot     InkVault bootloader %u (%s): signed update mode over USB (serial port \"InkVault update\")\n",
+                   si.version, si.release ? "release: release key only" : "development: release and development keys");
+    console_printf("firmware %s (git %s), %lu bytes, signed with the %s key %s%s; %s\n", si.fw_version, si.git,
+                   (unsigned long)si.image_size, si.key == 0 ? "release" : si.key == 1 ? "development" : "unknown", kid,
+                   si.dev_image ? ", development image" : "",
+                   si.checked ? "signature checked by the bootloader at this start" : "NOT checked at this start");
+  } else {
+    console_puts("boot     no InkVault bootloader: started without signature check (debugger)\n");
+  }
+  console_printf("rom      BOOT_SEL %s, BOOT0 bit %u, RDP code 0x%02X, EMPTY %u -> ST ROM DFU %s\n",
+                 b.boot_sel_pin ? "pin" : "option bit", b.boot0_bit, b.rdp_level, b.empty,
+                 boot_rom_possible() ? "reachable (development builds: dfu rom)" : "NOT reachable with these option bytes");
+  if (argc > 1 && (strcmp(argv[1], "enter") == 0 || strcmp(argv[1], "rom") == 0)) {
+#if INKVAULT_DFU_ENTRY
+    bool rom = strcmp(argv[1], "rom") == 0;
+#if INKVAULT_DEV_COMMANDS
+    console_puts(rom ? "entering the ST ROM USB DFU bootloader (0483:df11); power cycle or 'go' to leave\n"
+                     : "entering update mode: send a signed image (python3 -m inkvault_agent.link update FILE.ivfw)\n");
+    console_flush();
+    kconfirm_grant_dev(KC_OP_DFU, 0u);               /* the console is the owner here (development build) */
+    if (rom) boot_enter_rom(); else boot_enter_dfu();
+#else
+    (void)rom;
+    console_puts("update mode: settings -> update on the device\n");
+#endif
+    console_puts("update mode entry not possible\n");
+#else
+    console_puts("DFU entry not compiled in (INKVAULT_DFU_ENTRY = 0)\n");
+#endif
+  }
+}
+
 #if INKVAULT_DEV_COMMANDS
 
 static int arg_button(int argc, char **argv, int idx)
@@ -625,28 +666,6 @@ void cmd_led(int argc, char **argv)
     return;
   }
   console_printf("red %s, blue %s\n", leds_mode_name(leds_get(LED_RED)), leds_mode_name(leds_get(LED_BLUE)));
-}
-
-void cmd_dfu(int argc, char **argv)
-{
-  boot_info_t b;
-  boot_get_info(&b);
-  console_printf("boot     BOOT_SEL %s, BOOT0 bit %u, RDP code 0x%02X, EMPTY %u -> USB DFU entry %s\n",
-                 b.boot_sel_pin ? "pin" : "option bit", b.boot0_bit, b.rdp_level, b.empty,
-                 boot_dfu_possible() ? "possible" : "NOT possible with these option bytes");
-  if (argc > 1 && strcmp(argv[1], "enter") == 0) {
-#if INKVAULT_DFU_ENTRY
-    console_puts("entering the ROM USB DFU bootloader (0483:df11); power cycle or 'go' to leave\n");
-    console_flush();
-#if INKVAULT_DEV_COMMANDS
-    kconfirm_grant_dev(KC_OP_DFU, 0u);               /* the console is the owner here (development build) */
-#endif
-    boot_enter_dfu();
-    console_puts("DFU entry not possible\n");
-#else
-    console_puts("DFU entry not compiled in (INKVAULT_DFU_ENTRY = 0)\n");
-#endif
-  }
 }
 
 void cmd_icache(int argc, char **argv)

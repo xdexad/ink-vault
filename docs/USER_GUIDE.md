@@ -611,28 +611,38 @@ Characters a US keyboard cannot type are not typed.
 
 ## 13a. Updating the firmware over USB
 
-No programmer is needed: the device takes new firmware over its own USB.
+No programmer is needed: the device takes new firmware over its own USB. Since 1.3.0 the device's own bootloader
+does it, and it takes **signed firmware only**:
 
-1. Settings → **update** → hold UPDATE (B4); a click does nothing. The device asks for the PIN, checked exactly
-   like an unlock (a wrong one costs an attempt). B3 + B4 cancels and goes back to the settings.
-2. With the right PIN the vault locks, and the screen says **UPDATE MODE**, with the current version and the
-   device fingerprint. After the screen refresh (about 20 s) the chip restarts into ST's USB bootloader: the
-   computer now sees a "STM Device in DFU Mode" (`0483:df11`) instead of InkVault. The e-paper keeps the
-   picture, so the screen still tells what the device is doing.
-3. On the computer, from a checkout of the repository, with the new `.elf` (for example from a release package):
+- it checks the signature of every update file before it erases anything;
+- it checks the installed firmware at every start;
+- a file that is changed, damaged or signed by someone else is refused;
+- the firmware you have keeps running.
+
+1. On the computer, from `host/` of a checkout of the repository (or the installed desktop app's environment),
+   with the `.ivfw` file of a release:
 
    ```bash
-   FLASH_ELF=release/inkvault-X.Y.Z.elf firmware/tools/build_flash.sh flash-usb
+   python3 -m inkvault_agent.link update inkvault-X.Y.Z.ivfw
    ```
 
-   It writes the application flash with `dfu-util` (or STM32CubeProgrammer when installed), reads it back and
-   compares, then starts the new firmware. The vault is kept: it lives in the second flash bank, which the update
-   does not touch. The device also enters the update mode when the desktop app asks and you hold B4 on
-   **UPDATE FIRMWARE?**.
+   The device shows **UPDATE FIRMWARE?**: hold B4. Or start it on the device: settings → **update** → hold
+   UPDATE (B4; a click does nothing), then the PIN, checked exactly like an unlock (a wrong one costs an
+   attempt). B3 + B4 cancels.
+2. The vault locks and the screen says **UPDATE MODE**, with the current version and the device fingerprint.
+   After the screen refresh (about 20 s) the device restarts into its bootloader. The computer now sees a serial
+   port "InkVault update" instead of InkVault, and the blue LED blinks.
+3. The command sends the file (about 10 s), the bootloader checks and writes it page by page, and the new
+   firmware starts. The vault is kept: it lives in the second flash bank, which the update does not touch.
 
-To cancel, power the device off and on: it starts the firmware it has. The update mode accepts any image that the
-computer writes; that is fine for a development board, and a finished device needs signed updates
-([HARDENING.md](HARDENING.md) §5).
+**If something goes wrong.** An update that is cut off (cable pulled, power lost) leaves the device in update
+mode at every start until a good file is sent: run the same command again. To get into update mode without the
+firmware, hold **B1 and B4 while plugging the device in**. A refused file (red LED) changes nothing. If update
+mode waits for 5 minutes without anything written, the device starts the firmware it has.
+
+Upgrading from 1.2.0 or earlier needs the ST-LINK once, because older devices have no InkVault bootloader yet
+(`FLASHING.txt` in the release package, or [BUILD.md](BUILD.md)). The details of the file and the checks are in
+[firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md).
 
 ## 14. What the screen shows and never shows
 

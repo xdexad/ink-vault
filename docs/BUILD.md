@@ -42,15 +42,35 @@ Connect the e-paper **before** powering the board (its refresh current trips the
 hot-plug), then plug the ST-LINK USB (CN1).
 
 ```bash
-firmware/tools/build_flash.sh flash           # build, flash over SWD, verify, reset
+firmware/tools/build_flash.sh flash           # build, flash bootloader + signed firmware over SWD, verify, reset
 firmware/tools/build_flash.sh reset           # hardware reset (also wakes the board from Standby)
-firmware/tools/build_flash.sh flash-usb       # over the board's own USB (ROM DFU): CubeProgrammer or dfu-util
+firmware/tools/build_flash.sh flash-usb       # send the signed firmware over the board's own USB (InkVault bootloader)
+firmware/tools/build_flash.sh rom-usb         # bootloader + firmware through ST's ROM DFU (BOOT0): dfu-util or CubeProgrammer
 ```
 
-`flash-usb` needs no ST-LINK. The device enters ST's USB bootloader from settings → update (after the PIN) or
-when the script asks it over the link (hold B4 on the device); without STM32CubeProgrammer the script uses
-`dfu-util` (DfuSe, `0483:df11`), reads the image back and compares it, then starts it. On Linux, `dfu-util`'s
-udev rule gives the `plugdev` group access to the bootloader.
+Every build makes two programs and signs the firmware (see
+[firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md)). The programs:
+
+- `inkvault_boot.elf`: the bootloader at `0x0800 0000`;
+- `inkvault.elf`: the firmware at `0x0800 A000`.
+
+The signed outputs:
+
+- `inkvault.ivfw`: the update file;
+- `inkvault_full.hex`: bootloader, manifest and firmware in one image, which `flash` writes.
+
+Signing uses the public development key unless `SIGN_KEY=<pem>` names another. `BOOT_RELEASE=1` builds the
+release bootloader, which trusts only the release key.
+
+`flash-usb` needs no ST-LINK. The device enters its bootloader's update mode in one of three ways:
+
+- settings → update, after the PIN;
+- when the script asks over the link (hold B4 on the device);
+- with B1 + B4 held at power-up.
+
+The bootloader is a USB serial port, so the `dialout` group is enough on Linux; no udev rule is needed. It checks
+the signature before it erases anything. `flash-usb` cannot change the bootloader itself: only the ST-LINK or
+`rom-usb` can.
 
 The script only writes the application flash. It never touches option bytes or readout protection.
 The vault lives in flash bank 2 and survives firmware updates.
