@@ -121,6 +121,21 @@ second to load, then they loop. ↓
   <img src="media/screens/2026-12-12_desktop-app.jpg" width="720" alt="The desktop app's vault view in the dark theme: entry list with tags (password, 2FA, old) and the entry editor showing when the password was set">
 </p>
 
+<table>
+<tr>
+<td align="center"><img src="media/screens/2026-12-12_password-age.png" width="128" alt="Entry screen: the password line says 14 mo ago"></td>
+<td align="center"><img src="media/screens/2026-12-12_old-passwords.png" width="128" alt="Password check: three weak passwords and one set over a year ago, marked with a tilde"></td>
+<td align="center"><img src="media/screens/2026-12-12_defrag.png" width="128" alt="defrag: three rows of fragmented blocks above the head and the ball"></td>
+<td align="center"><img src="media/screens/2026-12-12_worm.png" width="128" alt="worm: the worm and a data packet to eat"></td>
+</tr>
+<tr>
+<td align="center"><sub>when the password<br>was set</sub></td>
+<td align="center"><sub>old passwords<br>in the check</sub></td>
+<td align="center"><sub>defrag</sub></td>
+<td align="center"><sub>worm</sub></td>
+</tr>
+</table>
+
 ## Notes, pinned entries, dark theme and a game break (0.15)
 
 <table>
