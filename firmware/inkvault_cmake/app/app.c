@@ -60,6 +60,7 @@
 #if INKVAULT_GAMES
 #include "defrag.h"
 #include "firewall.h"
+#include "packer.h"
 #include "stack.h"
 #include "worm.h"
 #endif
@@ -165,6 +166,7 @@ static const console_cmd_t commands[] = {
   { "firewall", "[start|state|quit] shooter game (menu)", firewall_cmd },
   { "defrag", "[start|state|quit] block-breaking game (menu)", defrag_cmd },
   { "worm", "[start|state|quit] worm game: eat packets, grow (menu)", worm_cmd },
+  { "packer", "[start|state|quit] sliding-blocks game: pack equal blocks (menu)", packer_cmd },
 #endif
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },

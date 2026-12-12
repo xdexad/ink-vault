@@ -152,11 +152,11 @@ if(INKVAULT_CCID)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
 endif()
 # Games in the unlocked main menu (app/games/), just for fun; off by default.
-option(INKVAULT_GAMES "Games in the main menu: falling blocks, firewall shooter, defrag, worm (nothing stored)" OFF)
+option(INKVAULT_GAMES "Games in the main menu: falling blocks, firewall shooter, defrag, worm, packer (nothing stored)" OFF)
 if(INKVAULT_GAMES)
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE app/games/stack.c app/games/stack_logic.c
     app/games/games.c app/games/firewall.c app/games/firewall_logic.c app/games/defrag.c app/games/defrag_logic.c
-    app/games/worm.c app/games/worm_logic.c)
+    app/games/worm.c app/games/worm_logic.c app/games/packer.c app/games/packer_logic.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/games)
 endif()
 if(INKVAULT_DEMO_BUILD)

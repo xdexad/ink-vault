@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **packer**, a fifth game (`GAMES=ON`): push data blocks around a 4 x 4 grid (B1 up, B4 down, B2 left, B3 right);
+  two equal blocks that meet pack into one twice the size, from 1K up to the 2M goal and beyond. A new block comes
+  in after every push that moved something; the game is over when nothing moves. Logic host-tested (pack rules in
+  all four directions, no block packed twice in one push, game over, determinism; a scripted player makes a 128K
+  block in every one of 100 games); console `packer [start|state|quit]`.
+- The main menu leaves out its hint lines when the rows reach the soft keys (14 rows with games and the encrypted
+  link).
+
 ## 1.0.0 — 2026-12-12
 
 First stable release: firmware and desktop app 1.0.0. A vault made with 0.15 (or any earlier 0.x with the

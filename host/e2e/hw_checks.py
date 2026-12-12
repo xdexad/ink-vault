@@ -920,10 +920,57 @@ def _check_worm(uart):
     return bad
 
 
+_PK_K = {"K": 1, "M": 1024, "G": 1024 * 1024}
+
+
+def _packer_state(uart):
+    out = uart.cmd("packer state", 0.8)
+    m = re.search(r"packer: (\w+), score (\d+), moves (\d+), top (\S+), free (\d+)", out)
+    if not m:
+        return None, out
+    st = {"state": m.group(1), "score": int(m.group(2)), "moves": int(m.group(3)), "top": m.group(4),
+          "free": int(m.group(5)), "over": "GAME OVER" in out}
+    st["grid"] = [ln.strip()[1:-1].split() for ln in out.splitlines() if ln.strip().startswith("|")]
+    st["sum"] = sum(int(c[:-1]) * _PK_K[c[-1]] for row in st["grid"] for c in row if c != ".")
+    return st, out
+
+
+def _check_packer(uart):
+    """packer: start state (two 1K / 2K blocks on a 4 x 4 grid), pushes with B1 up, B4 down, B2 left, B3 right,
+    a new block after every push that moved something (the size sum grows by 1K or 2K per push), B2+B3 quits."""
+    bad = []
+    uart.cmd("packer start", 2.0)
+    st, raw = _packer_state(uart)
+    if not st or st["state"] != "running":
+        return ["packer did not start: %s" % raw[-200:]]
+    print("packer     ", {k: st[k] for k in ("score", "moves", "top", "free", "sum")})
+    blocks = sum(c != "." for row in st["grid"] for c in row)
+    if (len(st["grid"]), blocks, st["free"], st["moves"], st["score"], st["over"]) != (4, 2, 14, 0, 0, False) \
+            or any(len(row) != 4 for row in st["grid"]) or not 2 <= st["sum"] <= 4:
+        bad.append("packer start state %s" % {k: st[k] for k in ("moves", "score", "free", "sum", "grid")})
+    sum0, moves0 = st["sum"], st["moves"]
+    for b in (3, 2, 1, 4, 3, 2):                       # right, left, up, down, right, left
+        uart.cmd("press %d" % b, 1.3)
+    st, raw = _packer_state(uart)
+    if not st:
+        return bad + ["packer state after the pushes: %s" % raw[-200:]]
+    pushes = st["moves"] - moves0
+    if st["state"] != "running" or pushes < 1:
+        bad.append("packer pushes: %d moves, game %s" % (pushes, st["state"]))
+    elif not pushes <= st["sum"] - sum0 <= 2 * pushes or st["free"] != 16 - sum(c != "." for row in st["grid"] for c in row):
+        bad.append("packer: %d pushes, size sum %d -> %d K, free %d" % (pushes, sum0, st["sum"], st["free"]))
+    print("packer     ", {k: st[k] for k in ("score", "moves", "top", "free", "sum")})
+    uart.cmd("chord 2 3", 2.0)
+    st, _ = _packer_state(uart)
+    if st["state"] != "off" or ui_screen(uart) != "menu":
+        bad.append("packer B2+B3: game %s, screen %s" % (st["state"], ui_screen(uart)))
+    return bad
+
+
 def check_games(uart):
     """Games build (GAMES=ON): firewall moves, fires, steps on its own, pauses, quits with B2+B3, ends on a
     lock; the falling-blocks game starts and quits; defrag launches, steps, pauses and quits; worm turns, crawls,
-    pauses and quits. Skipped on a build without games."""
+    pauses and quits; packer pushes blocks and quits. Skipped on a build without games."""
     if "unknown" in uart.cmd("firewall state", 0.8).lower():
         print("games: not in this build (GAMES=OFF) - skipped")
         return 0
@@ -991,6 +1038,7 @@ def check_games(uart):
         bad.append("stack quit")
     bad += _check_defrag(uart)
     bad += _check_worm(uart)
+    bad += _check_packer(uart)
     for b in bad:
         print("FAIL", b)
     print("games:", "ok" if not bad else "%d problem(s)" % len(bad))

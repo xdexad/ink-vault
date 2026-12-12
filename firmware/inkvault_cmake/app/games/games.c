@@ -3,6 +3,7 @@
 
 #include "defrag.h"
 #include "firewall.h"
+#include "packer.h"
 #include "stack.h"
 #include "ui.h"
 #include "ui_internal.h"
@@ -22,6 +23,7 @@ void games_render(bool full)
     case GAME_FIREWALL: firewall_render(full); break;
     case GAME_DEFRAG:   defrag_render(full); break;
     case GAME_WORM:     worm_render(full); break;
+    case GAME_PACKER:   packer_render(full); break;
     default:            break;
   }
 }
@@ -33,6 +35,7 @@ void games_event(const button_evt_t *e)
     case GAME_FIREWALL: firewall_event(e); break;
     case GAME_DEFRAG:   defrag_event(e); break;
     case GAME_WORM:     worm_event(e); break;
+    case GAME_PACKER:   packer_event(e); break;
     default:            ui_menu_open(); break;
   }
 }
@@ -44,6 +47,7 @@ void games_tick(void)
     case GAME_FIREWALL: firewall_tick(); break;
     case GAME_DEFRAG:   defrag_tick(); break;
     case GAME_WORM:     worm_tick(); break;
+    case GAME_PACKER:   packer_tick(); break;
     default:
       if (ui_current() == UI_GAME) ui_menu_open();
       break;
@@ -56,4 +60,5 @@ void games_stop(void)
   firewall_stop();
   defrag_stop();
   worm_stop();
+  packer_stop();
 }

@@ -30,7 +30,7 @@ CCID=ON GAMES=ON firmware/tools/build_flash.sh # with options
 | `FLOW=ON` | off | Multi-step sign-ins: one confirmation covers the next pages of the same sign-in |
 | `NEWPW=ON` | off | Change-password pages: the device generates the new password, types it, and keeps it once you confirm that the site accepted it |
 | `CCID=ON` | off | USB smart-card reader with a PIV P-256 key made on the device (SSH, signatures) |
-| `GAMES=ON` | off | Games in the main menu: falling blocks, the firewall shooter, defrag and worm (store nothing) |
+| `GAMES=ON` | off | Games in the main menu: falling blocks, the firewall shooter, defrag, worm and packer (store nothing) |
 | `DEMO=1` | off | Demo / release build: no USB debug console, no development commands on the UART console; output in `build/demo_GCC_NUCLEO-C5A3ZG` |
 
 The fill history on the device (CMake `INKVAULT_AUDIT`) is on by default. Hardware set-up (pins, clocks, peripherals) lives in

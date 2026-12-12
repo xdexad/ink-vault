@@ -9,6 +9,7 @@
 #if INKVAULT_GAMES
 #include "defrag.h"
 #include "firewall.h"
+#include "packer.h"
 #include "stack.h"
 #include "worm.h"
 #endif
@@ -36,6 +37,7 @@ static const item_t items[] = {
   { "firewall",   NULL,   firewall_open },
   { "defrag",     NULL,   defrag_open },
   { "worm",       NULL,   worm_open },
+  { "packer",     NULL,   packer_open },
 #endif
   { "settings",   NULL,   ui_settings_open },
   { "about",      "v" FW_VERSION_SHORT, open_about },
@@ -65,9 +67,9 @@ void ui_menu_render(bool full)
   }
   y += N_ITEMS * UI_ROW_PITCH + 6;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  ui_text(UI_MARGIN, y + 8, "B3+B4: lock", UF_12, GFX_BLACK);
-  if (y + 21 + 12 <= UI_BOTTOM)               /* the second line only while it clears the soft keys */
-    ui_text(UI_MARGIN, y + 21, "from any screen", UF_12, GFX_BLACK);
+  /* the hint lines only while they clear the soft keys (14 rows leave room for none) */
+  if (y + 8 + 12 <= UI_BOTTOM) ui_text(UI_MARGIN, y + 8, "B3+B4: lock", UF_12, GFX_BLACK);
+  if (y + 21 + 12 <= UI_BOTTOM) ui_text(UI_MARGIN, y + 21, "from any screen", UF_12, GFX_BLACK);
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { UI_SYM_UP " up", UK_NORMAL, -1 },
                     { UI_SYM_DOWN " down", UK_NORMAL, -1 }, { "BACK", UK_NORMAL, -1 },
                     { "OPEN", UK_NORMAL, -1 } };
