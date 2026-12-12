@@ -135,9 +135,10 @@ final device goes one step further:
 - replace the test USB id. The firmware uses the pid.codes test product id `1209:0001` (`app/usb/usb_desc.h`),
   which is for development only.
 
-**Firmware update.** Today the link command behind "UPDATE FIRMWARE?" restarts the chip into ST's ROM USB
-bootloader (`app/boot_dfu.c`, compiled in with `INKVAULT_DFU_ENTRY=1` in every build). It needs a hold of B4,
-but the bootloader then accepts any image. At RDP L2 the ROM bootloader cannot be started at all (section 2).
+**Firmware update.** Today two paths restart the chip into ST's ROM USB bootloader (`app/boot_dfu.c`, compiled
+in with `INKVAULT_DFU_ENTRY=1` in every build): settings → update on the device, after the PIN, and the link
+command behind "UPDATE FIRMWARE?", after a hold of B4. Both erase the RAM in hardware before the restart (the
+settings path locks the vault first), so the bootloader finds no key in memory, but it then accepts any image. At RDP L2 the ROM bootloader cannot be started at all (section 2).
 A final device therefore either:
 
 - builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field, or

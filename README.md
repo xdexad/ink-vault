@@ -91,8 +91,9 @@ second to load, then they loop. ↓
 - 📜 **Fill history** on the device (64 records, never a secret), and a QR code of a site's address for
   your phone.
 - 📊 **Idle screen** with the computer's CPU and memory load while the app is connected.
-- ⬆️ **Firmware updates over its own USB**, no programmer needed, only after you allow it on the device
-  (signed updates for a finished device: [notes](docs/HARDENING.md#5-consoles-and-firmware-updates)).
+- ⬆️ **Updates its firmware over its own USB**, no programmer needed: settings → update, the PIN, and the screen
+  says **UPDATE MODE** until the new firmware starts; the vault stays (signed updates for a finished device:
+  [notes](docs/HARDENING.md#5-consoles-and-firmware-updates)).
 
 ## Is it really your device?
 
@@ -191,12 +192,14 @@ The device stamps the date itself whenever a password changes; a computer can ne
 <td align="center"><img src="media/screens/2026-12-11_dark-theme.png" width="128" alt="Entry list in the dark theme: white on black"></td>
 <td align="center"><img src="media/screens/2026-12-11_about-storage.png" width="128" alt="About screen with the number of entries and how full the vault is"></td>
 <td align="center"><img src="media/screens/2026-12-11_boot-thanks.png" width="128" alt="Boot screen: self-tests and thanks to STMicroelectronics and Elektor"></td>
+<td align="center"><img src="media/screens/2026-12-12_update-mode.png" width="128" alt="UPDATE MODE screen: ready for new firmware over USB, vault locked and kept, version and fingerprint"></td>
 </tr>
 <tr>
 <td align="center"><sub>pinned entries on top<br>(hold BACK on an entry)</sub></td>
 <td align="center"><sub>dark theme,<br>list A-Z or as added</sub></td>
 <td align="center"><sub>how full<br>the vault is</sub></td>
 <td align="center"><sub>crypto self-tests<br>at every start</sub></td>
+<td align="center"><sub>firmware update over USB,<br>no programmer</sub></td>
 </tr>
 </table>
 

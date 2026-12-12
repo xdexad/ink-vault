@@ -1,6 +1,7 @@
 /* See boot_dfu.h. Reads option bytes, never writes them. */
 #include "boot_dfu.h"
 #include "console.h"
+#include "fault.h"
 
 #include "main.h"
 #include "usb.h"
@@ -50,6 +51,10 @@ void boot_enter_dfu(void)
   __disable_irq();
   FLASH->ACR |= FLASH_ACR_EMPTY_Msk;
   __DSB();
-  NVIC_SystemReset();
+  /* Nothing of the vault may wait in RAM for the bootloader (which can read memory): erase SRAM1 and SRAM2 in
+   * hardware, as the fault trap does, then reset. EMPTY is a flash register, so it survives. */
+  RCC->AHB1ENR |= RCC_AHB1ENR_RAMCFGEN;
+  (void)RCC->AHB1ENR;
+  fault_wipe_reset();
 #endif
 }

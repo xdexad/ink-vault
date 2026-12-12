@@ -3,6 +3,7 @@
  * Layouts follow the e-paper design mockups (strict and geek sheets). */
 #include "cycles.h"
 #include "ui.h"
+#include "boot_dfu.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -37,7 +38,7 @@ static const char *const screen_names[] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
   "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup", "history", "idle", "qr", "game",
   "pairs",
-  "pwcheck",
+  "pwcheck", "update",
 };
 /* one name per screen: a missing one would be a NULL handed to printf */
 _Static_assert(sizeof(screen_names) / sizeof(screen_names[0]) == UI_SCREEN_COUNT, "a name for every ui screen");
@@ -49,6 +50,7 @@ static struct {
   settings_t set;            /* persistent settings (vault state record) */
   bool set_dirty;            /* changed, not stored yet */
   bool sleep_now;            /* console: sleep without waiting for the timeout */
+  bool update_hold;          /* console `ui update show`: draw the update screen, do not restart */
   bool idle_now;             /* console: idle screen without waiting for the timeout */
   bool drawn_usb;            /* USB state shown on the lock screen */
   uint32_t entered_ms;
@@ -432,6 +434,48 @@ static void render_sleep(void)
   ui_text_center(y + 76, "press B4 to wake", UF_12, GFX_BLACK);
 }
 
+static void lock_all(bool commit_settings);
+
+/* Firmware update: what the e-paper keeps showing while the chip waits in ST's USB bootloader. The panel
+ * holds the picture without power, so this screen stays until the new firmware (or a power cycle) starts. */
+static void render_update(void)
+{
+  ui_status_bar("firmware update", NULL, false);
+  int y = UI_TOP + 6;
+  ui_text_center(y, "UPDATE", UF_20B, GFX_BLACK);
+  ui_text_center(y + 22, "MODE", UF_20B, GFX_BLACK);
+  y += 52;
+  ui_text_center(y, "ready for new", UF_12, GFX_BLACK);
+  ui_text_center(y + 13, "firmware over USB", UF_12, GFX_BLACK);
+  ui_text_center(y + 26, "(ST bootloader, DFU)", UF_12, GFX_BLACK);
+  y += 46;
+  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
+  ui_text_center(y + 8, "vault locked,", UF_12, GFX_BLACK);
+  ui_text_center(y + 21, "kept as it is", UF_12, GFX_BLACK);
+  ui_text_center(y + 40, "now: v" FW_VERSION, UF_12, GFX_BLACK);
+  ui_text_center(y + 53, ui_fp_line(), UF_12, GFX_BLACK);
+  y += 72;
+  ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
+  ui_text_center(y + 8, "flash it from the", UF_12, GFX_BLACK);
+  ui_text_center(y + 21, "computer; power off", UF_12, GFX_BLACK);
+  ui_text_center(y + 34, "to cancel", UF_12, GFX_BLACK);
+}
+
+void ui_update_show(void)
+{
+  lock_all(true);
+  u.update_hold = true;
+  ui_go(UI_UPDATE, true);
+}
+
+void ui_update_start(void)
+{
+  u.update_hold = false;
+  lock_all(true);            /* keys and decrypted values wiped, typing and fills stopped */
+  console_puts("[ui] firmware update: vault locked; USB DFU after the screen refresh\n");
+  ui_go(UI_UPDATE, true);
+}
+
 /* Idle screen: the vault is still unlocked, but nothing on the panel tells what was open
  * (no entry, no request, no secret). Host CPU/RAM bars and the newest notice code from the
  * app (fixed texts, never an entry or a site). Any key goes back to the entry list, B3 locks. */
@@ -615,6 +659,7 @@ static void ui_render_screen(bool full)
     case UI_WIPED:   render_wiped(full);  break;
     case UI_MESSAGE: render_message();    break;
     case UI_SLEEP:   render_sleep();      break;
+    case UI_UPDATE:  render_update();     break;
     case UI_IDLE:    render_idle(full);   break;
     case UI_QR:      ui_qr_render(full);  break;
 #if INKVAULT_GAMES
@@ -697,6 +742,10 @@ void ui_event(const button_evt_t *e)
   u.last_input_ms = HAL_GetTick();
   hs.code = 0;                               /* a notice is cleared by any key */
   power_note_activity();
+  if (u.screen == UI_UPDATE) {               /* on its way into the USB bootloader; with `ui update show` any key leaves */
+    if (u.update_hold && e->type == BTN_EVT_SHORT) { u.update_hold = false; ui_go(home(), true); }
+    return;
+  }
   if (u.screen == UI_SLEEP) {                /* a button before Standby: stay awake */
     u.sleep_now = false;
     if (e->type == BTN_EVT_SHORT) ui_go(home(), false);
@@ -803,7 +852,7 @@ static bool may_idle(uint32_t now)
   uint32_t idle_s = settings_idle_s[u.set.idle];
   switch (u.screen) {
     case UI_BOOT: case UI_LOCK: case UI_NOVAULT: case UI_DENIED: case UI_WIPED:
-    case UI_SLEEP: case UI_IDLE: case UI_LINK:
+    case UI_SLEEP: case UI_IDLE: case UI_LINK: case UI_UPDATE:
       u.idle_now = false;
       return false;
     default: break;
@@ -932,6 +981,11 @@ void ui_tick(void)
   }
   if (u.screen == UI_SLEEP && !display_busy() && (now - u.entered_ms) > 500u) {
     enter_standby();
+  }
+  if (u.screen == UI_UPDATE && !u.update_hold && !display_busy() && (now - u.entered_ms) > 500u) {
+    boot_enter_dfu();                        /* returns only when the option bytes or the build do not allow it */
+    console_puts("[ui] firmware update: USB DFU entry not possible\n");
+    ui_message("update", "USB update mode", "is not possible", "in this build", home(), 4000u);
   }
 
   if (u.screen == UI_BOOT && (now - u.entered_ms) > BOOT_SHOW_MS && !display_busy()) {

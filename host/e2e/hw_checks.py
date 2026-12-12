@@ -10,6 +10,8 @@
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py put        # entry add / change / delete, malformed PUTs refused
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> update (PIN) -> USB DFU,
+                                         # flash-usb with dfu-util, the vault is kept (IV_UPDATE_ELF)
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
                                          # pairing, encrypted vault + fill, resume without a code (v5),
                                          # plain refused, lock / unlock, B1 refuses, "pair forget"
@@ -1373,11 +1375,117 @@ def check_fp(uart):
     return 1 if bad else 0
 
 
+def wait_screen(uart, want, timeout=45.0):
+    """Keys pressed during a FULL refresh (~21 s) are handled after it: poll until the screen is `want`."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if ui_screen(uart) == want:
+            return True
+        time.sleep(1.0)
+    return False
+
+
+def _usb_ids():
+    out = subprocess.run(["lsusb"], capture_output=True, text=True).stdout
+    return {"app": "1209:0001" in out, "dfu": "0483:df11" in out}
+
+
+def check_update(uart):
+    """Firmware update from the device: settings -> update asks the PIN (cancel goes back), then the vault locks,
+    the update screen stays and the chip restarts into ST's USB bootloader (0483:df11); build_flash.sh flash-usb
+    writes the development build with dfu-util (read back, compared) and starts it; the vault is kept (same
+    storage line, unlocks with the same PIN). `ui update show` draws the screen without restarting."""
+    bad = []
+    elf = os.environ.get("IV_UPDATE_ELF", "/tmp/ivhil_dev/inkvault.elf")
+    if not os.path.isfile(elf):
+        print("FAIL no ELF to write over USB: %s (IV_UPDATE_ELF)" % elf)
+        return 1
+
+    def storage():
+        out = uart.cmd("ui", 0.8)
+        return next((ln.split("storage", 1)[1].strip() for ln in out.splitlines() if ln.startswith("storage")), "?")
+
+    ensure_unlocked(uart)
+    before = storage()
+    print("storage before:", before)
+    uart.cmd("ui update show", 1.0)
+    if not wait_screen(uart, "update"):
+        bad.append("ui update show: screen %s" % ui_screen(uart))
+    uart.cmd("press 1", 1.5)
+    if not wait_screen(uart, "lock"):
+        bad.append("a key did not leave the shown update screen (%s)" % ui_screen(uart))
+
+    def to_update_pin():
+        ensure_unlocked(uart)
+        if not wait_screen(uart, "list"):
+            bad.append("entry list not reached (%s)" % ui_screen(uart))
+            return False
+        uart.cmd("press 3", 1.2)                              # entry list -> menu
+        if not wait_screen(uart, "menu"):
+            bad.append("menu not reached (%s)" % ui_screen(uart))
+            return False
+        for _ in range(20):
+            uart.cmd("press 2", 0.25)                         # to the last row ("lock now")
+        uart.cmd("press 1", 0.4)
+        uart.cmd("press 1", 0.4)                              # "about", then "settings"
+        uart.cmd("press 4", 1.5)
+        if not wait_screen(uart, "settings"):
+            bad.append("settings not reached (%s)" % ui_screen(uart))
+            return False
+        for _ in range(20):
+            uart.cmd("press 2", 0.25)                         # the last row: update
+        uart.cmd("press 4", 1.5)
+        if not wait_screen(uart, "pin"):
+            bad.append("UPDATE did not ask the PIN (%s)" % ui_screen(uart))
+            return False
+        return True
+
+    if to_update_pin():
+        uart.cmd("chord 3 4", 1.5)                            # cancel: back to the settings, still unlocked
+        if not wait_screen(uart, "settings"):
+            bad.append("cancel on the PIN screen: %s" % ui_screen(uart))
+        uart.cmd("press 3", 1.5)                              # settings -> menu
+        wait_screen(uart, "menu")
+        uart.cmd("press 3", 1.5)                              # menu -> entry list
+    if not bad and to_update_pin():
+        subprocess.run([sys.executable, os.path.join(ROOT, "firmware", "tools", "ui_pin.py"), os.environ["IV_PIN"]],
+                       capture_output=True, timeout=120)
+        t0 = time.time()
+        while time.time() - t0 < 40 and not _usb_ids()["dfu"]:
+            time.sleep(0.5)
+        ids = _usb_ids()
+        print("after the PIN: bootloader %s, InkVault %s (%.0f s)" % (ids["dfu"], ids["app"], time.time() - t0))
+        if not ids["dfu"] or ids["app"]:
+            bad.append("the chip did not restart into the USB bootloader: %s" % ids)
+        else:
+            r = subprocess.run(["firmware/tools/build_flash.sh", "flash-usb"], cwd=ROOT, capture_output=True,
+                               text=True, timeout=600, env=dict(os.environ, FLASH_ELF=elf))
+            last = [ln for ln in (r.stdout + r.stderr).splitlines() if "verify" in ln.lower()]
+            print("flash-usb rc %d: %s" % (r.returncode, last[-1] if last else (r.stdout + r.stderr)[-200:]))
+            if r.returncode != 0:
+                bad.append("flash-usb failed: %s" % (r.stdout + r.stderr)[-300:])
+            t0 = time.time()
+            while time.time() - t0 < 30 and not _usb_ids()["app"]:
+                time.sleep(0.5)
+            if not _usb_ids()["app"] or _usb_ids()["dfu"]:
+                bad.append("the new firmware did not start: %s" % _usb_ids())
+            time.sleep(2.0)
+            ensure_unlocked(uart)
+            after = storage()
+            print("storage after:", after)
+            if after != before:
+                bad.append("the vault changed over the update: %s -> %s" % (before, after))
+    for x in bad:
+        print("FAIL", x)
+    print("firmware update over USB:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp}
+          "pwage": check_pwage, "fp": check_fp, "update": check_update}
 
 
 def main():

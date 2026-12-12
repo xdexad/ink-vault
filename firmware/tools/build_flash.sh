@@ -3,8 +3,10 @@
 #
 #   tools/build_flash.sh            build only
 #   tools/build_flash.sh flash      build, flash over ST-LINK (SWD), verify, reset
-#   tools/build_flash.sh flash-usb  build, flash over USB (ROM DFU bootloader), verify, run
-#                                   the running firmware is asked to enter DFU first
+#   tools/build_flash.sh flash-usb  build, flash over USB (ROM DFU bootloader), verify, run; no ST-LINK needed.
+#                                   The device enters DFU from settings -> update (PIN), or the running
+#                                   firmware is asked over the link (hold B4 on the device). With
+#                                   STM32_Programmer_CLI, else with dfu-util (DfuSe) and arm-none-eabi-objcopy.
 #                                   (needs INKVAULT_DFU_ENTRY=1, see app/boot_dfu.h)
 #   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
 #   SECURE=OFF tools/build_flash.sh ... without the encrypted link (default ON)
@@ -67,7 +69,7 @@ OCD=""
 if [ -z "$PROG" ]; then
   OCD="${OPENOCD:-}"
   [ -n "$OCD" ] || { [ -x /opt/openocd-st/bin/openocd ] && OCD=/opt/openocd-st/bin/openocd; }
-  [ -n "$OCD" ] || { echo "neither STM32_Programmer_CLI (PATH or the STM32Cube bundle) nor ST's OpenOCD (OPENOCD=…) found" >&2; exit 1; }
+  [ -n "$OCD" ] || [ "$MODE" = flash-usb ] || { echo "neither STM32_Programmer_CLI (PATH or the STM32Cube bundle) nor ST's OpenOCD (OPENOCD=…) found" >&2; exit 1; }
 fi
 ocd() { "$OCD" -f "$HERE/openocd/nucleo-c5a3.cfg" "$@" -c exit; }
 # Pulse NRST from the ST-LINK. In Standby the core is powered down: a software reset (AIRCR) cannot reach it and
@@ -103,7 +105,8 @@ case "$MODE" in
     fi
     ;;
   flash-usb)
-    [ -n "$PROG" ] || { echo "flash-usb needs STM32_Programmer_CLI" >&2; exit 1; }
+    DFU_UTIL=$(command -v dfu-util || true)
+    [ -n "$PROG" ] || [ -n "$DFU_UTIL" ] || { echo "flash-usb needs STM32_Programmer_CLI or dfu-util" >&2; exit 1; }
     if ! lsusb -d 0483:df11 >/dev/null 2>&1; then
       echo "confirm UPDATE FIRMWARE? on the device: hold B4" >&2
       python3 "$HERE/inkvault_link.py" dfu || { echo "device did not enter DFU" >&2; exit 1; }
@@ -114,7 +117,28 @@ case "$MODE" in
       lsusb -d 0483:df11 >/dev/null 2>&1 || { echo "DFU device 0483:df11 did not appear" >&2; exit 1; }
     fi
     # Flash memory only (never option bytes), then start the application.
-    "$PROG" -c port=usb1 -w "$IMG" -v -g 0x08000000
+    if [ -n "$PROG" ]; then
+      "$PROG" -c port=usb1 -w "$IMG" -v -g 0x08000000
+    else
+      # dfu-util speaks ST's DfuSe: write the image at the start of the flash (only the pages it covers are
+      # erased, so the vault in bank 2 stays), read it back and compare, then "leave" starts the application.
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      arm-none-eabi-objcopy -O binary "$IMG" "$tmp/fw.bin"
+      size=$(stat -c %s "$tmp/fw.bin")
+      "$DFU_UTIL" -d 0483:df11 -a 0 -s 0x08000000 -D "$tmp/fw.bin"
+      "$DFU_UTIL" -d 0483:df11 -a 0 -s "0x08000000:$size" -U "$tmp/back.bin" >/dev/null
+      cmp -s "$tmp/fw.bin" "$tmp/back.bin" || { echo "DFU verify FAILED: read-back differs" >&2; exit 1; }
+      echo "DFU verify: $size bytes read back, identical"
+      # Leave the bootloader without writing again: a 4-byte read with "leave" (DfuSe GO); the status read
+      # after it fails because the device is gone already, so its exit code means nothing.
+      "$DFU_UTIL" -d 0483:df11 -a 0 -s 0x08000000:4:leave -U "$tmp/leave.bin" >/dev/null 2>&1 || true
+      for _ in $(seq 1 50); do
+        lsusb -d 0483:df11 >/dev/null 2>&1 || break
+        sleep 0.2
+      done
+      ! lsusb -d 0483:df11 >/dev/null 2>&1 || { echo "the bootloader did not start the application" >&2; exit 1; }
+    fi
     # The ROM bootloader resets the RTC: set the clock again over the link.
     for _ in $(seq 1 40); do
       python3 "$HERE/inkvault_link.py" time sync 2>/dev/null && break

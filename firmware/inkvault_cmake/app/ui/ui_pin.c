@@ -74,7 +74,7 @@ void ui_pin_start(ui_pin_mode_t mode, ui_screen_t after_unlock)
   wipe();
   p.mode = mode;
   p.after = after_unlock;
-  if (mode == PIN_CREATE1 || mode == PIN_CHANGE_OLD) p.mismatch = false;
+  if (mode == PIN_CREATE1 || mode == PIN_CHANGE_OLD || mode == PIN_UPDATE) p.mismatch = false;
   shuffle();
   ui_go(UI_PIN, false);
 }
@@ -151,6 +151,19 @@ static void finish_change(void)
 static void finish(void)
 {
   p.pin[PIN_LEN] = '\0';
+  if (p.mode == PIN_UPDATE) {
+    vault_lock();                         /* check it exactly like an unlock (a wrong PIN counts) */
+    vault_result_t r = vault_unlock(p.pin);
+    wipe();
+    if (r != VAULT_OK) {
+      ui_vault_on_lock();
+      ui_gen_wipe();
+      unlock_failed(r, UI_LOCK);
+      return;
+    }
+    ui_update_start();
+    return;
+  }
   if (p.mode >= PIN_CHANGE_OLD) {
     finish_change();
     return;
@@ -233,9 +246,10 @@ void ui_pin_event(const button_evt_t *e)
 void ui_pin_render(bool full)
 {
   char s[24];
-  static const char *const titles[] = { "unlock", "new PIN", "repeat PIN", "current PIN", "new PIN", "repeat PIN" };
+  static const char *const titles[] = { "unlock", "new PIN", "repeat PIN", "current PIN", "new PIN", "repeat PIN",
+                                        "update: PIN" };
   const char *title = titles[p.mode];
-  if (p.mode == PIN_UNLOCK || p.mode == PIN_CHANGE_OLD) {
+  if (p.mode == PIN_UNLOCK || p.mode == PIN_CHANGE_OLD || p.mode == PIN_UPDATE) {
     s[0] = 't'; s[1] = 'r'; s[2] = 'i'; s[3] = 'e'; s[4] = 's'; s[5] = ' ';
     s[6] = (char)('0' + vault_attempts_left());
     s[7] = '\0';

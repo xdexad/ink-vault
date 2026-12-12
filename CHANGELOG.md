@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Firmware update from the device**: settings → update asks the PIN (checked like an unlock; B3 + B4 cancels),
+  locks the vault, shows **UPDATE MODE** with the version and the device fingerprint, and restarts into ST's USB
+  bootloader once the e-paper holds that screen. Console `ui update show` draws the screen without restarting.
+- `build_flash.sh flash-usb` works without STM32CubeProgrammer: with `dfu-util` it writes the image, reads it back
+  and compares, then starts it; it no longer needs an ST-LINK tool on the computer. Hardware check
+  `hw_checks.py update` (in `hil.py`): PIN, cancel, bootloader, the update over USB, the vault kept.
+
+### Fixed
+
+- Entering the USB bootloader (both from the settings and after "UPDATE FIRMWARE?") erases the RAM in hardware
+  first, as the fault trap does; before, a key of an unlocked vault could still be in RAM when the bootloader,
+  which can read memory, started.
+
 ## 1.1.0 — 2026-12-12
 
 Firmware and desktop app 1.1.0. A vault made with 1.0 (or any earlier 0.x with the same vault format) opens

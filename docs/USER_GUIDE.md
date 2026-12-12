@@ -442,6 +442,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
+| update | `over USB` | UPDATE (B4) puts the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
 
 The desktop app can change some settings too; every such change asks "CHANGE SETTING?" on the device. The
 computer may switch **usb lock** on, never off.
@@ -562,6 +563,31 @@ The device types as a standard USB keyboard and sends **US key codes**. The comp
 keyboard layout** while the device types, or characters come out wrong (for example `y` and `z` swapped on a
 German layout, or symbols changed). Add US as a second layout and switch to it, or keep it as the only layout.
 Characters a US keyboard cannot type are not typed.
+
+## 13a. Updating the firmware over USB
+
+No programmer is needed: the device takes new firmware over its own USB.
+
+1. Settings → **update** → UPDATE (B4). The device asks for the PIN, checked exactly like an unlock (a wrong one
+   costs an attempt). B3 + B4 cancels and goes back to the settings.
+2. With the right PIN the vault locks, and the screen says **UPDATE MODE**, with the current version and the
+   device fingerprint. After the screen refresh (about 20 s) the chip restarts into ST's USB bootloader: the
+   computer now sees a "STM Device in DFU Mode" (`0483:df11`) instead of InkVault. The e-paper keeps the
+   picture, so the screen still tells what the device is doing.
+3. On the computer, from a checkout of the repository, with the new `.elf` (for example from a release package):
+
+   ```bash
+   FLASH_ELF=release/inkvault-X.Y.Z.elf firmware/tools/build_flash.sh flash-usb
+   ```
+
+   It writes the application flash with `dfu-util` (or STM32CubeProgrammer when installed), reads it back and
+   compares, then starts the new firmware. The vault is kept: it lives in the second flash bank, which the update
+   does not touch. The device also enters the update mode when the desktop app asks and you hold B4 on
+   **UPDATE FIRMWARE?**.
+
+To cancel, power the device off and on: it starts the firmware it has. The update mode accepts any image that the
+computer writes; that is fine for a development board, and a finished device needs signed updates
+([HARDENING.md](HARDENING.md) §5).
 
 ## 14. What the screen shows and never shows
 

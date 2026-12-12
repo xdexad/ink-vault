@@ -44,8 +44,13 @@ hot-plug), then plug the ST-LINK USB (CN1).
 ```bash
 firmware/tools/build_flash.sh flash           # build, flash over SWD, verify, reset
 firmware/tools/build_flash.sh reset           # hardware reset (also wakes the board from Standby)
-firmware/tools/build_flash.sh flash-usb       # over the board's own USB (ROM DFU), needs CubeProgrammer
+firmware/tools/build_flash.sh flash-usb       # over the board's own USB (ROM DFU): CubeProgrammer or dfu-util
 ```
+
+`flash-usb` needs no ST-LINK. The device enters ST's USB bootloader from settings → update (after the PIN) or
+when the script asks it over the link (hold B4 on the device); without STM32CubeProgrammer the script uses
+`dfu-util` (DfuSe, `0483:df11`), reads the image back and compares it, then starts it. On Linux, `dfu-util`'s
+udev rule gives the `plugdev` group access to the bootloader.
 
 The script only writes the application flash. It never touches option bytes or readout protection.
 The vault lives in flash bank 2 and survives firmware updates.

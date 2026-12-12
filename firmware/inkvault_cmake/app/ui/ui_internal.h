@@ -35,12 +35,14 @@ typedef enum {
   UI_GAME,                 /* games (app/games/: stack.c, firewall.c, defrag.c, worm.c, packer.c; INKVAULT_GAMES) */
   UI_PAIRS,                /* paired computers (ui_pairs.c, INKVAULT_SECURE_LINK) */
   UI_PWCHECK,              /* weak and reused passwords (ui_pwcheck.c) */
+  UI_UPDATE,               /* firmware update: the vault is locked, the chip restarts into ST's USB bootloader */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
 typedef enum {
   PIN_UNLOCK, PIN_CREATE1, PIN_CREATE2,
   PIN_CHANGE_OLD, PIN_CHANGE1, PIN_CHANGE2,   /* change PIN from the settings */
+  PIN_UPDATE,                                 /* settings -> firmware update: the current PIN first */
 } ui_pin_mode_t;
 
 /* Button positions as quadrant indices (reading order of the 2x2 block). */
@@ -63,6 +65,9 @@ bool ui_is_geek(void);
  * caption, centred as a whole. */
 #define FP_BLOCK_H 34
 const char *ui_fp_line(void);
+/* Firmware update over USB: lock the vault, show the update screen, then restart into ST's ROM USB
+ * bootloader (DFU) once the e-paper holds that screen. Called after the PIN was checked. */
+void ui_update_start(void);
 void ui_fp_block(int y, const char *caption);
 
 /* Message screen: up to 3 lines, then go to next (after ms, or B4). */
