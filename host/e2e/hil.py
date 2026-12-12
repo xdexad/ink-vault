@@ -12,6 +12,9 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
             order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers)
   demo      with --demo: flash the DEMO=1 build, run check_demo_build.py uart + link, flash dev again
 
+--elf FILE flashes that development ELF instead of building one (e.g. dev/inkvault-X.elf of a release package);
+--demo-elf FILE does the same for the demo step (release/inkvault-X.elf), so the exact published binaries are tested.
+
 --quick leaves out e2e and the slow checks (lockcycle, usbloss, secure). --desk adds the checks that use the
 uConsole desktop (enroll opens a browser window); --idle adds the 10-minute USB idle watch. --report FILE writes
 the summary as Markdown. Exit code 1 if anything failed. Never touches option bytes (build_flash.sh does not).
@@ -26,6 +29,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
           "gate", "secure"]
 SLOW = {"lockcycle", "usbloss", "secure"}
+ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
 UART_ONLY = {"games", "order", "fp"}          # these talk to the board over the ST-LINK UART only
 
 
@@ -78,7 +82,10 @@ def wait_boot(limit=60):
 
 
 def flash(opts, timeout=900):
-    env = dict(opts, BUILD_DIR="/tmp/ivhil_%s" % ("demo" if opts.get("DEMO") else "dev"))
+    kind = "demo" if opts.get("DEMO") else "dev"
+    env = dict(opts, BUILD_DIR="/tmp/ivhil_%s" % kind)
+    if ELF[kind]:
+        env["FLASH_ELF"] = ELF[kind]
     rc, out, dt = run(["firmware/tools/build_flash.sh", "flash"], timeout, env)
     warn = sum(1 for ln in out.splitlines() if "warning:" in ln)
     ok = rc == 0 and warn == 0 and ("verified" in out.lower() or "Verify" in out or "verify" in out)
@@ -97,7 +104,14 @@ def main():
     ap.add_argument("--idle", action="store_true", help="also the 10-minute USB idle watch")
     ap.add_argument("--only", help="comma-separated step names (flash, e2e, hw:<name>, demo)")
     ap.add_argument("--report", help="write the summary as Markdown here")
+    ap.add_argument("--elf", help="flash this development ELF instead of building one")
+    ap.add_argument("--demo-elf", help="the demo step flashes this ELF instead of building one")
     a = ap.parse_args()
+    for kind, f in (("dev", a.elf), ("demo", a.demo_elf)):
+        if f:
+            if not os.path.isfile(f):
+                sys.exit("no such file: " + f)
+            ELF[kind] = os.path.abspath(f)
     if not os.environ.get("IV_LOCK_OWNER"):
         sys.exit("IV_LOCK_OWNER is not set (take the board lock first: firmware/tools/board_lock.sh)")
     if not os.environ.get("IV_PIN"):
@@ -154,7 +168,8 @@ def main():
 def unlocked():
     """Wake the board from Standby, wait out the boot screen, unlock with IV_PIN when locked."""
     if screen() in ("sleep", "?"):                       # Standby: a reset wakes it
-        run(["firmware/tools/build_flash.sh", "reset"], 300, {"BUILD_DIR": "/tmp/ivhil_dev", "GAMES": "ON"})
+        run(["firmware/tools/build_flash.sh", "reset"], 300,
+            dict({"BUILD_DIR": "/tmp/ivhil_dev", "GAMES": "ON"}, **({"FLASH_ELF": ELF["dev"]} if ELF["dev"] else {})))
     wait_boot()                                          # a reset (or a fault) shows the boot screen ~20 s
     if screen() in ("lock", "idle"):
         uart("press 4")

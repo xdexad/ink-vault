@@ -120,3 +120,12 @@ warn when the working tree has uncommitted changes and refuse to package a file 
 `firmware.sh` builds with `GAMES=ON` (`release/` with `DEMO=1` as well), refuses compiler warnings, strips the
 debug information from the `.elf` files and writes `SHA256SUMS` and `FLASHING.txt` (ST-LINK with
 STM32_Programmer_CLI or ST's OpenOCD).
+
+To flash or test the files of a package exactly as published, without building:
+
+```bash
+FLASH_ELF=release/inkvault-<version>.elf firmware/tools/build_flash.sh flash
+python3 host/e2e/hil.py --demo --elf dev/inkvault-<version>.elf --demo-elf release/inkvault-<version>.elf
+```
+
+(`hil.py` needs `IV_LOCK_OWNER`, `IV_PIN` and the board on the host, see `host/e2e/hil.py --help`.)

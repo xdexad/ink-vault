@@ -14,6 +14,8 @@
 #   GAMES=ON tools/build_flash.sh ...  with the games in the main menu (falling blocks, firewall, defrag, worm, packer; default OFF)
 #   DEMO=1 tools/build_flash.sh ... demo build (no USB debug console, no development commands on
 #                                   the UART console) in build/demo_GCC_NUCLEO-C5A3ZG
+#   FLASH_ELF=<file> tools/build_flash.sh flash|reset   no build: flash that ELF (e.g. from a release package);
+#                                   reset just resets
 #
 # Never writes option bytes / RDP (RDP level 2 is irreversible and would lock the board for good).
 # flash / flash-usb / reset need the board lock: IV_LOCK_OWNER=<name> after
@@ -37,12 +39,20 @@ if ! command -v arm-none-eabi-gcc >/dev/null; then
   export PATH="$GCC_BIN:$PATH"
 fi
 
+if [ -n "${FLASH_ELF:-}" ]; then
+  [ -f "$FLASH_ELF" ] || { echo "FLASH_ELF: no such file: $FLASH_ELF" >&2; exit 1; }
+  [ "$(head -c 4 "$FLASH_ELF" | tail -c 3)" = "ELF" ] || { echo "FLASH_ELF: not an ELF file: $FLASH_ELF" >&2; exit 1; }
+  IMG="$FLASH_ELF"
+  [ -n "${1:-}" ] || { echo "FLASH_ELF needs a mode (flash, flash-usb or reset)" >&2; exit 1; }
+else
+IMG="$BUILD/inkvault.elf"
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
   -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf"
 # Privilege split: application code reaches kernel code only through the SVC gate.
 python3 "$(dirname "$0")/check_kapi.py" "$BUILD"
+fi
 
 MODE="${1:-}"
 [ -z "$MODE" ] && exit 0
@@ -77,10 +87,10 @@ case "$MODE" in
       # FLASH_ACR.EMPTY (bit 16) is latched at power-on: set, the chip keeps booting the ROM bootloader after
       # flashing an erased chip. It is a runtime register (not an option byte); clear it before the reset.
       wake
-      ocd -c init -c "reset halt" -c "flash write_image erase $BUILD/inkvault.elf" -c "verify_image $BUILD/inkvault.elf" \
+      ocd -c init -c "reset halt" -c "flash write_image erase $IMG" -c "verify_image $IMG" \
         -c "mww 0x40022000 [expr {[mrw 0x40022000] & ~0x10000}]" -c "reset run"
     else
-      "$PROG" -c port=SWD mode=UR -w "$BUILD/inkvault.elf" -v -rst
+      "$PROG" -c port=SWD mode=UR -w "$IMG" -v -rst
     fi
     ;;
   reset)
@@ -104,7 +114,7 @@ case "$MODE" in
       lsusb -d 0483:df11 >/dev/null 2>&1 || { echo "DFU device 0483:df11 did not appear" >&2; exit 1; }
     fi
     # Flash memory only (never option bytes), then start the application.
-    "$PROG" -c port=usb1 -w "$BUILD/inkvault.elf" -v -g 0x08000000
+    "$PROG" -c port=usb1 -w "$IMG" -v -g 0x08000000
     # The ROM bootloader resets the RTC: set the clock again over the link.
     for _ in $(seq 1 40); do
       python3 "$HERE/inkvault_link.py" time sync 2>/dev/null && break

@@ -30,7 +30,7 @@ fi
 build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three images to $PKG/<dir>
     local dir="$1" suffix="$2"; shift 2
     local out="$STAGE/b-$dir" log="$STAGE/$dir.log"
-    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES "$@" BUILD_DIR="$out" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
+    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF "$@" BUILD_DIR="$out" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
         tail -20 "$log" >&2; echo "firmware: the $dir build failed" >&2; exit 1
     fi
     if grep -q "warning:" "$log"; then
@@ -75,7 +75,11 @@ from the repository:
   (on a chip that was fully erased before, power-cycle the board once afterwards: until then it starts
   the ROM bootloader; build_flash.sh clears that flag for you)
 
-or, from a checkout of the repository at the tag of this release:
+or, from a checkout of the repository, this file as it is (no build):
+
+  FLASH_ELF=release/inkvault-$VERSION.elf firmware/tools/build_flash.sh flash
+
+or built from the sources at the tag of this release:
 
   DEMO=1 GAMES=ON firmware/tools/build_flash.sh flash
 
