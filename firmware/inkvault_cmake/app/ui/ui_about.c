@@ -1,6 +1,7 @@
 /* About screen (menu "about", settings "firmware"): name, version, project
  * link, thanks, licenses and how full the vault is (entries, share of the
- * flash store holding live records). In geek mode Vix sits there and wags (B4 plays
+ * flash store holding live records) and the device fingerprint, so the owner can
+ * write it down (fp_art.h; geek mode: the code only). In geek mode Vix sits there and wags (B4 plays
  * the animation again). Shows no secrets, reachable only while unlocked. */
 #include <stdio.h>
 
@@ -46,7 +47,8 @@ void ui_about_render(bool full)
   }
   ui_text_center(y, "InkVault", UF_20B, GFX_BLACK);
   y += 22;
-  ui_text_center(y, "offline vault + 2FA", UF_12, GFX_BLACK);
+  /* geek: Vix takes the room of the fingerprint block, the code replaces the tagline */
+  ui_text_center(y, geek ? ui_fp_line() : "offline vault + 2FA", UF_12, GFX_BLACK);
   y += 16;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   y += geek ? 3 : 5;
@@ -66,6 +68,7 @@ void ui_about_render(bool full)
   char line[24];
   ui_storage_str(line, sizeof(line));
   ui_text(UI_MARGIN, y + pitch * (int)n, line, UF_12, GFX_BLACK);
+  if (!geek) ui_fp_block(208, "write it down");   /* device fingerprint: 208..241 */
 
   ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 },
                     { "BACK", UK_NORMAL, -1 }, { geek ? "WAG" : NULL, UK_NORMAL, -1 } };

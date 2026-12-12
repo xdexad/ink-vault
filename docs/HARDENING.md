@@ -101,7 +101,8 @@ takes it over can read or modify that stage.
 **Caution for the vault key.** RM0522 §3.4.1 states that the derived hardware key (DHUK) depends on the HDPL
 at which it is used. InkVault's PIN key is made with the DHUK. If a final device introduces a boot stage that
 raises the HDPL before the application runs, the application's DHUK changes and an existing vault no longer
-opens: plan such a change with a backup and a restore.
+opens: plan such a change with a backup and a restore. The device fingerprint on the lock and about screens comes
+from the same key and changes with it, so owners would need to note the new one.
 
 ## 4. Boot configuration and secure boot
 

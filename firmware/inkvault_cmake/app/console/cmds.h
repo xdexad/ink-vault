@@ -11,6 +11,7 @@ void cmd_selftest(int argc, char **argv);
 void cmd_mpu(int argc, char **argv);
 void cmd_pvd(int argc, char **argv);
 void cmd_tamp(int argc, char **argv);
+void cmd_fp(int argc, char **argv);
 
 
 

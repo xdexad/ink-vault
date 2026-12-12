@@ -133,9 +133,19 @@ Locking wipes the vault key and every decrypted value from memory, stops any typ
 redraws the screen with a full refresh, which also removes faint ghosts of earlier content.
 
 **Lock screen.** Shows the time and date (or "clock not set"), the USB state in the status bar (`USB +` when a
-computer has configured the device, `USB -` otherwise) and a short device fingerprint ("device XXXX-XXXX ·
-is it yours?") derived from the chip's unique id, so you can tell your own device from a look-alike. With
-**host info** on and the app connected it also shows the computer's CPU and memory load.
+computer has configured the device, `USB -` otherwise) and the **device fingerprint**: a small mirrored 5 × 5
+picture beside a code such as `fp 7K3Q-9XAB` and "is it yours?". With **host info** on and the app connected it
+also shows the computer's CPU and memory load.
+
+The fingerprint lets you tell your own device from a swapped or look-alike one. It is made inside the chip
+from its hardware unique key, which cannot be read out (not even with a debugger), so another board cannot
+compute your device's code. It is public, not a secret: **write the code down** (or take a photo of the
+picture) when you set the device up; the about screen shows it too. Check it before you enter your PIN. **If
+the code or the picture differs, the device is not yours**: do not enter the PIN. The code uses the characters
+0-9 and A-Z without I, L, O and U, so nothing can be misread. It never changes, also not after a wipe or a
+restore; the console command `fp` prints it with the picture. The fingerprint is shown openly, so a fake
+built by someone who has seen your screen could show a copy of it: it catches a swap by anyone else, not one
+by a person who had a close look at your device first.
 
 **Idle screen.** If the device stays unlocked without a button press for the **idle screen** time (settings),
 it replaces whatever was open (an entry, a 2FA code) with a neutral screen: the time, "screen idle · vault
@@ -261,7 +271,7 @@ two seconds.
 | defrag | break fragmented blocks with a bouncing ball (8.4b); builds with `GAMES=ON` only, stores nothing |
 | worm | a worm crawls through memory and eats packets (8.4c); builds with `GAMES=ON` only, stores nothing |
 | settings | device settings (8.10) |
-| about | name, firmware version, project link, thanks, licences and how full the vault is ("24 entries, 3% full"); in geek mode Vix the fox wags (B4 plays it again) |
+| about | name, firmware version, project link, thanks, licences, how full the vault is ("24 entries, 3% full") and the device fingerprint (picture and `fp` code, section 6; in geek mode the code under the name); in geek mode Vix the fox wags (B4 plays it again) |
 | lock now | locks the vault |
 
 ### 8.4a firewall (game, `GAMES=ON`)

@@ -19,9 +19,11 @@
 #include "buttons.h"
 #include "console.h"
 #include "crypto.h"
+#include "devfp.h"
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "fault.h"
+#include "fp_art.h"
 #include "leds.h"
 #include "link.h"
 #include "link_fill.h"
@@ -261,6 +263,29 @@ void cmd_tamp(int argc, char **argv)
 }
 
 /* pvd [test]: supply monitor state; test = raise the interrupt by software (locks the vault). */
+/* Device fingerprint (public, the same on the lock and about screens): code and picture. */
+void cmd_fp(int argc, char **argv)
+{
+  (void)argc; (void)argv;
+  uint8_t fp[DEVFP_LEN];
+  if (!devfp_get(fp)) {
+    console_puts("fp       not available (SAES/HASH failed)\n");
+    return;
+  }
+  char code[FP_CODE_SIZE];
+  fp_code(fp, code);
+  console_printf("fp       %s (device fingerprint, from the hardware unique key)\n", code);
+  uint32_t p = fp_pattern(fp);
+  for (int r = 0; r < FP_GRID; r++) {
+    char row[2 * FP_GRID + 1];
+    for (int c = 0; c < FP_GRID; c++) {
+      row[2 * c] = row[2 * c + 1] = fp_cell(p, r, c) ? '#' : '.';
+    }
+    row[2 * FP_GRID] = '\0';
+    console_printf("         %s\n", row);
+  }
+}
+
 void cmd_pvd(int argc, char **argv)
 {
 #if INKVAULT_DEV_COMMANDS

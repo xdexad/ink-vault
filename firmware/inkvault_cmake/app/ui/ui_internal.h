@@ -58,6 +58,13 @@ ui_screen_t ui_current(void);
 uint32_t ui_now_unix(bool *valid);   /* RTC, UTC */
 bool ui_is_geek(void);
 
+/* Device fingerprint (devfp.h, fp_art.h): "fp 7K3Q-9XAB" ("fp ----" if the engines failed), and the
+ * block of FP_BLOCK_H rows at y: the mirrored 5x5 picture in a frame, beside it that line and a
+ * caption, centred as a whole. */
+#define FP_BLOCK_H 34
+const char *ui_fp_line(void);
+void ui_fp_block(int y, const char *caption);
+
 /* Message screen: up to 3 lines, then go to next (after ms, or B4). */
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
                 uint32_t ms);

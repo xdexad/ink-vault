@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Device fingerprint on the lock screen.** A small mirrored 5 × 5 picture and a code such as `fp 7K3Q-9XAB`
+  (Crockford base32, no I, L, O or U) replace the old "device XXXX-XXXX" line, which was a hash of the chip's
+  unique id (readable over SWD). The new value comes from the hardware unique key (SAES with DHUK) inside the
+  kernel: the key's output never leaves it, only 5 public bytes do (new kernel call `devfp_get`, cached after the
+  first use). It does not touch any vault key. The about screen shows it as well, so the owner can write it down;
+  console `fp` prints the code and the picture (all builds, also the demo build). Code and picture are
+  host-tested (`firmware/tests/host/test_fp_art.c`).
+
 ## 1.0.0 — 2026-12-12
 
 First stable release: firmware and desktop app 1.0.0. A vault made with 0.15 (or any earlier 0.x with the
