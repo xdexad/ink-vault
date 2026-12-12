@@ -33,7 +33,8 @@ Backup (set up the six backup words first: device menu -> backup words):
   inkvault_link.py restore FILE               replace all entries with the backup; the device asks
                                               for its six words unless it made the backup itself
   inkvault_link.py backup-info FILE           what the file header says (no words needed)
-  inkvault_link.py decrypt FILE -o OUT.json   emergency: decrypt on this computer with the words
+  inkvault_link.py decrypt FILE -o OUT [--format json|browser|bitwarden|keepassxc|txt]   decrypt on this
+                                             computer with the words (moving to another manager)
                                               (typed here, hidden). OUT.json holds every secret
                                               in clear text: use it only to move to another vault
 
@@ -44,8 +45,6 @@ The port is found by VID:PID 1209:0001 and USB interface 1 ("InkVault Companion"
 import argparse
 import base64
 import getpass
-import hashlib
-import json
 import os
 import struct
 import sys
@@ -314,48 +313,12 @@ def ask_words():
 
 
 def backup_decrypt(blob, phrase):
-    """Every entry of a backup file, decrypted on the host."""
+    """Every entry of a backup file, decrypted on the host (vault JSON format, host/inkvault_agent/link/backupfile.py)."""
+    from inkvault_agent.link import backupfile
     try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-        from cryptography.exceptions import InvalidTag
-    except ImportError:
-        raise LinkError("decrypt needs the Python package 'cryptography'")
-    hdr, recs = backup_split(blob)
-    info = backup_header(hdr)
-    key = hashlib.pbkdf2_hmac("sha256", phrase.encode("ascii"), hdr[12:28], info["iterations"], 32)
-    gcm, prefix = AESGCM(key), hdr[28:36]
-    if gcm.encrypt(prefix + b"\xff" * 4, b"", hdr[:BK_AAD]) != hdr[44:60]:
-        raise LinkError("these words do not open this backup")
-    stream = b""
-    for i, rec in enumerate(recs):
-        flags, n = rec[0], rec[1]
-        aad = hdr[:BK_AAD] + struct.pack("<IBB", i, flags, n)
-        try:
-            stream += gcm.decrypt(prefix + struct.pack(">I", i), rec[2:], aad)
-        except InvalidTag:
-            raise LinkError("record %d is damaged" % i)
-    out, i = [], 0
-    while i < len(stream):
-        eid, etype, ln = struct.unpack("<HBH", stream[i:i + 5])
-        body, i, fields, j = stream[i + 5:i + 5 + ln], i + 5 + ln, {}, 0
-        while j + 3 <= len(body):
-            tag, fl = body[j], struct.unpack("<H", body[j + 1:j + 3])[0]
-            v = body[j + 3:j + 3 + fl]
-            j += 3 + fl
-            if tag == F_TOTP_SECRET:
-                fields["totp_secret"] = base64.b32encode(v).decode().rstrip("=")
-            elif tag == F_TOTP_DIGITS:
-                fields["totp_digits"] = v[0]
-            elif tag == F_TOTP_PERIOD:
-                fields["totp_period"] = struct.unpack("<H", v)[0]
-            elif tag == F_TOTP_ALGO:
-                fields["totp_algorithm"] = {0: "SHA1", 1: "SHA256", 2: "SHA512"}.get(v[0], v[0])
-            else:
-                name = {F_TITLE: "title", F_USER: "user", F_PASSWORD: "password", F_URL: "url",
-                        F_NOTES: "notes", 6: "autotype"}.get(tag, "field_%d" % tag)
-                fields[name] = v.decode("utf-8", "replace")
-        out.append({"id": eid, "type": TYPES.get(etype, etype), "fields": fields})
-    return info, out
+        return backupfile.decrypt(blob, phrase)
+    except DeviceLinkError as e:
+        raise LinkError(str(e))
 
 
 def write_private(path, data, force=False):
@@ -607,7 +570,9 @@ def main():
     p.add_argument("file")
     p = sub.add_parser("decrypt")
     p.add_argument("file")
-    p.add_argument("-o", "--output", required=True, help="JSON file for the decrypted entries (created 0600)")
+    p.add_argument("-o", "--output", required=True, help="file for the decrypted entries (created 0600)")
+    p.add_argument("--format", default="json", choices=["json", "browser", "bitwarden", "keepassxc", "txt"],
+                   help="json (load-vault reads it back), browser CSV, bitwarden CSV, keepassxc CSV, txt")
     p.add_argument("--force", action="store_true", help="overwrite OUTPUT")
     a = ap.parse_args()
 
@@ -622,10 +587,14 @@ def main():
                 print("%d entries, %d records, PBKDF2-HMAC-SHA256 x %d, AES-256-GCM" %
                       (h["entries"], len(recs), h["iterations"]))
             else:
+                from inkvault_agent.link import export
                 info, entries = backup_decrypt(blob, ask_words())
-                write_private(a.output, (json.dumps({"backup": info, "entries": entries}, indent=2,
-                                                    ensure_ascii=False) + "\n").encode("utf-8"), a.force)
-                print("%d entries decrypted into %s (clear text: delete it when done)" % (len(entries), a.output))
+                text, skipped = export.render(entries, a.format, info)
+                write_private(a.output, text.encode("utf-8"), a.force)
+                for t in skipped:
+                    print("skip   %s (not in this format)" % t)
+                print("%d entries decrypted into %s (%s, clear text: delete it when done)" %
+                      (len(entries) - len(skipped), a.output, a.format))
         except (LinkError, OSError) as e:
             print("error: %s" % e)
             return 1

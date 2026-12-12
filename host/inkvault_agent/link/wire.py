@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 5
+PROTO = 6
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -16,6 +16,10 @@ CMD_SESSION, CMD_LIST, CMD_GET, CMD_PUT, CMD_DELETE = 0x10, 0x11, 0x12, 0x13, 0x
 CMD_BACKUP, CMD_BACKUP_READ, CMD_RESTORE, CMD_RESTORE_WRITE = 0x15, 0x16, 0x17, 0x18
 CMD_IMPORT = 0x19           # count u16: one confirmation for that many new entries (firmware 0.14)
 IMPORT_MAX = 250
+CMD_APPEND = 0x1A           # v6: id u16, tag u8, bytes: grow the notes of the entry this session added last
+TAG_NOTES = 5
+NOTES_MAX = 3900            # long notes (v6): the device keeps at most this many bytes of notes
+APPEND_CHUNK = 232          # bytes per APPEND (the encrypted link adds 21, the request 3)
 CMD_FILL_BEGIN, CMD_FILL_FIELD, CMD_FILL_END = 0x20, 0x21, 0x22
 SUBMIT_INDEX = 0xFF        # FILL_FIELD index: the submit key (Enter) alone, once, after all fields
 CMD_FILL_CONTINUE = 0x25   # next guarded chunk of a secret field: fill_id, index, chunk

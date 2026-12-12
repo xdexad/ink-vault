@@ -200,7 +200,7 @@ static const console_cmd_t commands[] = {
   { "totp",  "[list|add <title> <base32> ...|test] TOTP codes", cmd_totp },
   { "entry", "[list|add|show|type|del|stats|gc|stress] entries", cmd_entry },
   { "audit", "[n] newest audit records (no secrets)",       cmd_audit },
-  { "backup","[status|words|bench [n]|forget yes] backup words", cmd_backup },
+  { "backup","[status|words|testkey <6 numbers>|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "dfu",   "[enter] boot info / reboot into USB DFU",        cmd_dfu },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },

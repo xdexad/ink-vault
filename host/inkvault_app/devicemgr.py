@@ -87,7 +87,7 @@ class _MockConn:
     lock and pairing go to the board's MockVault."""
 
     STORE_CALLS = ("session", "entries", "get", "put", "delete", "lock", "pair", "resume", "backup", "restore",
-                   "import_begin")
+                   "import_begin", "append", "long_notes")
 
     def __init__(self, board, dev):
         self._board, self._dev = board, dev

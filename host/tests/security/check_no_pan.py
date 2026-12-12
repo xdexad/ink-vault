@@ -24,7 +24,7 @@ TEST_PANS = {
 }
 SKIP_DIRS = {".git", "node_modules", "build", "__pycache__", ".board_lock"}
 SKIP_EXT = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".bin", ".elf", ".hex", ".o", ".a", ".so", ".ttf", ".otf",
-            ".woff", ".woff2", ".mp4", ".webm", ".zip", ".gz", ".ivt", ".pbbak", ".ico", ".svgz", ".gguf"}
+            ".woff", ".woff2", ".mp4", ".webm", ".zip", ".gz", ".ivt", ".ivbak", ".pbbak", ".ico", ".svgz", ".gguf"}
 RUN = re.compile(r"(?<![0-9A-Za-z.])\d(?:[ -]?\d){11,18}(?![0-9A-Za-z.])")   # not inside hex digests / words
 
 

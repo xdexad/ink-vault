@@ -184,6 +184,11 @@ CAPTCHAs, push approvals, 3-D Secure and system password prompts are left to you
 
 The device stamps the date itself whenever a password changes; a computer can neither set nor remove it.
 
+**Moving in and out.** Passwords come in from the CSV export of ten browsers and password managers, and the
+SSH keys of `~/.ssh` come in as notes, all with one hold of the button. Going the other way, the device's
+encrypted backup is opened on a computer with the six backup words and turns into a CSV for any browser,
+Bitwarden or KeePassXC, a printable text, or the key files again, byte for byte.
+
 ## Made for everyday use
 
 <table>

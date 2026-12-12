@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  5u
+#define LINK_PROTO_VERSION  6u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */
@@ -27,6 +27,7 @@
 #define LINK_CMD_RESTORE    0x17u   /* v3: start a restore from a header (confirmed, words) */
 #define LINK_CMD_RESTORE_WRITE 0x18u /* v3: pass u8, index u32, record: check / apply */
 #define LINK_CMD_IMPORT     0x19u   /* v5: count u16: one confirmation for that many new entries */
+#define LINK_CMD_APPEND     0x1Au   /* v6: id u16, tag u8, bytes: grow the notes of the entry just added */
 #define LINK_CMD_FILL_BEGIN 0x20u   /* v4: fill request (policy + owner) */
 #define LINK_CMD_FILL_FIELD 0x21u   /* v4: type one allowed field */
 #define LINK_CMD_FILL_END   0x22u   /* v4: end the fill */

@@ -19,10 +19,20 @@ from .devicemgr import NotConnected
 from .vault import VaultError, link, parse_otpauth, put_request, url_to_site
 
 OP_KINDS = ("session", "refresh", "put", "delete", "totp", "lock", "pair", "demo", "backup", "restore",
-            "settings", "setting", "audit", "import")
+            "settings", "setting", "audit", "import", "import_ssh", "export")
+OFFLINE = ("export",)          # files only: no device needed
 SETTING_NAMES = ("mode", "autolock_s", "sleep_s", "tz_min", "full_refresh", "leds", "idle_s", "host_info",
                  "usb_lock", "list_order", "theme")
-BACKUP_NAME = re.compile(r"^inkvault-backup-\d{8}-\d{6}\.pbbak$")
+BACKUP_NAME = re.compile(r"^inkvault-backup-\d{8}-\d{6}\.(ivbak|pbbak)$")   # .pbbak: older app versions
+EXPORT_FORMATS = {"browser": ".csv", "bitwarden": ".csv", "keepassxc": ".csv", "txt": ".txt", "json": ".json",
+                  "ssh": ""}
+
+
+def export_dir():
+    """Where exports go: ~/Downloads when it exists, else the home directory."""
+    home = os.path.expanduser("~")
+    d = os.path.join(home, "Downloads")
+    return d if os.path.isdir(d) else home
 
 
 def backup_dir():
@@ -106,7 +116,7 @@ class Ops:
     def _run(self, kind, job):
         self._emit(state="running")
         try:
-            msg = self.devices.use(kind, job)
+            msg = job(None) if kind in OFFLINE else self.devices.use(kind, job)
             self._emit(state="done", message=msg or "done")
         except VaultError as e:
             self._emit(state="failed", message=str(e))
@@ -214,6 +224,84 @@ class Ops:
             if dup or skipped:
                 msg += ", %d already on the device, %d rows skipped (see the log)" % (len(dup), len(skipped))
             return msg + ". Delete the CSV file now: it holds the passwords in plain text."
+        return job
+
+    def _prep_import_ssh(self, body):
+        """The private keys in ~/.ssh (or body "dir") as notes "ssh <file>", one confirmation; the key files
+        stay where they are. Needs long notes (firmware 1.3, link v6)."""
+        from inkvault_agent.link import ssh_keys
+        d = body.get("dir") or "~/.ssh"
+        if not isinstance(d, str):
+            raise VaultError("bad directory")
+        try:
+            keys = ssh_keys.scan(d)
+        except OSError as e:
+            raise VaultError("cannot read %s: %s" % (d, e.strerror or e))
+        if not keys:
+            raise VaultError("no private keys in %s" % d)
+        for k in keys:
+            self.bus.publish("log", {"msg": "ssh import: %s %s %s%s" % (k["file"], k["kind"], k["fingerprint"],
+                                                                      " (passphrase)" if k["encrypted"] else "")})
+
+        def out(line):
+            self.bus.publish("log", {"msg": "ssh import: " + line})
+
+        def pending():
+            self._emit(state="device", message="Confirm on the device: IMPORT? hold B4 (B1 cancels).")
+
+        def job(dev):
+            added, dup = ssh_keys.import_keys(dev, keys, out=out, on_pending=pending)
+            keys.clear()
+            self._load(dev)
+            return "SSH keys: %d added, %d already on the device. The key files in %s are unchanged." % (
+                added, len(dup), d)
+        return job
+
+    def _prep_export(self, body):
+        """Open one of the encrypted backups with the six words typed here, and write its entries for a browser
+        or another password manager (or its SSH keys as files) into ~/Downloads. Clear text, mode 0600."""
+        from inkvault_agent.link import LinkError as LErr, backupfile, export, ssh_keys
+        name, fmt = str(body.get("name") or ""), str(body.get("format") or "")
+        words = body.pop("words", None)
+        if not BACKUP_NAME.match(name):
+            raise VaultError("pick a backup from the list")
+        if fmt not in EXPORT_FORMATS:
+            raise VaultError("pick a format")
+        if not isinstance(words, str):
+            raise VaultError("the six backup words are needed")
+        try:
+            with open(os.path.join(backup_dir(), name), "rb") as f:
+                blob = f.read()
+        except OSError:
+            raise VaultError("that backup file is gone")
+
+        def job(_dev):
+            nonlocal words
+            self._emit(state="running", message="Opening the backup (a few seconds)…")
+            try:
+                info, entries = backupfile.decrypt(blob, words)
+            except LErr as e:
+                raise VaultError(str(e))
+            finally:
+                words = None
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            if fmt == "ssh":
+                path = os.path.join(export_dir(), "inkvault-ssh-" + stamp)
+                n = len(ssh_keys.export_keys(entries, path, out=lambda line: self.bus.publish(
+                    "log", {"msg": "export: " + line})))
+                entries.clear()
+                if not n:
+                    raise VaultError("no SSH keys in this backup")
+                return "%d SSH keys written into %s (private keys, mode 0600). Copy them to ~/.ssh as needed." % (
+                    n, _home_relative(path))
+            text, skipped = export.render(entries, fmt, info)
+            path = os.path.join(export_dir(), "inkvault-%s-%s%s" % (fmt, stamp, EXPORT_FORMATS[fmt]))
+            export.write_private(path, text)
+            n = len(entries) - len(skipped)
+            entries.clear()
+            return "%d %s written into %s (%s%s). It holds the secrets in clear text: import it, then delete " \
+                   "it." % (n, "entry" if n == 1 else "entries", _home_relative(path), fmt,
+                            ", %d not in this format" % len(skipped) if skipped else "")
         return job
 
     def _prep_lock(self, body):
@@ -325,7 +413,7 @@ class Ops:
             self._emit(state="running", message="Saving…")
             d = backup_dir()
             os.makedirs(d, mode=0o700, exist_ok=True)
-            name = time.strftime("inkvault-backup-%Y%m%d-%H%M%S.pbbak")
+            name = time.strftime("inkvault-backup-%Y%m%d-%H%M%S.ivbak")
             tmp = os.path.join(d, "." + name + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as f:

@@ -21,8 +21,8 @@ Each row becomes a password entry in the demo vault format (vault_loader.entry_f
 password, url, notes and an optional TOTP; a secure note becomes a note entry (title and text, read on the
 device by holding SHOW). A favourite (Bitwarden, 1Password, LastPass) is pinned to the top of the device's
 list on firmware 0.15 and later. The device types passwords with a US keyboard layout, so a
-user name or password outside printable ASCII is reported and skipped, never changed. Notes are cut to
-what fits in one PUT request. The file is read in memory only; nothing is written to disk.
+user name or password outside printable ASCII is reported and skipped, never changed. Notes longer than one
+PUT request follow it with APPEND (link v6, up to 3900 bytes); older firmware gets them cut to one request. The file is read in memory only; nothing is written to disk.
 
 import_entries() adds the new rows with one confirmation on the device per 250 entries (IMPORT, firmware
 0.14); on older firmware every entry is confirmed on its own. A row whose title is already on the device is
@@ -255,9 +255,16 @@ def unique_titles(entries, taken):
 LINK_OVERHEAD = 21        # bytes the encrypted link adds to a request (device.py refuses longer plain requests)
 
 
-def put_spec(e, pin=True):
-    """(entry type, fields) for PUT, notes cut so that the request fits one frame (None = too big).
-    pin: carry a favourite as pinned (tag 14; firmware before 0.15 refuses the tag)."""
+def _cut_bytes(b, n):
+    """The first n bytes of UTF-8 text, never half a character."""
+    return b[:n].decode("utf-8", "ignore").encode("utf-8")
+
+
+def entry_spec(e, pin=True, long_notes=False):
+    """(entry type, fields, rest) for PUT: the notes that fit the request go with it, the rest (long notes,
+    firmware with APPEND) follows with Device.append; without long notes they are cut to one request.
+    None = the other fields alone are too big. pin: carry a favourite as pinned (tag 14; firmware before
+    0.15 refuses the tag)."""
     etype, fields = entry_fields(e)
     if pin and e.get("pinned"):
         fields.append((wire.TAG_PINNED, b"\x01"))
@@ -266,11 +273,38 @@ def put_spec(e, pin=True):
     if any(len(v) > 255 for _, v in fields) or size > limit:
         return None
     notes = (e.get("notes") or "").encode("utf-8")
+    if long_notes:
+        notes = _cut_bytes(notes, wire.NOTES_MAX)
     room = min(255, limit - size - 2)
+    rest = b""
     if notes and room > 0:
-        cut = notes[:room].decode("utf-8", "ignore").encode("utf-8")
-        fields.append((NOTES_TAG, cut))
-    return etype, fields
+        first = _cut_bytes(notes, room)
+        fields.append((NOTES_TAG, first))
+        if long_notes:
+            rest = notes[len(first):]
+    return etype, fields, rest
+
+
+def put_spec(e, pin=True):
+    """(entry type, fields) for PUT, notes cut so that the request fits one frame (None = too big)."""
+    spec = entry_spec(e, pin)
+    return spec and spec[:2]
+
+
+def long_notes_supported(dev):
+    """The device keeps notes longer than one request (link v6 APPEND; the mocks say so themselves)."""
+    try:
+        return bool(dev.long_notes())
+    except (AttributeError, LinkError):
+        return False
+
+
+def put_entry(dev, etype, fields, rest=b"", on_pending=None):
+    """PUT a new entry, then APPEND the rest of its notes. Returns the new id."""
+    eid = dev.put(0, etype, fields, on_pending=on_pending)
+    if rest:
+        dev.append(eid, NOTES_TAG, rest)
+    return eid
 
 
 def pins_supported(dev):
@@ -291,13 +325,14 @@ def import_entries(dev, entries, out=print, on_pending=None, dry_run=False):
     """Add the entries that are not on the device yet. Returns (added, skipped titles)."""
     dev.session(on_pending=on_pending)
     pin = pins_supported(dev)
+    longn = long_notes_supported(dev)
     have = {title for _, _, _, title in dev.entries()}
     todo, dup = unique_titles(entries, have)
     for t in dup:
         out("skip   %s (already on the device)" % t)
     specs = []
     for e in todo:
-        spec = put_spec(e, pin)
+        spec = entry_spec(e, pin, longn)
         if spec is None:
             out("skip   %s (too long for one entry)" % e["title"])
             dup.append(e["title"])
@@ -313,9 +348,9 @@ def import_entries(dev, entries, out=print, on_pending=None, dry_run=False):
         grant = len(chunk) > 1 and dev.import_begin(len(chunk), on_pending=on_pending)
         if len(chunk) > 1 and not grant:
             out("note   this firmware confirms every entry on its own (IMPORT needs firmware 0.14)")
-        for title, (etype, fields) in chunk:
+        for title, (etype, fields, rest) in chunk:
             try:
-                eid = dev.put(0, etype, fields, on_pending=on_pending)
+                eid = put_entry(dev, etype, fields, rest, on_pending=on_pending)
             except LinkError as ex:
                 out("FAILED %s: %s" % (title, ex))
                 if ex.status == wire.LOCKED:

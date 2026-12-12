@@ -1,4 +1,4 @@
-"""InkVault device over the USB link (link protocol v5).
+"""InkVault device over the USB link (link protocol v6).
 
     dev = Device.open()                 # finds the "InkVault Companion" port
     fs = dev.fill_begin(plan)           # blocks until the owner decides; raises Refused
@@ -506,6 +506,19 @@ class Device:
             return False
         self._await(wire.CMD_IMPORT, st, d, on_pending=on_pending)
         return True
+
+    def long_notes(self):
+        """The firmware keeps notes longer than one request (APPEND, link v6)."""
+        try:
+            return self.info()["protocol"] >= 6
+        except (LinkError, KeyError):
+            return False
+
+    def append(self, eid, tag, data):
+        """Grow the notes of the entry this session added last (link v6, no confirmation: the same as
+        having added it whole). Any other entry is refused (status 4)."""
+        for i in range(0, len(data), wire.APPEND_CHUNK):
+            self._request(wire.CMD_APPEND, struct.pack("<HB", eid, tag) + data[i:i + wire.APPEND_CHUNK])
 
     def entries(self):
         """[(id, type, flags, title)] — titles only, never secrets."""

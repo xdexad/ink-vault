@@ -4,10 +4,20 @@
     python3 -m inkvault_agent.link fill PLAN.json [--mock] [--delay S] [--yes]
     python3 -m inkvault_agent.link load-vault [--vault host/demo_vault.json] [--base demo.example]
     python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]
+    python3 -m inkvault_agent.link import-ssh [DIR] [--dry-run]
+    python3 -m inkvault_agent.link backup-info BACKUP.ivb
+    python3 -m inkvault_agent.link export BACKUP.ivb --format browser|bitwarden|keepassxc|txt|json -o OUT
+    python3 -m inkvault_agent.link export-ssh BACKUP.ivb -o DIR
 
 `import-csv` adds the logins of a browser or password manager CSV export (Chrome, Edge, Firefox, Safari,
 Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one confirmation on the device per 250 entries; entries whose title is already
 on the device are skipped. Delete the export file afterwards: it holds every password in plain text.
+
+`import-ssh` stores the private keys of DIR (default ~/.ssh) as notes "ssh <file>", with one confirmation;
+the key files stay where they are. `export` and `export-ssh` open an encrypted backup made by the device
+(desktop app or `inkvault_link.py backup`) with the six backup words, typed here, and write its entries
+for a browser or another password manager, or its SSH keys back as key files. Both write clear-text
+secrets (mode 0600): delete them when done. `--words-stdin` reads the words from standard input.
 
 `fill` sends the plan, waits for the owner's decision on the device and then types every
 non-"other" field in plan order, waiting --delay seconds before each one (time to focus the
@@ -23,8 +33,14 @@ from . import Device, LinkError, MockDevice, Refused, wire
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m inkvault_agent.link")
-    ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv"])
-    ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file")
+    ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv", "import-ssh", "backup-info", "export",
+                                    "export-ssh"])
+    ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file / "
+                                            "import-ssh: the key directory / export: the backup file")
+    ap.add_argument("-o", "--output", help="export: the file to write / export-ssh: the directory")
+    ap.add_argument("--format", default="browser", help="export: browser, bitwarden, keepassxc, txt or json")
+    ap.add_argument("--force", action="store_true", help="export: overwrite existing files")
+    ap.add_argument("--words-stdin", action="store_true", help="export: read the six backup words from stdin")
     ap.add_argument("--mock", action="store_true", help="MockDevice with host/demo_vault.json")
     ap.add_argument("--vault", help="mock vault file")
     ap.add_argument("--yes", action="store_true", help="mock: allow without asking")
@@ -34,6 +50,21 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="import-csv: list what would be added, change nothing")
     a = ap.parse_args(argv)
 
+    if a.cmd in ("backup-info", "export", "export-ssh"):          # files only, no device
+        return backup_cmd(ap, a)
+    if a.cmd == "import-ssh":
+        from . import ssh_keys
+        try:
+            keys = ssh_keys.scan(a.plan)
+        except OSError as e:
+            print("error: %s" % e)
+            return 1
+        for k in keys:
+            print("key    %-22s %-12s %s%s" % (k["file"], k["kind"], k["fingerprint"] or "-",
+                                             "  (passphrase)" if k["encrypted"] else ""))
+        if not keys:
+            print("no private keys in %s" % (a.plan or "~/.ssh"))
+            return 0
     if a.cmd == "import-csv":
         if not a.plan or a.mock:
             ap.error("import-csv needs a CSV file and the device")
@@ -60,6 +91,12 @@ def main(argv=None):
             print("%d entries added, %d already there or too long" % (added, len(dup)))
             if not a.dry_run:
                 print("now delete %s: it holds the passwords in plain text" % a.plan)
+            return 0
+        if a.cmd == "import-ssh":
+            added, dup = ssh_keys.import_keys(
+                dev, keys, dry_run=a.dry_run,
+                on_pending=lambda: print("  confirm on the device: hold B4", flush=True))
+            print("%d keys added, %d already there" % (added, len(dup)))
             return 0
         if a.cmd == "load-vault":
             if a.mock:
@@ -97,6 +134,45 @@ def main(argv=None):
         return 1
     finally:
         dev.close()
+
+
+def backup_cmd(ap, a):
+    import getpass
+    from . import backupfile, export, ssh_keys
+    if not a.plan:
+        ap.error("%s needs a backup file" % a.cmd)
+    try:
+        blob = open(a.plan, "rb").read()
+        if a.cmd == "backup-info":
+            hdr, recs = backupfile.split(blob)
+            h = backupfile.header(hdr)
+            made = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(h["created"])) if h["created"] else "unknown"
+            print("InkVault backup, made %s by firmware %s: %d entries, %d records" % (made, h["firmware"],
+                                                                                      h["entries"], len(recs)))
+            return 0
+        if not a.output:
+            ap.error("%s needs -o" % a.cmd)
+        if a.cmd == "export" and a.format not in export.FORMATS:
+            ap.error("--format: one of %s" % ", ".join(export.FORMATS))
+        words = sys.stdin.readline() if a.words_stdin else getpass.getpass(
+            "the six backup words (hidden; they are typed on this computer): ")
+        info, entries = backupfile.decrypt(blob, words)
+        if a.cmd == "export-ssh":
+            n = len(ssh_keys.export_keys(entries, a.output, force=a.force))
+            print("%d keys written into %s" % (n, a.output))
+            return 0
+        text, skipped = export.render(entries, a.format, info)
+        export.write_private(a.output, text, force=a.force)
+        for t in skipped:
+            print("skip   %s (not in this format)" % t)
+        print("%d entries written into %s (%s, clear text: delete it when done)" % (
+            len(entries) - len(skipped), a.output, a.format))
+        return 0
+    except FileExistsError as e:
+        print("error: %s exists (--force overwrites)" % e.filename)
+    except (LinkError, OSError) as e:
+        print("error: %s" % e)
+    return 1
 
 
 if __name__ == "__main__":

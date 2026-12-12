@@ -531,9 +531,54 @@ one after the other ("importing k of n" on the screen) and history lists one "im
 is already on the device are skipped (running the import again adds nothing twice); several logins of the same
 site get the user name in the title. A user name or password outside plain ASCII is skipped and listed, because
 the device types with a US keyboard layout. TOTP codes (an otpauth:// link or a plain base32 secret) come
-along. Notes longer than about 200 bytes are shortened.
+along. Notes are kept whole up to 3900 bytes (firmware 1.3; older firmware shortens them to about 200 bytes).
 
 **Delete the CSV file afterwards**: it holds every password in plain text.
+
+The desktop app does the same: Vault → **Import CSV**.
+
+### SSH keys
+
+Vault → **Import SSH keys** in the desktop app, or on the command line:
+
+```bash
+cd host
+python3 -m inkvault_agent.link import-ssh --dry-run    # the keys found in ~/.ssh
+python3 -m inkvault_agent.link import-ssh             # or import-ssh DIR
+```
+
+Every private key in `~/.ssh` (OpenSSH or PEM, with or without a passphrase; Ed25519, ECDSA, RSA up to 4096
+bits) becomes a note **ssh <file name>** holding the key file exactly as it is, with its public key line. One
+**IMPORT?** hold covers all of them; keys already on the device are skipped. The files in `~/.ssh` are not
+changed. The device keeps the key, it does not use it: it never signs with it (with `CCID=ON` it has its own
+smart-card key for that, section 13). A key with a passphrase stays protected by it; keep the passphrase as a
+password entry bound to `app:ssh` if you want the device to type it.
+
+## 10b. Exporting: back to a browser, another manager or ~/.ssh
+
+The device never hands out its secrets over USB. An export starts from an encrypted backup (section 11) and is
+opened **on the computer** with the six backup words. Do it only on a computer you trust: the words are typed
+there, and the result holds every secret in clear text.
+
+In the desktop app: Backup → **Export**: pick the backup, the format and type the words; the file goes to
+`~/Downloads` (mode 0600). On the command line:
+
+```bash
+cd host
+python3 -m inkvault_agent.link export BACKUP.ivbak --format browser -o passwords.csv
+python3 -m inkvault_agent.link export-ssh BACKUP.ivbak -o ~/restored-ssh
+```
+
+| Format | For |
+|---|---|
+| `browser` | CSV for Chrome, Edge, Brave, Opera, Vivaldi, Firefox and Safari (Passwords → Import): logins with a web address |
+| `bitwarden` | Bitwarden CSV (logins with their 2FA, secure notes); Proton Pass and 1Password read it too |
+| `keepassxc` | KeePassXC / KeePass CSV (Group, Title, Username, Password, URL, Notes, TOTP) |
+| `txt` | everything, readable, for a printed copy in a safe |
+| `json` | the vault JSON that `python3 -m inkvault_agent.link load-vault --vault FILE` loads into a device again |
+| SSH key files (`export-ssh`) | every note made by the SSH import, written back as the key file (0600) and its `.pub` into a new directory (0700); existing files are never overwritten |
+
+Identity profiles and payment cards are in `txt` and `json` only. Import the file, then **delete it**.
 
 ## 11. Restoring a backup
 

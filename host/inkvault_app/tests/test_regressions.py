@@ -2,6 +2,7 @@
 import struct
 import threading
 import time
+import os
 import unittest
 
 from inkvault_agent.link import LinkError
@@ -198,6 +199,63 @@ class ImportOpTests(unittest.TestCase):
         ops = self._ops(None)
         self.assertFalse(ops.start("import", {"csv": "a,b\n1,2\n"})[0])
         self.assertFalse(ops.start("import", {})[0])
+
+
+class MigrateOpTests(unittest.TestCase):
+    """Import SSH keys from a directory; export a backup with the words (no device needed)."""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.env = {k: os.environ.get(k) for k in ("HOME", "XDG_DATA_HOME")}
+        os.environ["HOME"] = self.d
+        os.environ["XDG_DATA_HOME"] = os.path.join(self.d, "data")
+        os.makedirs(os.path.join(self.d, "Downloads"))
+
+    def tearDown(self):
+        import shutil
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.d)
+
+    def test_export_writes_0600_and_drops_the_words(self):
+        from inkvault_agent.tests.test_migrate import WORDS, BackupFiles, make_backup
+        from inkvault_app.ops import backup_dir
+        os.makedirs(backup_dir())
+        name = "inkvault-backup-20261212-230000.ivbak"
+        open(os.path.join(backup_dir(), name), "wb").write(make_backup(BackupFiles.ENTRIES))
+        ops = ImportOpTests._ops(self, None)
+        body = {"name": name, "format": "keepassxc", "words": WORDS}
+        self.assertTrue(ops.start("export", body)[0])
+        self.assertNotIn("words", body)
+        self.assertTrue(wait(lambda: ops.current is None, 30))
+        out = [f for f in os.listdir(os.path.join(self.d, "Downloads")) if f.endswith(".csv")]
+        self.assertEqual(len(out), 1)
+        p = os.path.join(self.d, "Downloads", out[0])
+        self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+        self.assertIn("Demo-DevHub-2958", open(p).read())
+        self.assertFalse(ops.start("export", {"name": "../x", "format": "txt", "words": WORDS})[0])
+        self.assertFalse(ops.start("export", {"name": name, "format": "exe", "words": WORDS})[0])
+
+    def test_import_ssh_keys(self):
+        import shutil
+        import subprocess
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("ssh-keygen not installed")
+        from inkvault_agent.tests.test_migrate import NotesDevice
+        ssh = os.path.join(self.d, ".ssh")
+        os.mkdir(ssh, 0o700)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", os.path.join(ssh, "id_ed25519")],
+                       check=True, stdin=subprocess.DEVNULL)
+        dev = NotesDevice()
+        ops = ImportOpTests._ops(self, dev)
+        self.assertTrue(ops.start("import_ssh", {})[0])
+        self.assertTrue(wait(lambda: ops.current is None, 30))
+        self.assertEqual([it[1] for it in dev.items.values()], [b"ssh id_ed25519"])
+        self.assertTrue(dev.items[1][5].startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----"))
 
 
 class MiscRegressionTests(unittest.TestCase):

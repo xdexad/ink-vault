@@ -82,6 +82,7 @@ static struct {
   bool dfu_go;                        /* the owner allowed ENTER_DFU */
   bool pair_go;                       /* the owner confirmed the SAS */
   uint16_t out_max;                   /* LIST / GET response limit (0 = LINK_MAX_PAYLOAD) */
+  uint16_t fresh;                     /* the entry this session added last: APPEND may grow its notes */
   struct {                            /* import grant: new entries without a confirmation each */
     bool on;
     uint16_t total, left, added;
@@ -404,7 +405,9 @@ static void exec_put(void)
 {
   char title[24];
   uint16_t id = 0;
+  bool added = s.req_len >= 2u && get16(s.req) == 0u;
   uint8_t st = put_now(s.req, s.req_len, &id, title, sizeof(title));
+  s.fresh = (st == LINK_OK && added) ? id : 0u;
   finish(st, id);
   ui_link_done(st == LINK_OK ? "entry saved" : "save FAILED", title, true);
 }
@@ -450,6 +453,7 @@ static uint8_t put_imported(const uint8_t *p, uint16_t len, uint8_t *out, uint16
   uint8_t st = put_now(p, len, &id, title, sizeof(title));
   crypto_wipe(title, sizeof(title));
   if (st != LINK_OK) return st;
+  s.fresh = id;
   s.imp.left--;
   s.imp.added++;
   s.imp.last_ms = HAL_GetTick();
@@ -467,6 +471,22 @@ static uint8_t put_imported(const uint8_t *p, uint16_t len, uint8_t *out, uint16
 
 /* ------------------------------------------------------------------ */
 /* DELETE, SESSION, TIME                                               */
+
+/* APPEND (v6): id u16, tag u8 (notes), bytes: the notes of the entry this session added last grow by
+ * these bytes, without another confirmation (it is the same as having added the entry whole). The kernel
+ * checks it again (entry_append). */
+static uint8_t cmd_append(const uint8_t *p, uint16_t len)
+{
+  if (len < 4u) return LINK_ERR_LENGTH;
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;
+  uint16_t id = get16(p);
+  if (id == 0u || id != s.fresh) return LINK_ERR_DENIED;
+  if (p[2] != FIELD_NOTES) return LINK_ERR_VALUE;
+  uint8_t st = vlog_status(entry_append(id, p[2], &p[3], (uint16_t)(len - 3u)));
+  if (st != LINK_OK) s.fresh = 0u;
+  if (s.imp.on) s.imp.last_ms = HAL_GetTick();      /* an import with long notes is still busy */
+  return st;
+}
 
 static uint8_t cmd_delete(const uint8_t *p, uint16_t len)
 {
@@ -1012,6 +1032,7 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
     case LINK_CMD_GET:    return cmd_get(p, len, out, olen);
     case LINK_CMD_PUT:    return cmd_put(p, len, out, olen);
     case LINK_CMD_IMPORT: return cmd_import(p, len);
+    case LINK_CMD_APPEND: return cmd_append(p, len);
     case LINK_CMD_DELETE: return cmd_delete(p, len);
     case LINK_CMD_BACKUP: return cmd_backup(len);
     case LINK_CMD_BACKUP_READ: return cmd_backup_read(p, len, out, olen);
@@ -1029,6 +1050,7 @@ void link_vault_poll(void)
   static bool was_unlocked;
   if (!unlocked()) {
     s.session = false;
+    s.fresh = 0u;
     if (was_unlocked) backup_abort();                      /* the vault locked: forget transfers */
     was_unlocked = false;
     import_end("locked");

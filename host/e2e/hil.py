@@ -28,8 +28,8 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
-          "gate", "secure", "kconfirm", "update"]
-SLOW = {"lockcycle", "usbloss", "secure", "update"}
+          "gate", "secure", "kconfirm", "migrate", "update"]
+SLOW = {"lockcycle", "usbloss", "secure", "migrate", "update"}
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
 UART_ONLY = {"games", "order", "fp", "kconfirm"}          # these talk to the board over the ST-LINK UART only
 

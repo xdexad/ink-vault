@@ -181,6 +181,14 @@ secret, because no link command returns one (§6.1). The device reports its opti
   locked; on lock it is ejected before the key is wiped and its contents are erased. **[done]**
 - Recovery after a wipe or loss is the encrypted backup, restorable only with the six backup words.
   A restore is all-or-nothing: the new entries count only after one final commit record. **[done]**
+- **Export** (moving to another manager or back into a browser) is the one path where secrets leave the
+  device in a usable form: the owner opens an encrypted backup on a computer with the six words
+  (`export`, desktop app Backup → Export). The words and the clear-text output are then on that computer;
+  the app and the CLI say so, write the file with mode 0600 and never overwrite one. Nothing on the USB
+  link returns a secret: an export needs a backup (one hold on the device) and the words. **[done]**
+- **Long notes** (APPEND, link v6): the computer can grow only the notes of the entry it has just added
+  (checked by the application and again by the kernel); growing any other entry needs the owner's hold
+  for it, like any change. **[done]**
 - **Crash wipe**: any CPU fault (hard, memory, bus or usage fault, stack overflow), an unexpected NMI
   and any interrupt without a handler end in one trap. It moves to a private stack, stores a short
   record (fault type, program counter, fault status and address registers, never data or CPU general
@@ -400,7 +408,7 @@ device.
   and the debugger port can still flash anything.
 - **Development console.** Development builds expose a test console on the debugger's serial port and
   as a second USB serial port, with commands for automated testing: emulated button presses, PIN
-  entry, typing entries, entering the bootloader. On a development build malware on the computer can
+  entry, typing entries, entering the bootloader, setting a test backup key from word numbers. On a development build malware on the computer can
   therefore unlock the vault and approve requests: **never use a development build with real
   secrets.** The demo build (`DEMO=1`) has no USB console; the debugger's serial port keeps diagnostics
   (status, display and button timing) and, with `CCID=ON`, the smart-card key commands, which wait for

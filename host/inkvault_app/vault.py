@@ -444,6 +444,8 @@ class MockVault:
         self.unlocked, self.session_open, self.paired = True, False, False
         self.pair_known = False           # the device keeps this computer's pair key (v5)
         self.import_left = 0              # IMPORT grant: new entries without a question each
+        self.fresh = 0                    # the entry added last: APPEND may grow its notes (link v6)
+        self._notes_len = {}              # length of the notes appended so far (the text is not kept)
         self._mu = threading.Lock()
         self._next = 1
         self._items = {}
@@ -613,12 +615,32 @@ class MockVault:
                         it.pop("pinned", None)
                 elif tag == T_NOTES:                         # the text itself is not kept (never read back)
                     it["flags"] = (it["flags"] | FLAG_NOTES) if val else (it["flags"] & ~FLAG_NOTES)
+                    self._notes_len[eid or self._next] = len(val)
             it["flags"] = (it["flags"] & ~(FLAG_USER | FLAG_URL)) | (FLAG_USER if it.get("user") else 0) \
                 | (FLAG_URL if it.get("url") else 0)
             if eid:
                 self._items[eid] = it
+                self.fresh = 0 if eid == self.fresh else self.fresh
                 return eid
-            return self._add(it)
+            self.fresh = self._add(it)
+            return self.fresh
+
+    def long_notes(self):
+        return True
+
+    def append(self, eid, tag, data):
+        """Like Device.append: only the entry added last, only its notes, at most wire.NOTES_MAX bytes."""
+        self._need()
+        if not eid or eid != self.fresh or eid not in self._items:
+            raise LinkError(wire.STATUS[4], 4)
+        if tag != T_NOTES or not data:
+            raise LinkError(wire.STATUS[5], 5)
+        with self._mu:
+            have = self._notes_len.get(eid, 0) + len(data)
+            if have > wire.NOTES_MAX:
+                raise LinkError(wire.STATUS[5], 5)
+            self._notes_len[eid] = have
+            self._items[eid]["flags"] |= FLAG_NOTES
 
     def delete(self, eid, on_pending=None):
         self._need()

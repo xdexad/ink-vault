@@ -18,6 +18,8 @@ static int failures, checks;
 
 uint32_t fake_rtc_now;                 /* stub_vault/rtc_clock.h: 0 = clock not set */
 
+extern bool kernel_stub_serving;   /* stub_vault/kernel.h, kconfirm.h */
+extern bool kconfirm_stub_deny;
 #define CHECK(cond, msg) do { checks++; if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, msg); failures++; } } while (0)
 
 /* ---- fake flash (bank 2) ----------------------------------------------- */
@@ -408,6 +410,43 @@ int main(void)
     CHECK(entry_update(&e3, 0, fullpw, 1) == VLOG_OK && !entry_changed(e3, &t) &&
           entry_field(e3, FIELD_PASSWORD, pwb, sizeof(pwb), &pl) == VLOG_OK && pl == 9u && memcmp(pwb, "p4ss-new!", 9) == 0,
           "changed: a new password in a full record is saved without the date");
+
+    /* long notes: the notes of the entry made last grow piece by piece; the other fields stay; an older
+     * entry needs the owner's hold when the application asks; a key record never; at most ENTRY_NOTES_MAX */
+    const entry_field_desc_t ln[] = { { FIELD_TITLE, 7, "ssh key" }, { FIELD_USER, 5, "alice" },
+                                      { FIELD_NOTES, 4, "abcd" } };
+    uint16_t e4 = 0;
+    CHECK(entry_write(&e4, ENTRY_NOTE, ln, 3) == VLOG_OK, "append: base entry");
+    kernel_stub_serving = true;
+    kconfirm_stub_deny = true;
+    static char piece[250];
+    for (unsigned k = 0; k < sizeof(piece); k++) piece[k] = (char)('A' + k % 26u);
+    vlog_result_t ar = VLOG_OK;
+    for (int k = 0; k < 10 && ar == VLOG_OK; k++) ar = entry_append(e4, FIELD_NOTES, piece, sizeof(piece));
+    CHECK(ar == VLOG_OK, "append: ten pieces to the fresh entry without a hold");
+    static char back[ENTRY_NOTES_MAX + 8];
+    uint16_t bl = 0;
+    CHECK(entry_field(e4, FIELD_NOTES, back, sizeof(back), &bl) == VLOG_OK && bl == 2504u &&
+          memcmp(back, "abcd", 4) == 0 && memcmp(back + 4, piece, 250) == 0 && memcmp(back + 2254, piece, 250) == 0,
+          "append: the notes are the pieces in order");
+    char ub[8];
+    uint16_t ul = 0;
+    CHECK(entry_field(e4, FIELD_USER, ub, sizeof(ub), &ul) == VLOG_OK && ul == 5u && memcmp(ub, "alice", 5) == 0,
+          "append: the other fields stay");
+    CHECK(entry_append(e4, FIELD_PASSWORD, piece, 10) == VLOG_ERR_NOT_FOUND, "append: notes only");
+    CHECK(entry_append(eid, FIELD_NOTES, piece, 10) == VLOG_ERR_LOCKED, "append: an older entry needs a hold");
+    for (int k = 0; k < 10 && ar == VLOG_OK; k++) ar = entry_append(e4, FIELD_NOTES, piece, sizeof(piece));
+    CHECK(ar == VLOG_ERR_TOO_BIG, "append: stops at ENTRY_NOTES_MAX");
+    CHECK(entry_field(e4, FIELD_NOTES, back, sizeof(back), &bl) == VLOG_OK && bl <= ENTRY_NOTES_MAX && bl > 3300u,
+          "append: the refused piece changed nothing");
+    const entry_field_desc_t t2[] = { { FIELD_TITLE, 4, "ssh2" } };
+    kconfirm_stub_deny = false;
+    CHECK(entry_update(&e4, 0, t2, 1) == VLOG_OK, "append: changed with a hold");
+    kconfirm_stub_deny = true;
+    CHECK(entry_append(e4, FIELD_NOTES, piece, 1) == VLOG_ERR_LOCKED, "append: a changed entry is no longer fresh");
+    kconfirm_stub_deny = false;
+    CHECK(entry_append(eid, FIELD_NOTES, piece, 3) == VLOG_OK, "append: an older entry with a hold");
+    kernel_stub_serving = false;
     unlocked = false;
   }
   printf("test_vlog: %d checks, %d failures\n", checks, failures);

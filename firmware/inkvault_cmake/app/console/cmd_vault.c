@@ -706,6 +706,19 @@ void cmd_backup(int argc, char **argv)
   }
   if (strcmp(sub, "words") == 0) {
     console_printf("backup words setup: %s\n", ui_open_backup() ? "on screen" : "not possible");
+  } else if (strcmp(sub, "testkey") == 0 && argc == 2 + BACKUP_WORDS) {
+    /* development only (no secret printed): the backup key from six word numbers of the EFF list that the
+     * test computer knows, so a board test can open the device's backup on the computer */
+    uint16_t idx[BACKUP_WORDS];
+    for (unsigned k = 0; k < BACKUP_WORDS; k++) idx[k] = (uint16_t)atoi(argv[2 + k]);
+    if (!backup_setup_start(idx)) {
+      console_puts("backup testkey: refused\n");
+      return;
+    }
+    int r = 0;
+    while ((r = backup_kdf_step(200u)) == 0) {
+    }
+    console_printf("backup testkey: %s\n", r == 1 && backup_key_store() == BACKUP_OK ? "stored" : "FAILED");
   } else if (strcmp(sub, "forget") == 0 && argc > 2 && strcmp(argv[2], "yes") == 0) {
     backup_abort();
     console_printf("backup key: %s\n", vlog_result_name(vlog_sys_delete()));
@@ -714,7 +727,7 @@ void cmd_backup(int argc, char **argv)
                    backup_entry_count(), backup_export_active() ? "running" : "-",
                    backup_restore_active() ? "running" : "-");
   } else {
-    console_puts("usage: backup [status | words | bench [n] | forget yes]\n");
+    console_puts("usage: backup [status | words | testkey <6 word numbers> | bench [n] | forget yes]\n");
   }
 }
 

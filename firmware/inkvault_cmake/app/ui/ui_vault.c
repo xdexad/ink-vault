@@ -684,7 +684,7 @@ static void render_entry(void)
     int y_label = y;
     y = ui_field(y, "note");
     if (v.reveal) {                                 /* the note while SHOW is held; the typing hint gives way */
-      static char nt[ENTRY_FIELD_MAX + 1u];
+      static char nt[ENTRY_NOTES_MAX + 1u];         /* long notes (a key file) page on their own */
       uint16_t nl = 0;
       if (entry_field(id, FIELD_NOTES, nt, sizeof(nt) - 1u, &nl) != VLOG_OK) nl = 0;
       y = draw_note(nt, nl, y, 244);

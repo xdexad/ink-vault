@@ -92,6 +92,13 @@ vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_des
  * not set, or when the record has no room left for it) unless the list gives FIELD_CHANGED itself
  * (kernel callers only). */
 vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t *fields, uint32_t count);
+
+/* Long notes (link v6 APPEND): add len bytes to the notes (FIELD_NOTES) of the entry made last, so a
+ * note longer than one request (a key file) is stored in pieces. The application may append only to
+ * the entry it created last (adding to it is the same as having created it whole); anything else needs
+ * the owner's CHANGE hold like entry_update. The notes grow to ENTRY_NOTES_MAX at most. */
+#define ENTRY_NOTES_MAX 3900u   /* a record holds 4000 bytes: title and a few small fields fit beside */
+vlog_result_t entry_append(uint16_t id, uint8_t tag, const void *data, uint16_t len);
 /* One decryption: bit (1 << tag) set for every stored field, and the title
  * (truncated to max bytes, not NUL-terminated; title may be NULL). */
 vlog_result_t entry_summary(uint16_t id, uint32_t *tags, char *title, uint16_t max, uint16_t *tlen);

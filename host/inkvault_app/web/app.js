@@ -212,8 +212,8 @@ function renderOp() {
   const inVault = o && ["put", "delete", "totp"].includes(o.kind);
   $("dev-confirm").hidden = !(onDevice && !inVault && o.kind !== "pair");
   $("e-confirm").hidden = !(onDevice && inVault);
-  for (const id of ["e-save", "e-delete", "e-otp-btn", "v-add", "v-allow", "v-import"]) $(id).disabled = !!o;
-  if (o && o.kind === "import" && o.message) showNote("v-note", o.message, false);
+  for (const id of ["e-save", "e-delete", "e-otp-btn", "v-add", "v-allow", "v-import", "v-import-ssh"]) $(id).disabled = !!o;
+  if (o && (o.kind === "import" || o.kind === "import_ssh") && o.message) showNote("v-note", o.message, o.state === "failed");
   if (o && o.kind === "pair") renderPair(o);
   renderDevice();
 }
@@ -221,7 +221,8 @@ function renderOp() {
 function finishOp(o) {
   const bad = o.state === "failed";
   const target = ["put", "delete", "totp"].includes(o.kind) ? "e-note"
-    : o.kind === "pair" ? "pair-note" : o.kind === "import" ? "v-note" : "dev-note";
+    : o.kind === "pair" ? "pair-note" : (o.kind === "import" || o.kind === "import_ssh") ? "v-note"
+    : o.kind === "export" ? "ex-note" : "dev-note";
   const n = $(target);
   n.hidden = false;
   n.textContent = o.message;
@@ -801,6 +802,18 @@ function renderBackup() {
     list.append(li);
   }
   $("bk-empty").hidden = items.length > 0;
+  const sel = $("ex-name"), keep = sel.value;
+  sel.replaceChildren();
+  for (const b of items) {
+    if (b.error) continue;
+    const op = el("option", null, (b.created ? new Date(b.created * 1000).toLocaleString() : b.name) + " · " + b.entries + " entries");
+    op.value = b.name;
+    sel.append(op);
+  }
+  if (keep) sel.value = keep;
+  $("ex-go").disabled = !!o || !sel.options.length;
+  const ex = o && o.kind === "export";
+  if (ex && o.message) showNote("ex-note", o.message, o.state === "failed");
 }
 
 // -- time zone (Settings → Device) ---------------------------------------------------------------
@@ -1066,6 +1079,29 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!r.ok) showNote("e-note", r.message || r.error, true);
   });
   $("v-import").addEventListener("click", () => $("v-import-file").click());
+  $("v-import-ssh").addEventListener("click", async () => {
+    showNote("v-note", "Reading ~/.ssh …");
+    const r = await post("/api/op/import_ssh", {});
+    if (!r.ok) showNote("v-note", r.message || r.error, true);
+  });
+  let exArmed = false;
+  $("ex-go").addEventListener("click", async () => {
+    const words = $("ex-words").value.trim().split(/\s+/).filter(Boolean);
+    if (words.length !== 6) { showNote("ex-note", "Type the six backup words.", true); return; }
+    if (!exArmed) {
+      exArmed = true;
+      $("ex-go").textContent = "Write clear text?";
+      $("ex-go").classList.add("danger");
+      return;
+    }
+    exArmed = false;
+    $("ex-go").textContent = "Export…";
+    $("ex-go").classList.remove("danger");
+    showNote("ex-note", "Opening the backup…");
+    const r = await post("/api/op/export", { name: $("ex-name").value, format: $("ex-format").value, words: words.join(" ") });
+    $("ex-words").value = "";
+    if (!r.ok) showNote("ex-note", r.message || r.error, true);
+  });
   $("v-import-file").addEventListener("change", async (ev) => {
     const f = ev.target.files && ev.target.files[0];
     ev.target.value = "";                       // the file is read once and not kept by the page

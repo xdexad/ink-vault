@@ -57,7 +57,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="iv-app-attack-")
     if len(tmp) > 80:                            # AF_UNIX paths are limited to ~108 bytes
         os.rmdir(tmp)
-        tmp = tempfile.mkdtemp(prefix="pb-", dir="/tmp")
+        tmp = tempfile.mkdtemp(prefix="iv-", dir="/tmp")
     os.environ["XDG_RUNTIME_DIR"] = tmp          # keep the control socket out of the real runtime dir
     os.environ["XDG_DATA_HOME"] = os.path.join(tmp, "data")   # backups go to the temp dir too
     os.environ["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")   # settings.json (device_uid) never in ~/.config

@@ -165,6 +165,7 @@
           <button type="button" class="btn primary" id="v-add">+ Add</button>
           <button type="button" class="btn" id="v-import" title="CSV export of Chrome, Edge, Firefox, Safari, Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane or LastPass">Import CSV</button>
           <input type="file" id="v-import-file" accept=".csv,text/csv" hidden>
+          <button type="button" class="btn" id="v-import-ssh" title="The private keys in ~/.ssh as notes on the device (the files stay where they are)">Import SSH keys</button>
         </div>
         <p class="small note" id="v-note" hidden></p>
         <div id="v-locked" class="empty-state" hidden>
@@ -304,7 +305,8 @@
       <article class="card col">
         <h2>Make a backup</h2>
         <p>The device encrypts every entry with a key from its six backup words and gives this computer only
-          the encrypted file. The words are shown and entered on the device only — never here.</p>
+          the encrypted file. The words are shown and entered on the device only — never here, unless you
+          export (right).</p>
         <p class="small muted">Saved in <span class="mono" id="bk-dir">—</span></p>
         <div class="confirm" id="bk-confirm" hidden>
           <span class="confirm-icon" aria-hidden="true"></span>
@@ -319,6 +321,27 @@
           the date and the number of entries first; on another device it asks for the six words on its screen.</p>
         <ol class="fills" id="bk-list"></ol>
         <p class="muted" id="bk-empty">No backups yet.</p>
+      </article>
+      <article class="card col">
+        <h2>Export</h2>
+        <p class="small muted">Opens a backup <b>on this computer</b> with the six backup words and writes its entries
+          for a browser or another password manager, or its SSH keys as key files, into Downloads. The words are
+          typed here and the file holds every secret in clear text: only on a computer you trust, and delete the
+          file after the import.</p>
+        <label class="field">Backup<select id="ex-name"></select></label>
+        <label class="field">Format
+          <select id="ex-format">
+            <option value="browser">Browser CSV (Chrome, Edge, Firefox, Safari)</option>
+            <option value="bitwarden">Bitwarden CSV (also Proton Pass, 1Password)</option>
+            <option value="keepassxc">KeePassXC CSV</option>
+            <option value="txt">Text, for paper</option>
+            <option value="json">InkVault JSON (load into a device)</option>
+            <option value="ssh">SSH key files</option>
+          </select></label>
+        <label class="field">Backup words<input type="password" id="ex-words" autocomplete="off" spellcheck="false"
+          placeholder="six words, separated by spaces"></label>
+        <p class="note" id="ex-note" hidden></p>
+        <div class="actions"><button type="button" class="btn" id="ex-go">Export…</button></div>
       </article>
     </div>
   </section>

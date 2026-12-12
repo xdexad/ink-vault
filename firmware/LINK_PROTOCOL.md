@@ -176,7 +176,20 @@ bit 6 GET: some public fields did not fit the response, bit 7 LIST: record could
   add 2FA to it without knowing its password.
 - A field must appear at most once; unknown tags and out-of-range values are rejected (status 5).
 - One request carries at most 256 bytes, so a single PUT holds at most ~250 bytes of fields. Longer
-  notes need a later protocol extension.
+  notes follow with APPEND (v6, below).
+
+### APPEND (v6, firmware 1.3): long notes
+
+`0x1A` request: `id u16`, `tag u8` (5, notes), bytes (1..253; 232 per request fit the encrypted link).
+The notes of the entry **this session added last** (a confirmed PUT with `id = 0`, or one under an IMPORT
+grant) grow by these bytes; status 0. Any other entry, an entry changed since, or after the session ended:
+status 4. Another tag: status 5; more than 3900 bytes of notes in all: status 5, nothing changed. No
+confirmation: growing the entry just added is the same as having added it whole. The kernel checks it again
+(`entry_append`, `app/vault/entries.c`): the application can only append to the entry it created last,
+anything else needs the owner's CHANGE hold like any change. A key file (0.4 to 3.4 KB) or a long secure note
+is stored this way; the device shows long notes page by page while SHOW is held. GET_INFO's protocol byte is 6
+on firmware that has APPEND; older firmware answers 1 (unknown command). Python: `Device.append(id, tag, data)`,
+`Device.long_notes()`; `csv_import.put_entry()` sends the rest of a long note after the PUT.
 
 ### Import (firmware 0.14)
 
@@ -189,7 +202,8 @@ lock or when the port closes; one audit record (result 13 `import`, title "k of 
 ended) is written then. A count of 0 or above 250 is status 5. Firmware before 0.14 answers 1 (unknown
 command): the host then confirms every entry on its own (`Device.import_begin()` returns False).
 Python: `python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]` (Chrome / Edge, Firefox,
-Safari, Bitwarden, KeePassXC CSV exports; `inkvault_agent/link/csv_import.py`).
+Safari, Bitwarden, KeePassXC CSV exports; `inkvault_agent/link/csv_import.py`), `import-ssh [DIR]` (the private
+keys of `~/.ssh` as notes, `ssh_keys.py`).
 
 ### LIST and GET
 

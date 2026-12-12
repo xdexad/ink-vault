@@ -5,7 +5,8 @@ encrypted on the device. The computer that stores the file never sees the key. W
 words the file can be restored on any InkVault, and decrypted on a computer in an emergency.
 
 Firmware: `firmware/inkvault_cmake/app/backup/`. Host: `firmware/tools/inkvault_link.py`
-(`backup`, `restore`, `backup-info`, `decrypt`). Transport: [LINK_PROTOCOL.md](LINK_PROTOCOL.md) v3.
+(`backup`, `restore`, `backup-info`, `decrypt`), `host/inkvault_agent/link/backupfile.py` and `export.py`, the
+desktop app (Backup). Transport: [LINK_PROTOCOL.md](LINK_PROTOCOL.md) v3.
 
 ## 1. Backup words and key
 
@@ -103,9 +104,12 @@ A power loss, a lock, a cancel or an error during pass 1 leaves the old vault ex
 staged records are ignored and collected later); run the restore again. The flash needs room for the
 old and the new entries at the same time; if it is too full, the restore fails and changes nothing.
 
-On a computer, emergency only (`inkvault_link.py decrypt FILE -o OUT.json`): the words are typed on
-that computer and the output holds every secret in clear text. Use it to move to another password
-manager, on a computer you trust, and delete the output afterwards.
+On a computer (`python3 -m inkvault_agent.link export FILE --format browser|bitwarden|keepassxc|txt|json -o OUT`,
+`export-ssh FILE -o DIR`, the desktop app's Backup → Export, or `inkvault_link.py decrypt FILE -o OUT`;
+`host/inkvault_agent/link/backupfile.py`): the words are typed on that computer and the output holds every
+secret in clear text. Use it to move to another password manager or back into a browser, on a computer you
+trust, and delete the output afterwards. Entries come out in the vault JSON format, which `load-vault` reads
+back into a device.
 
 ## 4. Security notes
 

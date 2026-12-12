@@ -46,6 +46,7 @@ KAPI(17, entry_fields,              3, K_CUST(CK_ENTRY_FIELDS))
 KAPI(18, entry_summary,             5, K_CUST(CK_ENTRY_ID), K_W(1, 4), K_WLO(2, 3, 0), K_WO(4, 2))
 KAPI(19, entry_update,              4, K_CUST(CK_ENTRY_WRITE))
 KAPI(20, entry_write,               4, K_CUST(CK_ENTRY_WRITE))
+KAPI(179, entry_append,             4, K_CUST(CK_ENTRY_ID), K_RL(2, 3, 0))   /* long notes (link v6) */
 KAPI(21, audit_add,                10, K_STRO(3), K_STRO(4), K_RLO(5, 6, 0), K_STRO(9))
 KAPI(22, audit_get,                 2, K_W(1, sizeof(audit_rec_t)))
 KAPI(23, audit_last,                0)

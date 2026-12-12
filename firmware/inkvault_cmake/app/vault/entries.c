@@ -12,6 +12,7 @@
 
 static uint8_t plain[VLOG_MAX_DATA] SECRET_RAM;
 static uint8_t merged[VLOG_MAX_DATA] SECRET_RAM;
+static uint16_t fresh_id;           /* the entry created last (entry_append) */
 
 /* The current time as a FIELD_CHANGED value; false when the clock is not set. */
 static bool stamp_now(uint8_t out[4])
@@ -82,7 +83,10 @@ vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_des
   }
   vlog_result_t r = vlog_put(use, (uint8_t)type, plain, (uint16_t)n);
   crypto_wipe(plain, n);
-  if (r == VLOG_OK) *id = use;
+  if (r == VLOG_OK) {
+    fresh_id = (*id == 0u) ? use : (use == fresh_id ? 0u : fresh_id);
+    *id = use;
+  }
   return r;
 }
 
@@ -143,9 +147,56 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
     if (use == 0u) r = VLOG_ERR_IDS;
   }
   if (r == VLOG_OK) r = vlog_put(use, type, merged, (uint16_t)n);
-  if (r == VLOG_OK) *id = use;
+  if (r == VLOG_OK) {
+    fresh_id = (*id == 0u) ? use : (use == fresh_id ? 0u : fresh_id);   /* a changed entry is no longer fresh */
+    *id = use;
+  }
   crypto_wipe(plain, old);
   crypto_wipe(merged, n);
+  return r;
+}
+
+vlog_result_t entry_append(uint16_t id, uint8_t tag, const void *data, uint16_t len)
+{
+  if (tag != FIELD_NOTES || len == 0u) return VLOG_ERR_NOT_FOUND;   /* only the notes grow */
+  if (kernel_serving((const void *)entry_append) && (id == 0u || id != fresh_id) && !kconfirm_take(KC_OP_CHANGE, id))
+    return VLOG_ERR_LOCKED;
+  uint16_t old = 0;
+  uint8_t type = 0;
+  vlog_result_t r = vlog_get(id, &type, plain, sizeof(plain), &old);
+  if (r != VLOG_OK) {
+    crypto_wipe(plain, sizeof(plain));
+    return r;
+  }
+  if (type == ENTRY_KEY) r = VLOG_ERR_LOCKED;               /* smart-card keys: never over this path */
+  uint32_t n = 0;
+  uint16_t have = 0;
+  const uint8_t *notes = NULL;
+  for (uint32_t i = 0; r == VLOG_OK && i + 3u <= old;) {   /* every other field as it is, the notes last */
+    uint8_t t = plain[i];
+    uint16_t l = (uint16_t)(plain[i + 1] | (plain[i + 2] << 8));
+    if (i + 3u + l > old) break;
+    if (t == FIELD_NOTES) {
+      notes = &plain[i + 3];
+      have = l;
+    } else if (!put_field(&n, t, &plain[i + 3], l)) {
+      r = VLOG_ERR_TOO_BIG;
+    }
+    i += 3u + l;
+  }
+  if (r == VLOG_OK && ((uint32_t)have + len > ENTRY_NOTES_MAX || n + 3u + have + len > sizeof(merged))) r = VLOG_ERR_TOO_BIG;
+  if (r == VLOG_OK) {
+    uint16_t total = (uint16_t)(have + len);
+    merged[n++] = FIELD_NOTES;
+    merged[n++] = (uint8_t)total;
+    merged[n++] = (uint8_t)(total >> 8);
+    if (have) memcpy(&merged[n], notes, have);
+    memcpy(&merged[n + have], data, len);
+    n += total;
+    r = vlog_put(id, type, merged, (uint16_t)n);
+  }
+  crypto_wipe(plain, old);
+  crypto_wipe(merged, sizeof(merged));
   return r;
 }
 

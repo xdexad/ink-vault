@@ -11,6 +11,8 @@
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py put        # entry add / change / delete, malformed PUTs refused
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py kconfirm    # the kernel refuses changes without a hold
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py migrate     # SSH keys + long note in, backup opened
+                                         # here with test words, keys back byte for byte (sets a test backup key)
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> hold update, PIN -> USB DFU,
                                          # flash-usb with dfu-util, the vault is kept (IV_UPDATE_ELF)
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
@@ -442,6 +444,111 @@ r["count"] = [before, len(dev.entries())]
 r["audit"] = [a["result"] for a in dev.audit()[-6:]]
 print("@@RESULT " + json.dumps(r), flush=True)
 """
+
+
+MIGRATE_BODY = r"""
+import os, shutil, struct, subprocess, tempfile, filecmp
+from inkvault_agent.link import wire, ssh_keys, backupfile, export, csv_import
+from inkvault_agent.link.device import LinkError
+from inkvault_app.vault import link as vlink
+WORDS = %r
+r = {"steps": []}
+dev.session()
+before = len(dev.entries())
+r["protocol"] = dev.info()["protocol"]
+d = tempfile.mkdtemp()
+src = os.path.join(d, "ssh")
+os.mkdir(src, 0o700)
+for kind, extra in (("ed25519", []), ("rsa", ["-b", "4096"])):
+    subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-C", "migrate-check", "-f",
+                    os.path.join(src, "migrate_check_" + kind)] + extra, check=True, stdin=subprocess.DEVNULL)
+keys = ssh_keys.scan(src)
+long_note = "".join("migrate check line %%04d\n" %% i for i in range(150))      # 3600 bytes
+pend = []
+entries = ssh_keys.to_entries(keys) + [{"type": "note", "title": "Migrate check note", "notes": long_note}]
+added, dup = csv_import.import_entries(dev, entries, out=lambda *_: None, on_pending=lambda: pend.append(1))
+r["steps"].append(["import", added, len(pend)])
+mine = {e[3]: e[0] for e in dev.entries() if "migrate_check" in e[3] or e[3] == "Migrate check note"}
+older = min(e[0] for e in dev.entries() if e[0] not in mine.values())
+st, _ = dev.exchange(wire.CMD_APPEND, struct.pack("<HB", older, 5) + b"x")
+r["steps"].append(["append to an older entry", st])
+st, _ = dev.exchange(wire.CMD_APPEND, struct.pack("<HB", mine["ssh migrate_check_ed25519"], 5) + b"x")
+r["steps"].append(["append to another new entry", st])          # added before the note: no longer the last
+hdr, recs = vlink.backup(dev)
+info, back = backupfile.decrypt(hdr + b"".join(recs), WORDS)
+got = {e["title"]: e for e in back}
+r["steps"].append(["backup", info["entries"], len(recs)])
+r["note_ok"] = got.get("Migrate check note", {}).get("notes") == long_note
+out = os.path.join(d, "out")
+written = ssh_keys.export_keys(back, out, out=lambda *_: None)
+r["keys"] = sorted(os.path.basename(p) for p in written)
+r["same"] = [filecmp.cmp(os.path.join(src, n), os.path.join(out, n), shallow=False) for n in r["keys"]]
+pub = subprocess.run(["ssh-keygen", "-y", "-f", os.path.join(out, "migrate_check_rsa")], capture_output=True,
+                     text=True).stdout.split()[:2]
+r["pub_same"] = pub == open(os.path.join(src, "migrate_check_rsa.pub")).read().split()[:2]
+text, skipped = export.render(back, "browser")
+fmt, rows, _ = csv_import.parse(text)
+r["browser"] = [fmt, len(rows)]
+shutil.rmtree(d)
+for x in mine.values():
+    dev.delete(x)
+r["count"] = [before, len(dev.entries())]
+print("@@RESULT " + json.dumps(r), flush=True)
+"""
+
+
+def eff_words(numbers):
+    """Words of the EFF large list by number (the firmware's order: the list file's)."""
+    path = os.path.join(ROOT, "firmware", "tools", "data", "eff_large_wordlist.txt")
+    words = [ln.split("\t")[1].strip() for ln in open(path, encoding="ascii") if "\t" in ln]
+    return " ".join(words[n] for n in numbers)
+
+
+def check_migrate(uart):
+    """Moving in and out (link v6): two throw-away SSH keys (Ed25519, RSA 4096) and a 3.6 KB note imported
+    with one confirmation (long notes in pieces with APPEND); APPEND to any other entry refused; a device
+    backup opened on the computer with the words gives the note and the key files back byte for byte, and a
+    browser CSV. The board's backup key is set from test words first (`backup testkey`, development build);
+    the entries are deleted again."""
+    nums = [1234, 2345, 3456, 4567, 5678, 6789]
+    ensure_unlocked(uart)
+    out = uart.cmd("backup testkey " + " ".join(map(str, nums)), 8.0)
+    if "stored" not in out:
+        print("FAIL backup testkey: %s" % out.strip()[-120:])
+        return 1
+    uart.cmd("ui open 1", 1.0)
+    uart.cmd("press 1", 1.0)
+    res, presses, lines = remote_py(MIGRATE_BODY % eff_words(nums), uart, timeout=600)
+    if not res:
+        print("\n".join(lines[-12:]))
+        return 1
+    print(json.dumps(res), "| holds", presses)
+    st = {x[0]: x[1:] for x in res["steps"]}
+    bad = []
+    if res["protocol"] < 6:
+        bad.append("protocol %d (APPEND needs 6)" % res["protocol"])
+    if st.get("import") != [3, 1]:
+        bad.append("import: expected 3 added with 1 confirmation, got %s" % st.get("import"))
+    if st.get("append to an older entry") != [wire_denied()] or st.get("append to another new entry") != [wire_denied()]:
+        bad.append("APPEND outside the entry added last was not refused")
+    if not res.get("note_ok"):
+        bad.append("the long note did not come back from the backup")
+    if res.get("keys") != ["migrate_check_ed25519", "migrate_check_rsa"] or not all(res.get("same", [])):
+        bad.append("key files differ after the round trip: %s %s" % (res.get("keys"), res.get("same")))
+    if not res.get("pub_same"):
+        bad.append("RSA public key not the same")
+    if res.get("browser", [None])[0] != "chrome":
+        bad.append("browser export not readable")
+    if res["count"][0] != res["count"][1]:
+        bad.append("entry count %d -> %d" % tuple(res["count"]))
+    for b in bad:
+        print("FAIL", b)
+    print("migration checks:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def wire_denied():
+    return 4
 
 
 def check_import(uart):
@@ -1516,7 +1623,8 @@ CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enr
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "kconfirm": check_kconfirm, "update": check_update}
+          "pwage": check_pwage, "fp": check_fp, "kconfirm": check_kconfirm, "migrate": check_migrate,
+          "update": check_update}
 
 
 def main():

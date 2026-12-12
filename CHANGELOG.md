@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### New
+
+- **Moving in and out.** Long notes: a note keeps up to 3900 bytes (link protocol 6, APPEND: the computer adds the
+  rest of a note to the entry it has just added; the kernel checks it again). The CSV import keeps long notes
+  whole. **SSH keys**: `import-ssh` (desktop app: Vault → Import SSH keys) stores every private key of `~/.ssh`
+  as a note "ssh <file>" with one hold; the files are not touched. **Export**: an encrypted backup opened on
+  the computer with the six words (`export`, `export-ssh`, desktop app: Backup → Export) becomes a CSV for
+  Chrome / Edge / Firefox / Safari, Bitwarden or KeePassXC, a printable text, the vault JSON that `load-vault`
+  reads back, or the SSH key files again (0600, never overwriting). `load-vault` now carries notes, 2FA-only
+  entries and pins, so an export loads into a device again.
+- Desktop app backups are named `*.ivbak` (older `*.pbbak` files are still listed).
+
 ### Security
 
 - **Approvals the kernel sees itself.** The privileged kernel watches B4 on its own (SysTick, 1 kHz) and locks the
@@ -20,6 +32,10 @@
 
 ### Tests
 
+- `host/inkvault_agent/tests/test_migrate.py`: long notes, SSH keys (Ed25519, ECDSA with a passphrase, RSA 4096,
+  PEM) through import, a backup in the device's format and export byte for byte, every export format read back
+  by the CSV importer, the JSON export loaded back; `host/e2e/hw_checks.py migrate` does it on the board with a
+  real device backup (development build: `backup testkey` sets a test backup key from word numbers).
 - `firmware/tests/host/test_kconfirm.c`: the kernel's confirmation logic on the PC (hold length, a hold from
   before the screen, wrong operation or value, expiry, tampered pin configuration, the clock rule).
 - Console `kc` / `kc test` and `host/e2e/hw_checks.py kconfirm`: on the board, every gated call from the
