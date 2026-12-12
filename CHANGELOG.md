@@ -1,13 +1,41 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-12
+
+First stable release: firmware and desktop app 1.0.0. A vault made with 0.15 (or any earlier 0.x with the
+same vault format) opens unchanged; paired computers stay paired.
 
 ### New
 
-- **worm**, a fourth game (`GAMES=ON`): a worm crawls through memory, eats data packets and grows; it dies on the
+- **Password age.** The device notes when a password was set (public field tag 15, stamped by the device itself
+  whenever a write brings a different password and the clock is set; a computer can neither give nor remove it).
+  The entry screen shows "3 d ago" / "14 mo ago" on the password line, the password check lists passwords set
+  over a year ago as **old** (`~`), and the desktop app shows the date and an "old" tag.
+- **Long notes** turn their pages every 4 s while SHOW stays held ("1/2" on the note line).
+- **defrag**, a new game (`GAMES=ON`): a read head bounces a ball into rows of fragmented blocks; bad sectors
+  never break.
+- **worm**, a new game (`GAMES=ON`): a worm crawls through memory, eats data packets and grows; it dies on the
   edge, on itself or on a firewall cell (one more per level). B2 / B3 turn left / right relative to the heading.
   Logic host-tested (a scripted player reaches length 20 in every one of 100 games); console
   `worm [start|state|quit]`.
+- The falling-blocks game is now called **stack** (menu row and console command `stack`).
+- **Desktop app in the device's look**: terminal style, monospace, inverted selection bars, dotted rules, light and
+  dark themes, the entry editor beside the list (a side panel in narrow windows), Vix in the empty vault.
+
+### Fixed
+
+- Pressing another key while SHOW is held could leave a password or note on the screen after SHOW was released
+  (the release went to another screen), and the other key still did its job afterwards (BACK left the entry, a held
+  BACK pinned it, QR and TYPE opened their screens). Any other key now only hides the secret: the rest of its
+  gesture and of SHOW's is dropped, and the secret is hidden as soon as SHOW is up. Development command
+  `over <a> <b> [ms]` (hold one key, press another on top) tests it; hardware check `notes` uses it.
+- Removing a password also removes its date. `vault check` says "(N rows shown)" only when rows were cut.
+- CSV import: notes were cut to fit a plain request, so long notes failed on the encrypted link; line breaks
+  inside quoted CSV fields ("\r\n") showed as '?' on the device.
+- The desktop app no longer offers a note for identity profiles, cards and 2FA-only entries (the device does not
+  show notes there).
+- `entry pin <id>` needs `on` or `off`.
+- The simulated device of the desktop app gives its demo passwords made-up ages, so the "old" tag shows in a demo.
 
 ## 0.15.0 — 2026-12-11
 

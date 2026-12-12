@@ -12,7 +12,7 @@ An optional desktop app with a local AI fills in logins and forms for you. The s
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Core: Cortex-M33" src="https://img.shields.io/badge/core-Cortex--M33-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 0.15" src="https://img.shields.io/badge/firmware-0.15-555?style=flat-square">
+  <img alt="Firmware: 1.0" src="https://img.shields.io/badge/firmware-1.0-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
@@ -79,7 +79,7 @@ second to load, then they loop. ↓
 - 📥 **Imports passwords** from the CSV export of a browser (Chrome, Edge, Firefox, Safari) or a password manager
   (Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one
   confirmation on the device for up to 250 new entries ([how](docs/USER_GUIDE.md#10a-importing-passwords-from-a-browser-or-another-password-manager)).
-- 🔍 **Finds weak and reused passwords** on the device itself: the comparison stays in the privileged part of
+- 🔍 **Finds weak, reused and old passwords** on the device itself: the comparison stays in the privileged part of
   the firmware, the screen shows titles only ([how](docs/USER_GUIDE.md#89a-password-check)).
 - 🪪 **Acts as a smart card for SSH**: a USB smart-card reader with a P-256 key generated on the device
   (build option `CCID=ON`). Every signature waits for a button hold.
@@ -108,6 +108,19 @@ second to load, then they loop. ↓
 </tr>
 </table>
 
+## 1.0: password age, four games, the app in the device's look
+
+- 🕰️ **Password age**: the device notes when each password was set and shows "3 d ago" on the entry screen; the
+  password check now also lists passwords set over a year ago, next to reused and weak ones.
+- 🎮 **Four games** for a break (build option `GAMES`): **stack** (falling blocks), **firewall** (a shooter),
+  **defrag** (a ball breaks fragmented blocks) and **worm** (eats data packets, dodges firewall cells).
+- 📄 **Long notes** turn their pages while SHOW is held.
+- 🖥️ **The desktop app in the device's look**: terminal style, light and dark, the editor beside the list.
+
+<p align="center">
+  <img src="media/screens/2026-12-12_desktop-app.jpg" width="720" alt="The desktop app's vault view in the dark theme: entry list with tags (password, 2FA, old) and the entry editor showing when the password was set">
+</p>
+
 ## Notes, pinned entries, dark theme and a game break (0.15)
 
 <table>
@@ -120,7 +133,7 @@ second to load, then they loop. ↓
 <tr>
 <td align="center"><sub>pinned entries on top<br>(hold BACK on an entry)</sub></td>
 <td align="center"><sub>dark theme,<br>list A-Z or as added</sub></td>
-<td align="center"><sub>firewall: a shooter; also defrag<br>and worm (build option GAMES)</sub></td>
+<td align="center"><sub>firewall: a shooter<br>(build option GAMES)</sub></td>
 <td align="center"><sub>how full<br>the vault is</sub></td>
 </tr>
 </table>

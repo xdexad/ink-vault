@@ -256,7 +256,7 @@ two seconds.
 | history | the fill history (8.7) |
 | password check | weak and reused passwords (8.9a) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
-| stack | a falling-blocks game; builds with `GAMES=ON` only. It stores nothing, and a request from the computer ends it |
+| stack | falling blocks fill a memory stack (8.4d); builds with `GAMES=ON` only, stores nothing |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
 | defrag | break fragmented blocks with a bouncing ball (8.4b); builds with `GAMES=ON` only, stores nothing |
 | worm | a worm crawls through memory and eats packets (8.4c); builds with `GAMES=ON` only, stores nothing |
@@ -302,6 +302,16 @@ fine) or a firewall cell.
 **PAUSE** (B1) stops and continues; **B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). Like
 the other games it stores nothing (the best score lasts until the next restart), and a lock, the idle screen or
 a request from the computer ends it. Console: `worm [start|state|quit]` (`state` prints the grid).
+
+### 8.4d stack (game, `GAMES=ON`)
+
+Blocks of four cells fall into a stack 10 cells wide and 20 high. **LEFT** (B2) / **RIGHT** (B3) move the falling
+block, **TURN** (B4) turns it, **DROP** (B1) drops it to the bottom. A full row clears; clearing several rows at once
+scores more, and every ten rows the level rises and the blocks fall faster. The game is over when a new block has
+no room at the top.
+
+**B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). It stores nothing, and a lock, the idle
+screen or a request from the computer ends it. Console: `stack [start|state|quit]` (`state` prints the stack).
 
 ### 8.5 Generator (`gen --trng`)
 

@@ -15,6 +15,7 @@ import secrets
 import struct
 import threading
 import time
+import zlib
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from inkvault_agent.link import LinkError, wire
@@ -477,6 +478,8 @@ class MockVault:
                     it[k] = e[k]
             it["flags"] = (FLAG_PASSWORD if e.get("password") else 0) | (FLAG_USER if e.get("user") else 0) \
                 | (FLAG_URL if e.get("url") else 0)
+            if e.get("password"):                        # a made-up age (0-599 days), the same on every start
+                it["changed"] = int(time.time()) - (zlib.crc32(it["title"].encode()) % 600) * 86400
             if e.get("totp"):
                 it["flags"] |= FLAG_TOTP
                 t = e["totp"]
