@@ -108,6 +108,7 @@ def main():
     ap.add_argument("--idle", action="store_true", help="also the 10-minute USB idle watch")
     ap.add_argument("--only", help="comma-separated step names (flash, e2e, hw:<name>, demo)")
     ap.add_argument("--report", help="write the summary as Markdown here")
+    ap.add_argument("--logs", help="directory for the full output of every step (default /tmp/ivhil_logs/<time>)")
     ap.add_argument("--elf", help="flash this development image (_full.hex or ELF) instead of building one")
     ap.add_argument("--demo-elf", help="the demo step flashes this image (_full.hex or ELF) instead of building one")
     a = ap.parse_args()
@@ -142,18 +143,32 @@ def main():
         steps = [s for s in steps if s[0] in want]
 
     rows, failed = [], 0
+    logdir = a.logs or "/tmp/ivhil_logs/" + time.strftime("%Y%m%d-%H%M%S")
+    os.makedirs(logdir, exist_ok=True)
+    print("step logs:", logdir, flush=True)
     head = uart("info")
     fw = next((x.strip() for x in head.splitlines() if "InkVault v" in x), "?")
     print("HIL run on:", fw, flush=True)
     for name, fn in steps:
         ok, detail, dt = fn()
+        with open(os.path.join(logdir, name.replace(":", "_") + ".log"), "w") as f:
+            f.write(detail)                                   # the whole output: a failure can be read later
         state = "PASS" if ok is True else "SKIP" if ok is None else "FAIL"
         failed += state == "FAIL"
         last = [ln for ln in detail.strip().splitlines() if ln.strip()][-1:] or [""]
         rows.append((name, state, dt, last[0][:110]))
         print("%-12s %-4s %6.0f s  %s" % (name, state, dt, last[0][:110]), flush=True)
         if state == "FAIL":
-            print("    " + "\n    ".join(detail.strip().splitlines()[-12:]), flush=True)
+            lines = detail.strip().splitlines()
+            bad, inside = [], False                           # FAIL lines and the reasons indented below them
+            for ln in lines:
+                if ln.lstrip().startswith("FAIL"):
+                    inside = True
+                elif not ln.startswith("   "):
+                    inside = False
+                if inside:
+                    bad.append(ln)
+            print("    " + "\n    ".join((bad[:40] or lines[-12:])), flush=True)
         if name == "flash" and state == "FAIL":
             break
     fw = next((x.strip() for x in uart("info").splitlines() if "InkVault v" in x), fw)
@@ -165,7 +180,8 @@ def main():
                     % (time.strftime("%Y-%m-%d %H:%M"), fw))
             for n, s, dt, last in rows:
                 f.write("| %s | %s | %.0f s | %s |\n" % (n, s, dt, last.replace("|", "/")))
-            f.write("\n%d steps, %d failed, %.0f min.\n" % (len(rows), failed, total / 60))
+            f.write("\n%d steps, %d failed, %.0f min. Full step output: %s\n" % (len(rows), failed, total / 60,
+                                                                               logdir))
     return 1 if failed else 0
 
 
