@@ -120,6 +120,20 @@ def wrapped():
     return names
 
 
+def loaded_objects(build):
+    """Object files named on LOAD lines of the linker map (paths relative to the build directory);
+    an empty set when there is no map, so every object is checked."""
+    names = set()
+    try:
+        with open(os.path.join(build, 'inkvault.map'), encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if line.startswith('LOAD ') and line.rstrip().endswith('.obj'):
+                    names.add(os.path.normpath(line[5:].strip()))
+    except OSError:
+        pass
+    return names
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -131,6 +145,11 @@ def main():
         for f in files:
             if f.endswith('.obj'):
                 objs.append(os.path.join(root, f))
+    # Only the objects this link used: a build directory reconfigured with fewer options keeps the
+    # objects of the old ones (e.g. app/ccid after CCID=OFF), which would be reported for nothing.
+    linked = loaded_objects(build)
+    if linked:
+        objs = [o for o in objs if os.path.relpath(o, build) in linked]
     defs, undef, is_kernel = {}, {}, {}
     for o in objs:
         rel = o.split('inkvault.dir/')[-1]

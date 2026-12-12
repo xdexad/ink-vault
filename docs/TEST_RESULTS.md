@@ -53,6 +53,8 @@ A failed self-test blocks unlocking.
 | import of 250 entries (CSV, one confirmation) | 4.8 s from the command to the last entry, encrypted link | `python3 -m inkvault_agent.link import-csv` with 250 synthetic logins |
 | password check | 14 ms for 22 passwords, 132 ms for 269 (two groups of five equal passwords found) | `vault check` |
 | entry list rebuild (after unlock or a change) | 89 ms for 274 entries (183 ms before the 2FA mark came from the same decryption) | `ui open 1` right after `vault unlock`, `info` |
+| fill in a real browser: hotkey → request on the e-paper | 1.4 s (Firefox on the uConsole, ARM64, rules without the language model; the first fill after the browser's accessibility is switched on takes about 44 s while Firefox builds its accessibility tree, which `host/tools/uconsole.sh demo-ready` does in advance with dry runs) | `host/e2e/rehearsal.py --card` on 1.2.0, run of 2026-12-12 |
+| fill: B4 held → typed and submitted | 1.5 s for user name + password, 1.4 s for a card (number, expiry, name), 3.4 s for an 8-field address form; a look-alike host is refused in 0.6 s with nothing typed; 6 of 6 demo steps passed (sign-in, sign-in with 2FA in one hotkey, look-alike, checkout, card, manual typing from the device menu) | same run |
 | link round trip (PING, 0–256 bytes) | 3.35 ms | `firmware/LINK_PROTOCOL.md` |
 | vault: create / unlock | 25 ms / about 1 ms | `firmware/VAULT_DESIGN.md` |
 | flash: erase a page / program 8 KB | 3 ms / 14 ms | `nvm test` |
