@@ -406,7 +406,8 @@ device.
   signature of the firmware at every start. It is the only USB update path, and it takes only signed files,
   checked before anything is erased:
   - the release bootloader trusts only the release key, takes no development image and no version lower than
-    the installed one;
+    the installed one, or than a version floor it keeps in its own flash page (an update cut off on purpose does
+    not open a downgrade);
   - an update that is cut off leaves the device in update mode, never with half an image running.
 
   A link command can start update mode only after the owner confirms "UPDATE FIRMWARE?" on the device.

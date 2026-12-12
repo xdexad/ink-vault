@@ -626,6 +626,8 @@ does it, and it takes **signed firmware only**:
    python3 -m inkvault_agent.link update inkvault-X.Y.Z.ivfw
    ```
 
+   Or in the desktop app: **Settings → Device → Update firmware…** and pick the `.ivfw` file.
+
    The device shows **UPDATE FIRMWARE?**: hold B4. Or start it on the device: settings → **update** → hold
    UPDATE (B4; a click does nothing), then the PIN, checked exactly like an unlock (a wrong one costs an
    attempt). B3 + B4 cancels.

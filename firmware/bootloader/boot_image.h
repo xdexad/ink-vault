@@ -19,6 +19,8 @@
 
 #define IV_BOOT_BASE        0x08000000u
 #define IV_BOOT_SIZE        0x8000u          /* 32 KB */
+#define IV_FLOOR_ADDR       0x08006000u      /* last bootloader page: release version floor (anti-rollback) */
+#define IV_FLOOR_MAGIC      0x31524C46u      /* "FLR1" */
 #define IV_MAN_ADDR         0x08008000u      /* manifest page */
 #define IV_APP_ADDR         0x0800A000u
 #define IV_APP_END          0x08080000u      /* end of bank 1 */

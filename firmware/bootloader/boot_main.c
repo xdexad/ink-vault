@@ -184,6 +184,7 @@ int main(void)
 
   int key = -1;
   if (!requested && !buttons && bv_installed(&key)) {
+    floor_raise(((const iv_manifest_t *)IV_MAN_ADDR)->version);   /* first start of an image put there by SWD */
     TAMP->BKP1R = IV_BKP_BOOTED_MAGIC | ((uint32_t)key << 8) | BOOT_VERSION;
     HAL_PWR_EnableRTCDomainWriteProtection();
     if (!rtcapb_on) HAL_RCC_RTCAPB_DisableClock();

@@ -9,8 +9,8 @@ no InkVault bootloader yet. After that, updates go over USB.
 ### New
 
 - **Signed firmware and a bootloader of its own** (`firmware/bootloader/`, `firmware/UPDATE_FORMAT.md`).
-  - **Flash layout:** a 32 KB bootloader at `0x0800 0000`, the manifest at `0x0800 8000`, the firmware at
-    `0x0800 A000` (472 KB slot). The vault stays in bank 2.
+  - **Flash layout:** a 32 KB bootloader area at `0x0800 0000` (code, then the version floor page), the
+    manifest at `0x0800 8000`, the firmware at `0x0800 A000` (472 KB slot). The vault stays in bank 2.
   - **At every start** the bootloader checks the firmware's manifest: an ECDSA P-256 signature on the PKA, plus
     the SHA-256 of the image on the HASH engine. Only then does it start the firmware.
   - **USB updates** go only through it. It is a USB serial port "InkVault update", so no DFU driver or udev
@@ -23,6 +23,9 @@ no InkVault bootloader yet. After that, updates go over USB.
     power-up also starts update mode without the firmware.
   - **Release package:** the release bootloader trusts only the release key (id `875574c4095cdfca`). The
     development bootloader also trusts a public development key that every build is signed with.
+  - **Version floor (anti-rollback):** the release bootloader keeps the highest version it has started or
+    installed in its own last flash page (`0x0800 6000`), which an update never erases. Older images are refused
+    even after an update that was cut off on purpose erased the manifest of the installed firmware.
 - `python3 -m inkvault_agent.link update FILE.ivfw` asks the running device for update mode (hold B4) and sends the
   file. `build_flash.sh` signs every build (`inkvault.ivfw`, `inkvault_full.hex`, `SIGN_KEY=`, `BOOT_RELEASE=1`).
   The other modes:
@@ -31,6 +34,10 @@ no InkVault bootloader yet. After that, updates go over USB.
   - `rom-usb` uses ST's ROM DFU.
 
   `firmware/tools/fw_sign.py` (pure Python) signs, checks and makes keys.
+- Desktop app: **Settings → Device → Update firmware…** sends a release `.ivfw`. It asks the firmware for update
+  mode (hold B4), waits for the bootloader and shows the progress; a device already waiting in update mode is
+  written directly. Before sending anything, it refuses a file it cannot check, a key the device does not trust,
+  or a version below the device's floor.
 - Console `dfu` (now also in the release build) shows the bootloader, the signature of the running firmware and
   whether ST's ROM DFU is reachable. `dfu enter` starts update mode; `dfu rom` (development builds only) starts
   ST's ROM DFU.

@@ -5,7 +5,7 @@ set(IV_BOOT_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(IV_HAL ${CMAKE_CURRENT_SOURCE_DIR}/stm32c5xx_drivers/hal)
 add_executable(inkvault_boot
   ${IV_BOOT_DIR}/boot_vectors.c ${IV_BOOT_DIR}/boot_main.c ${IV_BOOT_DIR}/boot_flash.c ${IV_BOOT_DIR}/boot_verify.c
-  ${IV_BOOT_DIR}/boot_usb.c ${IV_BOOT_DIR}/boot_update.c
+  ${IV_BOOT_DIR}/boot_usb.c ${IV_BOOT_DIR}/boot_update.c ${IV_BOOT_DIR}/boot_floor.c
   ${IV_HAL}/stm32c5xx_hal.c ${IV_HAL}/stm32c5xx_hal_rcc.c ${IV_HAL}/stm32c5xx_hal_pcd.c ${IV_HAL}/stm32c5xx_hal_pka.c
   ${IV_HAL}/stm32c5xx_hal_hash.c ${IV_HAL}/stm32c5xx_hal_pwr.c ${IV_HAL}/stm32c5xx_hal_cortex.c ${IV_HAL}/stm32c5xx_usb_drd_core.c
   ${CMAKE_CURRENT_SOURCE_DIR}/user_modifiable/Device/STM32C5A3ZGT6/system_stm32c5xx.c)

@@ -3,7 +3,7 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-  ROM (rx)  : org = 0x08000000, len = 0x8000
+  ROM (rx)  : org = 0x08000000, len = 0x6000   /* 0x08006000: version floor page (boot_floor.c) */
   RAM (xrw) : org = 0x20000000, len = 0x10000
 }
 

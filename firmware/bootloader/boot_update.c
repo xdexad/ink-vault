@@ -98,6 +98,9 @@ static void cmd_info(void)
   d = put_u(d, IV_APP_MAX);
   d = put(d, " installed=");
   d = valid ? put_version(d, m->version) : put(d, "none");
+  d = put(d, " floor=");
+  uint32_t fl = floor_get();
+  d = fl ? put_version(d, fl) : put(d, "none");
   d = put(d, valid ? " valid=1 key=" : " valid=0 key=");
   d = key >= 0 ? put_u(d, (unsigned long)key) : put(d, "-");
   d = put(d, " uid=");
@@ -126,10 +129,11 @@ static const char *check_manifest(void)
   const char *why = bv_manifest(&man, &k);
   if (why) return why;
   if (man.image_size != total - IV_MAN_SIZE) return "size differs from the manifest";
-  /* no downgrade below a valid installed image (a development bootloader allows it) */
+  /* no downgrade below a valid installed image or the recorded floor (a development bootloader allows it) */
   int ik;
   const iv_manifest_t *old = (const iv_manifest_t *)IV_MAN_ADDR;
   if (!boot_is_dev() && bv_installed(&ik) && man.version < old->version) return "older than the installed firmware";
+  if (!boot_is_dev() && man.version < floor_get()) return "older than the version floor";
   return NULL;
 }
 
@@ -156,6 +160,7 @@ static const char *finish(void)
   if (!bf_program(IV_MAN_ADDR, &man, sizeof(man))) return "manifest write failed";
   int k;
   if (!bv_installed(&k)) return "check after writing failed";
+  floor_raise(man.version);                               /* release bootloader: this version is the new floor */
   return NULL;
 }
 

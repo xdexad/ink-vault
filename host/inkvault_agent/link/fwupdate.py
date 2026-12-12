@@ -51,6 +51,15 @@ def parse(blob):
     return m
 
 
+def _packed(text):
+    """"1.3.0" -> the manifest's version number; 0 for "none" or anything else."""
+    try:
+        a, b, c = (int(x) for x in text.split("."))
+    except ValueError:
+        return 0
+    return a << 24 | b << 16 | c << 8
+
+
 def find_port():
     """Device path of the bootloader's serial port, or None."""
     from serial.tools import list_ports
@@ -172,6 +181,12 @@ def update(blob, open_device=None, on_pending=None, progress=None, out=print, wa
         port = wait_port(30.0)
         if not port:
             raise UpdateError("the bootloader did not appear (USB serial port \"%s\")" % PRODUCT)
+    return send(port, blob, m, progress=progress, out=out, wait_app=wait_app)
+
+
+def send(port, blob, m, progress=None, out=print, wait_app=True):
+    """Write a parsed update file (m = parse(blob)) to the bootloader on `port`; returns the installed version.
+    Refuses before sending when the bootloader does not trust the key or takes no development build."""
     with Bootloader(port) as bl:
         info = bl.info()
         out("bootloader %d (%s), installed %s%s" % (info["version"], info["kind"], info.get("installed", "?"),
@@ -180,6 +195,11 @@ def update(blob, open_device=None, on_pending=None, progress=None, out=print, wa
             raise UpdateError("this device does not trust key %s (it trusts %s)" % (m["key_id"], ", ".join(info["keys"])))
         if m["dev"] and info["kind"] == "release":
             raise UpdateError("a release bootloader takes no development build")
+        if info["kind"] == "release":
+            for what in ("installed", "floor"):
+                v = _packed(info.get(what, ""))
+                if v and m["version"] < v and (what == "floor" or info["valid"]):
+                    raise UpdateError("the device takes no version older than %s (%s)" % (info[what], what))
         version = bl.write(blob, progress=progress)
     out("installed %s; the device restarts" % version)
     if wait_app:

@@ -1,4 +1,4 @@
-/* Bank-1 flash writes of the bootloader: the manifest page and the application slot only.
+/* Bank-1 flash writes of the bootloader: the version floor page, the manifest page and the application slot only.
  * Register level through the LL driver; never touches option bytes (no OPTCR / OPTKEYR access). */
 #include "boot.h"
 
@@ -35,6 +35,8 @@ static void unlock(void)
 
 static bool in_slot(uint32_t addr, size_t len)
 {
+  if (addr >= IV_FLOOR_ADDR && addr < IV_FLOOR_ADDR + IV_PAGE_SIZE)       /* the version floor page */
+    return len <= IV_FLOOR_ADDR + IV_PAGE_SIZE - addr;
   return addr >= IV_MAN_ADDR && addr < IV_APP_END && len <= IV_APP_END - addr;
 }
 

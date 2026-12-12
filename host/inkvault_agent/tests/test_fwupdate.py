@@ -148,8 +148,8 @@ class Manifest(unittest.TestCase):
 class FakeBootloader:
     """Model of boot_update.c on a fake serial port."""
 
-    def __init__(self, keys, installed=None, release=False):
-        self.keys, self.release = keys, release
+    def __init__(self, keys, installed=None, release=False, floor=None):
+        self.keys, self.release, self.floor = keys, release, floor
         self.installed = installed
         self.out = b""
         self.inbuf = b""
@@ -188,9 +188,9 @@ class FakeBootloader:
                 ln, self.inbuf = self.inbuf[:i].decode(), self.inbuf[i + 1:]
                 if ln == "INFO":
                     ids = ",".join(fw_sign.key_id(k).hex() for k in self.keys)
-                    self._reply("IVBOOT 1 %s keys=%s slot=%d installed=%s valid=%d key=0 uid=00" % (
+                    self._reply("IVBOOT 2 %s keys=%s slot=%d installed=%s floor=%s valid=%d key=0 uid=00" % (
                         "release" if self.release else "dev", ids, fw_sign.APP_MAX, self.installed or "none",
-                        1 if self.installed else 0))
+                        self.floor or "none", 1 if self.installed else 0))
                 elif ln.startswith("WRITE "):
                     self.total, self.got, self.data, self.state = int(ln[6:]), 0, b"", "data"
                     self._reply("OK")
@@ -247,6 +247,31 @@ class Protocol(unittest.TestCase):
         sig[fw_sign.MAN_SIGNED] ^= 1
         with self.assertRaisesRegex(fwupdate.UpdateError, "bad signature"):
             self.boot(FakeBootloader([dev])).write(bytes(sig))
+
+    def test_release_floor_refused_before_sending(self):
+        img = image(2 * 8192)
+        d = fw_sign.dev_key()
+        old = fw_sign.make_manifest(img, d, "1.2.0") + img
+        for installed, floor in ((None, "1.3.0"), ("1.3.0", None)):
+            fake = FakeBootloader([fw_sign.pub_of(d)], installed=installed, release=True, floor=floor)
+            with self.assertRaisesRegex(fwupdate.UpdateError, "older than 1.3.0"):
+                self._send(fake, old)
+            self.assertEqual(fake.writes, [])
+        fake = FakeBootloader([fw_sign.pub_of(d)], installed=None, release=True, floor="1.1.0")
+        self.assertEqual(self._send(fake, old), "1.2.0")
+        self.assertEqual(fwupdate._packed("1.3.0"), 0x01030000)
+        self.assertEqual(fwupdate._packed("none"), 0)
+
+    def _send(self, fake, blob):
+        orig = fwupdate.Bootloader.__init__
+
+        def init(bl, port, timeout=10.0):
+            bl.s = fake
+        fwupdate.Bootloader.__init__ = init
+        try:
+            return fwupdate.send("/dev/fake", blob, fwupdate.parse(blob), out=lambda *_: None, wait_app=False)
+        finally:
+            fwupdate.Bootloader.__init__ = orig
 
     def test_update_refuses_untrusted_key_before_sending(self):
         img = image(2 * 8192)

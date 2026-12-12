@@ -29,9 +29,10 @@ Endpoints (all need the cookie):
   POST /api/settings        {"model": "1.7b"|"0.6b"|"off", "model_autostart": bool}   settings.py
   POST /api/demo-page       {}                         first run: the fixed demo login page in Firefox
   POST /api/op/<kind>       session | refresh | put | delete | totp | lock | pair | demo | backup |
-                            restore {"name"} | import {"csv"} (ops.py; each change is confirmed on
-                            the device; never a password or PIN, except the CSV export the owner
-                            imports, which only passes through to the device)
+                            restore {"name"} | import {"csv"} | firmware {"ivfw_b64"} (ops.py; each
+                            change is confirmed on the device; never a password or PIN, except the CSV
+                            export the owner imports, which only passes through to the device; a
+                            firmware file goes to the device's bootloader, which checks its signature)
 """
 import hmac
 import json
@@ -47,6 +48,7 @@ COOKIE = "iv_session"
 START_TTL_S = 120
 MAX_BODY = 4096
 MAX_IMPORT_BODY = 1200000      # POST /api/op/import: a CSV export (up to 1 MB of text, JSON-escaped)
+                               # POST /api/op/firmware: an update file (at most ~490 KB, base64)
 VIEWS = ("device", "vault", "history", "backup", "settings", "setup")
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -203,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self._deny(400, "bad length")
-        limit = MAX_IMPORT_BODY if urlsplit(self.path).path == "/api/op/import" else MAX_BODY
+        limit = MAX_IMPORT_BODY if urlsplit(self.path).path in ("/api/op/import", "/api/op/firmware") else MAX_BODY
         if n < 0 or n > limit:
             return self._deny(413, "body too large")
         try:

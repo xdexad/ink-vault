@@ -156,6 +156,7 @@ function renderDevice() {
 
   $("dev-sub").textContent = c ? ["USB", d.name, "firmware " + (d.firmware || "?"), d.protocol ? "link v" + d.protocol : ""]
     .filter(Boolean).join(" · ") : (d.error || "looking for the device…");
+  $("fw-version").textContent = c ? (d.firmware || "?") : "— (not connected)";
   dot("st-conn-dot", c, !c && !d.released);
   $("st-conn").textContent = c ? "Connected" : (d.released ? "Disconnected" : "Not connected");
   $("st-conn-d").textContent = c ? "keyboard + link" : (d.released ? "the port is free for other tools" : "plug the device in");
@@ -210,7 +211,10 @@ function renderOp() {
   const onDevice = !!o && o.state === "device";
   // device card confirm banner (session / lock), vault editor banner (put / delete / totp)
   const inVault = o && ["put", "delete", "totp"].includes(o.kind);
-  $("dev-confirm").hidden = !(onDevice && !inVault && o.kind !== "pair");
+  $("dev-confirm").hidden = !(onDevice && !inVault && o.kind !== "pair" && o.kind !== "firmware");
+  $("fw-confirm").hidden = !(onDevice && o.kind === "firmware");
+  $("fw-update").disabled = !!o;
+  if (o && o.kind === "firmware" && o.message && !onDevice) showNote("fw-note", o.message, o.state === "failed");
   $("e-confirm").hidden = !(onDevice && inVault);
   for (const id of ["e-save", "e-delete", "e-otp-btn", "v-add", "v-allow", "v-import", "v-import-ssh"]) $(id).disabled = !!o;
   if (o && (o.kind === "import" || o.kind === "import_ssh") && o.message) showNote("v-note", o.message, o.state === "failed");
@@ -222,7 +226,7 @@ function finishOp(o) {
   const bad = o.state === "failed";
   const target = ["put", "delete", "totp"].includes(o.kind) ? "e-note"
     : o.kind === "pair" ? "pair-note" : (o.kind === "import" || o.kind === "import_ssh") ? "v-note"
-    : o.kind === "export" ? "ex-note" : "dev-note";
+    : o.kind === "export" ? "ex-note" : o.kind === "firmware" ? "fw-note" : "dev-note";
   const n = $(target);
   n.hidden = false;
   n.textContent = o.message;
@@ -1079,6 +1083,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!r.ok) showNote("e-note", r.message || r.error, true);
   });
   $("v-import").addEventListener("click", () => $("v-import-file").click());
+  $("fw-update").addEventListener("click", () => $("fw-file").click());
+  $("fw-file").addEventListener("change", async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (!f) return;
+    if (f.size > 600000) { showNote("fw-note", "That is not an InkVault update file (too large).", true); return; }
+    showNote("fw-note", "Reading " + f.name + " …");
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const r = await post("/api/op/firmware", { ivfw_b64: btoa(bin) });
+    if (!r.ok) showNote("fw-note", r.message || r.error, true);
+  });
   $("v-import-ssh").addEventListener("click", async () => {
     showNote("v-note", "Reading ~/.ssh …");
     const r = await post("/api/op/import_ssh", {});

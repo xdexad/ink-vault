@@ -8,7 +8,8 @@ update file only if a key it trusts signed it, and it checks the file before it 
 
 | Address | Size | Contents |
 |---|---|---|
-| `0x0800 0000` | 32 KB | bootloader (`inkvault_boot.elf`), its information block at `0x0800 0200` |
+| `0x0800 0000` | 24 KB | bootloader (`inkvault_boot.elf`), its information block at `0x0800 0200` |
+| `0x0800 6000` | 8 KB | version floor of a release bootloader (anti-rollback) |
 | `0x0800 8000` | 8 KB (2048 bytes used) | manifest of the installed firmware |
 | `0x0800 A000` – `0x0807 FFFF` | 472 KB | firmware (`inkvault.elf`, linked at `0x0800 A000`) |
 | bank 2, `0x0808 0000` | 512 KB | the vault; the bootloader never touches it |
@@ -38,7 +39,7 @@ hardware key (DHUK), and so the vault and the device fingerprint, would change w
 
 | Bootloader | Trusts | Takes |
 |---|---|---|
-| release (`INKVAULT_BOOT_RELEASE=ON`, in the release package) | the release key only | release images; never a lower version than the valid installed one; no development image (manifest flag) |
+| release (`INKVAULT_BOOT_RELEASE=ON`, in the release package) | the release key only | release images; never a lower version than the valid installed one or the version floor; no development image (manifest flag) |
 | development (default) | the release key and the public development key | anything signed with either |
 
 - Release key: P-256, id `875574c4095cdfca` (first 8 bytes of SHA-256 over the 65-byte public key).
@@ -118,7 +119,7 @@ Linux users in the `dialout` group can open it without a udev rule. Lines end wi
 
 | Computer | Device |
 |---|---|
-| `INFO` | `IVBOOT <bootloader version> <dev\|release> keys=<id>,<id> slot=<bytes> installed=<x.y.z\|none> valid=<0\|1> key=<index\|-> uid=<hex>` |
+| `INFO` | `IVBOOT <bootloader version> <dev\|release> keys=<id>,<id> slot=<bytes> installed=<x.y.z\|none> floor=<x.y.z\|none> valid=<0\|1> key=<index\|-> uid=<hex>` |
 | `WRITE <bytes>` | `OK`, or `ERR <reason>` |
 | the file in pieces of 1024 bytes | after each piece, `OK <bytes so far>` or `ERR <reason>`; after the last one, `DONE <x.y.z>`, then a restart |
 | `BOOT` | `OK` and a restart: the installed firmware starts if it checks, otherwise update mode again |
@@ -129,7 +130,7 @@ Reasons for a refusal include:
 - `unknown signing key`
 - `bad signature`
 - `development image`
-- `older than the installed firmware`
+- `older than the installed firmware`, `older than the version floor`
 - `size differs from the manifest`
 - `page hash differs`
 - `image hash differs after writing`
@@ -164,7 +165,14 @@ hashes and whether the bootloader trusts its key.
   - over ST's ROM bootloader (BOOT0 pin, or `dfu rom` on a development build).
 
   A finished device protects the bootloader pages with WRP and sets RDP; the owner decides that.
-- The downgrade floor is the installed firmware. After an update that was cut off, there is no installed
-  firmware, and any release-signed version is accepted.
+- **Version floor.** The manifest is erased first thing during an update. "Not older than the
+  installed firmware" alone would therefore let an update that was cut off on purpose be followed by an older
+  signed release. The release bootloader also keeps a version floor in its own last page (`0x0800 6000`), which
+  an update never erases:
+  - 16-byte records, appended;
+  - the highest valid record is the floor;
+  - raised at the first start of a newer image and after every installed update.
+
+  The development bootloader neither records nor enforces it. Only the ST-LINK or ST's ROM bootloader lower the floor (`rom-usb` writes the whole bootloader area).
 - A development bootloader takes the development key, which anyone can use. Never keep secrets on a device
   with a development bootloader.

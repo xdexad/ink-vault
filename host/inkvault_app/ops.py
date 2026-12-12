@@ -19,7 +19,7 @@ from .devicemgr import NotConnected
 from .vault import VaultError, link, parse_otpauth, put_request, url_to_site
 
 OP_KINDS = ("session", "refresh", "put", "delete", "totp", "lock", "pair", "demo", "backup", "restore",
-            "settings", "setting", "audit", "import", "import_ssh", "export")
+            "settings", "setting", "audit", "import", "import_ssh", "export", "firmware")
 OFFLINE = ("export",)          # files only: no device needed
 SETTING_NAMES = ("mode", "autolock_s", "sleep_s", "tz_min", "full_refresh", "leds", "idle_s", "host_info",
                  "usb_lock", "list_order", "theme")
@@ -116,7 +116,7 @@ class Ops:
     def _run(self, kind, job):
         self._emit(state="running")
         try:
-            msg = job(None) if kind in OFFLINE else self.devices.use(kind, job)
+            msg = job(None) if kind in OFFLINE or self._in_bootloader(kind) else self.devices.use(kind, job)
             self._emit(state="done", message=msg or "done")
         except VaultError as e:
             self._emit(state="failed", message=str(e))
@@ -130,6 +130,17 @@ class Ops:
             self._emit(state="failed", message="%s: %s" % (e.__class__.__name__, e))
         finally:
             self.current = None
+
+    @staticmethod
+    def _in_bootloader(kind):
+        """A firmware update to a device that waits in its bootloader's update mode needs no firmware link."""
+        if kind != "firmware":
+            return False
+        from inkvault_agent.link import fwupdate
+        try:
+            return fwupdate.find_port() is not None
+        except ImportError:
+            return False
 
     # -- jobs (prepared outside the device lock, run inside it) -------------------------------
 
@@ -255,6 +266,67 @@ class Ops:
             self._load(dev)
             return "SSH keys: %d added, %d already on the device. The key files in %s are unchanged." % (
                 added, len(dup), d)
+        return job
+
+    def _prep_firmware(self, body):
+        """Firmware update (.ivfw, base64): the device's bootloader checks the signature before it erases
+        anything (firmware/UPDATE_FORMAT.md). The running firmware is asked for update mode (hold B4); a
+        device already in update mode (B1 + B4 at power-up, a cut-off update) is written directly."""
+        import base64
+        import binascii
+        from inkvault_agent.link import fwupdate
+        data = body.pop("ivfw_b64", None)
+        if not isinstance(data, str) or not data:
+            raise VaultError("no firmware file")
+        try:
+            blob = base64.b64decode(data, validate=True)
+        except (binascii.Error, ValueError):
+            raise VaultError("the firmware file did not arrive whole")
+        try:
+            m = fwupdate.parse(blob)
+        except fwupdate.UpdateError as e:
+            raise VaultError(str(e))
+        what = "firmware %s (git %s, key %s%s)" % (m["version_str"], m["git"] or "-", m["key_id"],
+                                                  ", development build" if m["dev"] else "")
+        self.bus.publish("log", {"msg": "update: " + what})
+
+        def out(line):
+            self.bus.publish("log", {"msg": "update: " + line})
+
+        last = [-1]
+
+        def progress(done, total):
+            pct = done * 100 // total
+            if pct // 10 != last[0]:
+                last[0] = pct // 10
+                self._emit(state="running", message="Writing the firmware: %d%%" % pct)
+
+        def pending():
+            self._emit(state="device", message="Confirm on the device: UPDATE FIRMWARE? hold B4 (B1 cancels).")
+
+        def job(dev):
+            port = fwupdate.find_port()
+            if not port:
+                if dev is None:
+                    raise VaultError("no device")
+                try:
+                    dev.enter_update(on_pending=pending)
+                except LinkError as e:
+                    raise VaultError("update mode refused on the device (%s)" % _plain(e))
+                self.devices.gone("restarting into its update mode")
+                self.clear_caches()
+                self._emit(state="running", message="The device restarts into its update mode…")
+                port = fwupdate.wait_port(40.0)
+                if not port:
+                    raise VaultError("the device's update mode did not appear (USB serial port \"%s\")"
+                                     % fwupdate.PRODUCT)
+            try:
+                version = fwupdate.send(port, blob, m, progress=progress, out=out)
+            except (fwupdate.UpdateError, OSError) as e:
+                raise VaultError("update failed: %s. The device stays in update mode; the firmware it had "
+                                 "is kept if the file was refused before writing." % e)
+            self.devices.kick()
+            return "Firmware %s installed; the device restarted. Unlock it with your PIN." % version
         return job
 
     def _prep_export(self, body):

@@ -119,8 +119,9 @@ counter), not a finished signature check of the application. A final InkVault wo
    version than the one installed (no downgrade).
 3. It raises the HDPL, which hides itself and its key, and starts the application.
 
-Since 1.3.0 InkVault has steps 1 and 2 without the option bytes. A first stage at `0x0800 0000` (32 KB,
-`firmware/bootloader/`) checks the signed manifest and the image hash on the HASH and PKA engines at every start.
+Since 1.3.0 InkVault has steps 1 and 2 without the option bytes. A first stage at `0x0800 0000`
+(`firmware/bootloader/`: 24 KB of code and an 8 KB version-floor page) checks the signed manifest and the image
+hash on the HASH and PKA engines at every start.
 It is also the only USB update path, and it refuses unsigned, foreign and (in the release bootloader) older
 images ([firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md)).
 

@@ -8,7 +8,7 @@
 
 #include "boot_image.h"
 
-#define BOOT_VERSION  1u
+#define BOOT_VERSION  2u
 
 /* boot_flash.c: bank 1 from the manifest page on; the bootloader's own pages and bank 2 are refused. */
 bool bf_erase(uint32_t addr);
@@ -31,6 +31,10 @@ bool boot_is_dev(void);
 bool busb_start(void);
 void busb_poll(void);
 bool busb_configured(void);
+
+/* boot_floor.c: lowest version a release bootloader still takes (anti-rollback; 0 = none recorded) */
+uint32_t floor_get(void);
+bool floor_raise(uint32_t version);           /* records `version` when it is above the floor */
 bool busb_line_changed(void);                  /* since the last call: the host opened or closed the port */
 size_t busb_read(uint8_t *buf, size_t max);   /* bytes received so far (one packet at most) */
 void busb_write(const void *data, size_t len); /* waits until sent (or the port goes away) */

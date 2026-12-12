@@ -201,6 +201,82 @@ class ImportOpTests(unittest.TestCase):
         self.assertFalse(ops.start("import", {})[0])
 
 
+class FirmwareOpTests(unittest.TestCase):
+    """Desktop app: Settings -> Update firmware (ops "firmware") against a model of the bootloader."""
+
+    def _run(self, start_in_bootloader, blob_key=None):
+        import base64
+        import hashlib
+        from inkvault_agent.link import fwupdate
+        from inkvault_agent.tests import test_fwupdate as T
+        from inkvault_app.ops import Ops
+        fw_sign = T.fw_sign
+        img = T.image(3 * 8192)
+        blob = fw_sign.make_manifest(img, blob_key or fw_sign.dev_key(), "1.3.1") + img
+        boot = T.FakeBootloader([fw_sign.pub_of(fw_sign.dev_key())], installed="1.3.0")
+        state = {"boot": start_in_bootloader, "entered": 0, "gone": 0}
+
+        class Dev:
+            def enter_update(self, on_pending=None):
+                on_pending and on_pending()
+                state["entered"] += 1
+                state["boot"] = True
+
+        class Devices:
+            def use(self, kind, job):
+                return job(Dev())
+
+            def gone(self, why):
+                state["gone"] += 1
+
+            def kick(self):
+                pass
+
+        saved = (fwupdate.find_port, fwupdate.wait_port, fwupdate.Bootloader.__init__)
+        fwupdate.find_port = lambda: "/dev/fake" if state["boot"] and not boot.installed == "1.3.1" else None
+        fwupdate.wait_port = lambda timeout=20.0: fwupdate.find_port()
+
+        def init(bl, port, timeout=10.0):
+            bl.s = boot
+        fwupdate.Bootloader.__init__ = init
+        try:
+            ops = Ops(Bus(), Devices())
+            seen = []
+            ops.bus.publish = lambda kind, d: seen.append(d)
+            body = {"ivfw_b64": base64.b64encode(blob).decode()}
+            ok, msg = ops.start("firmware", body)
+            self.assertTrue(ok, msg)
+            self.assertNotIn("ivfw_b64", body)
+            self.assertTrue(wait(lambda: ops.current is None, 30))
+        finally:
+            fwupdate.find_port, fwupdate.wait_port, fwupdate.Bootloader.__init__ = saved
+        if boot.installed == "1.3.1":
+            self.assertEqual(hashlib.sha256(boot.data).digest(), hashlib.sha256(blob).digest())
+        return state, boot, seen
+
+    def test_update_through_the_running_firmware(self):
+        state, boot, seen = self._run(False)
+        self.assertEqual((state["entered"], state["gone"], boot.installed), (1, 1, "1.3.1"))
+        msgs = [d.get("message", "") for d in seen if isinstance(d, dict)]
+        self.assertTrue(any("installed" in m for m in msgs), msgs)
+
+    def test_device_already_in_update_mode(self):
+        state, boot, _ = self._run(True)
+        self.assertEqual((state["entered"], boot.installed), (0, "1.3.1"))
+
+    def test_untrusted_key_refused_before_writing(self):
+        state, boot, seen = self._run(True, blob_key=4242)
+        self.assertEqual((boot.installed, boot.writes), ("1.3.0", []))
+        self.assertTrue(any("does not trust" in d.get("message", "") for d in seen if isinstance(d, dict)))
+
+    def test_bad_input_refused_at_once(self):
+        from inkvault_app.ops import Ops
+        ops = Ops(Bus(), None)
+        self.assertFalse(ops.start("firmware", {})[0])
+        self.assertFalse(ops.start("firmware", {"ivfw_b64": "@@@"})[0])
+        self.assertFalse(ops.start("firmware", {"ivfw_b64": "AAAA" * 1000})[0])
+
+
 class MigrateOpTests(unittest.TestCase):
     """Import SSH keys from a directory; export a backup with the words (no device needed)."""
 

@@ -76,7 +76,7 @@ Files
 Release signing key: id $(python3 "$ROOT/firmware/tools/fw_sign.py" pubkey "$SIGN_KEY" | tail -1 | cut -d' ' -f3)
 (firmware/bootloader/keys/release.pub.pem in the repository).
 
-Flash bank 1: bootloader 0x08000000 (32 KB), manifest 0x08008000, application 0x0800A000. The vault lives in
+Flash bank 1: bootloader 0x08000000 (24 KB + version floor page 0x08006000), manifest 0x08008000, application 0x0800A000. The vault lives in
 flash bank 2 and is kept by every way of updating: a vault made with an earlier release opens unchanged.
 Make a backup first anyway (menu -> backup words).
 

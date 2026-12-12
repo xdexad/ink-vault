@@ -431,6 +431,20 @@
         <button type="button" class="btn" id="ds-read">Read from the device</button>
         <span class="small muted">a changed value is sent when you leave the field</span>
       </div>
+      <h3 class="minor">Firmware</h3>
+      <p class="small muted">Running <span class="mono" id="fw-version">—</span>. An update file (<span class="mono">.ivfw</span>)
+        from a release: the device asks for a hold of B4, restarts into its bootloader, which checks the signature
+        before it erases anything. The vault stays. A device waiting in update mode (B1 + B4 at power-up) is
+        written directly.</p>
+      <div class="confirm" id="fw-confirm" hidden>
+        <span class="confirm-icon" aria-hidden="true"></span>
+        <div><b>Confirm on the device…</b><span>UPDATE FIRMWARE? hold B4 (B1 cancels)</span></div>
+      </div>
+      <p class="note" id="fw-note" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn" id="fw-update">Update firmware…</button>
+        <input type="file" id="fw-file" accept=".ivfw" hidden>
+      </div>
     </article>
     </div>
     <div class="col">

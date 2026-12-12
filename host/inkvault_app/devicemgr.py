@@ -307,6 +307,10 @@ class DeviceManager:
         self.bus.publish("log", {"msg": "encrypted link resumed (paired computer)"})
         return self.dev.info()
 
+    def gone(self, why):
+        """Called from inside use(): the device left on purpose (restart into its bootloader); reconnect later."""
+        self._drop(why)
+
     def _drop(self, why):
         self._close()
         self.error = why
