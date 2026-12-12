@@ -8,7 +8,7 @@ APP="$HERE/../../inkvault_cmake/app"
 OUT="${TMPDIR:-/tmp}/inkvault_host_tests"
 mkdir -p "$OUT"
 gcc -std=c11 -Wall -Wextra -Werror -Wno-deprecated-declarations -g -O1 -fsanitize=address,undefined \
-  -fno-sanitize-recover=undefined -I"$APP/ccid" -I"$HERE" -I"$APP/vault" \
+  -fno-sanitize-recover=undefined -I"$HERE/stub_kc" -I"$APP/ccid" -I"$HERE" -I"$APP/vault" \
   "$HERE/test_ccid.c" "$HERE/ccid_fake_port.c" "$APP/ccid/ccid.c" "$APP/ccid/piv.c" "$APP/ccid/piv_der.c" "$APP/ccid/piv_scan.c" \
   -lcrypto -o "$OUT/test_ccid"
 "$OUT/test_ccid"

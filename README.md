@@ -243,6 +243,10 @@ old and fills sites with one hotkey; it never sees a stored password.
 - The computer never receives a stored password, 2FA seed or card number: no link command returns one.
 - The device decides where a secret may be typed, and nothing is typed without a button press on the
   device.
+- **Approvals only by a real finger.** The privileged kernel watches the confirm button itself and locks its
+  pins' configuration, so even a bug in the USB code cannot press it: deleting or changing an entry, pairing a
+  computer, moving the clock, restoring a backup or starting a firmware update goes through only after you
+  hold the button on that request's screen.
 - Secrets are wiped from the screen and memory when the vault locks; a firmware crash erases all RAM in
   hardware before the chip restarts. The memory protection unit keeps code read-only and RAM
   non-executable, the USB stack, link protocol and user interface run unprivileged and reach the vault

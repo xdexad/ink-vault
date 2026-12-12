@@ -442,7 +442,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
-| update | `over USB` | UPDATE (B4) puts the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
+| update | `over USB` | hold UPDATE (B4) to put the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
 
 The desktop app can change some settings too; every such change asks "CHANGE SETTING?" on the device. The
 computer may switch **usb lock** on, never off.
@@ -568,8 +568,8 @@ Characters a US keyboard cannot type are not typed.
 
 No programmer is needed: the device takes new firmware over its own USB.
 
-1. Settings → **update** → UPDATE (B4). The device asks for the PIN, checked exactly like an unlock (a wrong one
-   costs an attempt). B3 + B4 cancels and goes back to the settings.
+1. Settings → **update** → hold UPDATE (B4); a click does nothing. The device asks for the PIN, checked exactly
+   like an unlock (a wrong one costs an attempt). B3 + B4 cancels and goes back to the settings.
 2. With the right PIN the vault locks, and the screen says **UPDATE MODE**, with the current version and the
    device fingerprint. After the screen refresh (about 20 s) the chip restarts into ST's USB bootloader: the
    computer now sees a "STM Device in DFU Mode" (`0483:df11`) instead of InkVault. The e-paper keeps the

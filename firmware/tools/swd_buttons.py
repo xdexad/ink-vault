@@ -3,9 +3,10 @@
 
 The UART commands `press` / `long` / `ui grid` exist only in development builds. This tool does the
 same through the ST-LINK debug port, so it also drives the demo build (DEMO=1): it writes the
-button driver's emulation mask (`virt_mask`, OR-ed with the real pins by buttons_poll()) and reads
-the Grid PIN layout (`p.grid` in ui_pin.c) from RAM while the firmware runs. Nothing but that one
-RAM byte is ever written: no flash, no option bytes. Addresses come from the ELF of the running build
+button driver's emulation mask (`virt_mask`, OR-ed with the real pins by buttons_poll()) and the
+kernel's copy (`kconfirm_dbg_mask`: the kernel watches B4 itself for approvals, app/kconfirm.h), and
+reads the Grid PIN layout (`p.grid` in ui_pin.c) from RAM while the firmware runs. Nothing but those
+two RAM bytes is ever written: no flash, no option bytes. Addresses come from the ELF of the running build
 (gdb-multiarch), memory access from ST's OpenOCD (firmware/tools/openocd/nucleo-c5a3.cfg).
 
   swd_buttons.py --elf <build>/inkvault.elf press 4          click B4
@@ -48,7 +49,13 @@ def symbols(elf):
     vals = [int(ln.split("=", 1)[1], 16) for ln in out.splitlines() if ln.startswith("$")]
     if len(vals) != len(EXPR):
         raise SystemExit("symbols not found in %s (is it the ELF of the running build?)\n%s" % (elf, out))
-    return dict(zip(EXPR, vals))
+    sym = dict(zip(EXPR, vals))
+    # The kernel's copy of the emulated buttons (firmware with kernel-side approvals; older builds lack it).
+    out = subprocess.run(["gdb-multiarch", "-batch", "-nx", "-ex", "print/x &kconfirm_dbg_mask", elf],
+                         capture_output=True, text=True, timeout=60).stdout
+    k = [int(ln.split("=", 1)[1], 16) for ln in out.splitlines() if ln.startswith("$")]
+    sym["kvirt"] = k[0] if k else None
+    return sym
 
 
 class Ocd:
@@ -98,12 +105,18 @@ class Ocd:
         self.p.wait(timeout=10)
 
 
+def press_mask(ocd, sym, mask):
+    ocd.write8(sym["virt"], mask)
+    if sym.get("kvirt") is not None:
+        ocd.write8(sym["kvirt"], mask)
+
+
 def hold(ocd, sym, button, ms):
-    ocd.write8(sym["virt"], 1 << (button - 1))
+    press_mask(ocd, sym, 1 << (button - 1))
     try:
         time.sleep(ms / 1000.0)
     finally:
-        ocd.write8(sym["virt"], 0)
+        press_mask(ocd, sym, 0)
 
 
 def enter_pin(ocd, sym, pin, gap):

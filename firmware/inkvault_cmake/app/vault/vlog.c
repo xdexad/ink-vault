@@ -6,6 +6,8 @@
 #include "crc32.h"
 #include "crypto.h"
 #include "nvm.h"
+#include "kconfirm.h"
+#include "kernel.h"
 #include "vault.h"
 
 #define FIRST_PAGE    2u
@@ -352,6 +354,8 @@ vlog_result_t vlog_put(uint16_t id, uint8_t type, const void *data, uint16_t len
 vlog_result_t vlog_delete(uint16_t id)
 {
   if (id >= VLOG_ID_ENTRY_END) return VLOG_ERR_NOT_FOUND;
+  /* the application deletes only after the owner held B4 for this entry (kconfirm.h) */
+  if (kernel_serving((const void *)vlog_delete) && !kconfirm_take(KC_OP_DELETE, id)) return VLOG_ERR_LOCKED;
   return delete_any(id);
 }
 

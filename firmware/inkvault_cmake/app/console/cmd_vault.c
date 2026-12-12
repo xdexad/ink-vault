@@ -1,6 +1,7 @@
 /* Console commands of development builds: flash test, vault, entries, audit, TOTP,
  * password generator, backup words and identity profiles. Never in the demo build. */
 #include "cycles.h"
+#include "kconfirm.h"
 #include "cmds.h"
 
 #include <stdio.h>
@@ -278,6 +279,7 @@ static void entry_stress(uint32_t n)
     (void)crypto_random(data, len);
     uint32_t k = r8 % 3u;
     entry_field_desc_t f = { FIELD_NOTES, len, data };
+    kconfirm_grant_dev(KC_OP_CHANGE, ids[k]);          /* the console is the owner here (development build) */
     vlog_result_t r = entry_write(&ids[k], ENTRY_NOTE, &f, 1);
     uint16_t got = 0;
     if (r == VLOG_OK) r = entry_field(ids[k], FIELD_NOTES, back, sizeof(back), &got);
@@ -448,6 +450,7 @@ void cmd_entry(int argc, char **argv)
       fd.len = 4;
       fd.data = b;
     }
+    kconfirm_grant_dev(KC_OP_CHANGE, id);
     r = entry_update(&id, 0, &fd, 1);
     console_printf("entry exp: %s\n", vlog_result_name(r));
     ui_refresh_entries();
@@ -464,6 +467,7 @@ void cmd_entry(int argc, char **argv)
     console_printf("entry pin: %s\n", vlog_result_name(r));
     ui_refresh_entries();
   } else if (strcmp(sub, "del") == 0 && argc > 2) {
+    kconfirm_grant_dev(KC_OP_DELETE, (uint16_t)atoi(argv[2]));
     r = vlog_delete((uint16_t)atoi(argv[2]));
     console_printf("entry del: %s\n", vlog_result_name(r));
   } else if (strcmp(sub, "gc") == 0) {

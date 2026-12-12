@@ -230,9 +230,13 @@ secret, because no link command returns one (§6.1). The device reports its opti
   kernel RAM, the pairing keys or the flash. Tested on the board (`mpu test
   kernelram|secret|flashreg|badptr|badrange|nullwrite` in development builds, the full board e2e suite on
   this build). **[done]** What the split does not change: while the vault is unlocked the application
-  reads entries, because it shows, types and sends them; the trusted path (screen and buttons, the
-  owner's approvals) is application code; and the application decides when to ask for USB
-  firmware-update mode. It can also still stop the device (the millisecond tick, the watchdogs and the
+  reads entries, because it shows, types and sends them; and the approval screens are drawn by
+  application code. The approvals themselves are not: the kernel watches B4 itself (its pin
+  configuration locked until reset) and lets a lasting change through only after a hold that started
+  on that change's screen: USB firmware-update mode, a large clock change, a new paired computer,
+  deleting or changing an entry, a restore, smart-card operations (`docs/HARDENING.md`, section 10;
+  `kc test` on the board). **[done]** A broken application could still show one request and arm
+  another. It can also still stop the device (the millisecond tick, the watchdogs and the
   console UART are application-reachable), which costs availability, not secrets. Kernel console output
   uses the C library's formatter, whose state pointer lives in application RAM.
 - **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),

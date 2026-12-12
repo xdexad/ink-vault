@@ -1,5 +1,6 @@
 /* Companion link protocol, see link.h. */
 #include "link.h"
+#include "kconfirm.h"
 #include "power.h"
 
 #include <string.h>
@@ -182,7 +183,7 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
       if (plen != 4u) return LINK_ERR_LENGTH;
       if (get32(p) < 946684800uL || get32(p) > 4102444799uL) return LINK_ERR_VALUE;
       if (!link_vault_time_check(get32(p), &st)) return st;
-      return rtc_clock_set_unix(get32(p)) ? LINK_OK : LINK_ERR_VALUE;
+      return rtc_clock_set_app(get32(p)) ? LINK_OK : LINK_ERR_DENIED;   /* the kernel applies the same rule */
     case LINK_CMD_ENTER_DFU:
 #if INKVAULT_DFU_ENTRY
       /* The owner confirms "UPDATE FIRMWARE?" on the device (hold B4), then the

@@ -14,6 +14,7 @@
  * The fill ends with FILL_END, a new FILL_BEGIN, lock, USB reset, B1 (STOP) or
  * 60 s without a FILL_FIELD. Nothing is typed later on its own. */
 #include "link_fill.h"
+#include "kconfirm.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -485,7 +486,7 @@ static void end_fill(const char *why)
   ui_link_fill_done(why, f.done, f.vidx, typed, f.vidx >= 0 ? f.vchars : 0u);
   wipe_state();
 #if INKVAULT_NEW_PASSWORD
-  if (np.active) (void)ui_link_newpw(np.domain, np.title);
+  if (np.active && ui_link_newpw(np.domain, np.title)) kconfirm_arm(KC_OP_CHANGE, np.entry);   /* save = hold B4 */
 #endif
 }
 

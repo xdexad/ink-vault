@@ -1,6 +1,7 @@
 /* Button sampling, debounce, console emulation and gesture recogniser.
  * See buttons.h for the event semantics. */
 #include "buttons.h"
+#include "kconfirm.h"
 
 #include "main.h"
 
@@ -239,6 +240,13 @@ void buttons_poll(void)
   }
 
   run_script(now);
+#if INKVAULT_DEV_COMMANDS
+  static uint8_t told;                         /* the kernel counts emulated presses too (kconfirm.h) */
+  if (virt_mask != told) {
+    told = virt_mask;
+    kconfirm_virtual(virt_mask);
+  }
+#endif
 
   for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
     bool virt = (virt_mask & (1u << i)) != 0u;

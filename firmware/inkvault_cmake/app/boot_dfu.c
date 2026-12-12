@@ -2,6 +2,8 @@
 #include "boot_dfu.h"
 #include "console.h"
 #include "fault.h"
+#include "kconfirm.h"
+#include "kernel.h"
 
 #include "main.h"
 #include "usb.h"
@@ -40,6 +42,10 @@ void boot_enter_dfu(void)
 {
 #if INKVAULT_DFU_ENTRY
   if (!boot_dfu_possible()) {
+    return;
+  }
+  /* from the application: only after the owner held B4 (kconfirm.h) */
+  if (kernel_serving((const void *)boot_enter_dfu) && !kconfirm_take(KC_OP_DFU, 0u)) {
     return;
   }
   console_flush();

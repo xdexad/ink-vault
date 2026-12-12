@@ -18,6 +18,7 @@
  *   on the device; the host then sends the records twice (RESTORE_WRITE pass
  *   0 checks everything, pass 1 replaces the entries). See app/backup. */
 #include "link_vault.h"
+#include "kconfirm.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -125,6 +126,7 @@ static uint8_t field_flags(uint32_t tags)
 
 static void finish(uint8_t status, uint16_t id)
 {
+  if (status != LINK_OK) kconfirm_cancel();          /* refused or failed: no hold for it stays armed */
   crypto_wipe(s.req, sizeof(s.req));
   s.req_len = 0;
   s.status = status;
@@ -146,6 +148,17 @@ static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, 
 {
   if (s.state == ST_WAITING) return LINK_ERR_BUSY;
   if (!ui_link_ask(head, lines)) return LINK_ERR_BUSY;
+  /* The kernel watches B4 itself and lets only this operation through after the hold (kconfirm.h). */
+  uint32_t arg = len >= 2u ? (uint32_t)get16(p) : 0u;
+  switch (op) {
+    case OP_PUT:     kconfirm_arm(KC_OP_CHANGE, arg); break;
+    case OP_DELETE:  kconfirm_arm(KC_OP_DELETE, arg); break;
+    case OP_TIME:    kconfirm_arm(KC_OP_TIME, (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+                                              (uint32_t)p[3] << 24); break;
+    case OP_RESTORE: kconfirm_arm(KC_OP_RESTORE, 0u); break;
+    case OP_DFU:     kconfirm_arm(KC_OP_DFU, 0u); break;
+    default:         break;
+  }
   s.op = op;
   memcpy(s.req, p, len);
   s.req_len = len;
@@ -1145,6 +1158,7 @@ uint8_t link_vault_pair_ask(const char *sas)
   s.pair_go = false;                                     /* never an approval from an earlier screen */
   if (s.state == ST_WAITING) return LINK_ERR_BUSY;
   if (!ui_link_pair(sas)) return LINK_ERR_BUSY;          /* "pair" screen: the SAS in big digits */
+  kconfirm_arm(KC_OP_PAIR, 0u);
   s.op = OP_PAIR;
   s.req_len = 0;
   s.t0 = HAL_GetTick();

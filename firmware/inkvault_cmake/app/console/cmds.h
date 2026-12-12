@@ -9,6 +9,7 @@ void print_time(void);
 void cmd_time(int argc, char **argv);
 void cmd_selftest(int argc, char **argv);
 void cmd_mpu(int argc, char **argv);
+void cmd_kc(int argc, char **argv);
 void cmd_pvd(int argc, char **argv);
 void cmd_tamp(int argc, char **argv);
 void cmd_fp(int argc, char **argv);

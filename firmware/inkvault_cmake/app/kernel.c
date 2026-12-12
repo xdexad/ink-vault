@@ -37,6 +37,7 @@
 #include "devfp.h"
 #include "ecc_p256.h"
 #include "entries.h"
+#include "kconfirm.h"
 #include "link_pairs.h"
 #include "link_secure.h"
 #include "nvm.h"
@@ -480,6 +481,7 @@ void kernel_init(void)
   /* No lazy floating-point stacking: an exception saves the FP state at once, so a
    * kernel call can always give the application its own registers back. */
   FPU->FPCCR &= ~FPU_FPCCR_LSPEN_Msk;
+  kconfirm_init();   /* lock the button pins' configuration: only real presses confirm (kconfirm.h) */
 }
 
 /* Drop to unprivileged Thread mode on PSP and call loop: no register value of the

@@ -56,6 +56,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/mpu.c
   app/sandbox.c
   app/kernel.c
+  app/kconfirm.c
   app/pvd.c
   app/tamp.c
   app/console/cmd_device.c

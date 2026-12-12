@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "boot_dfu.h"
+#include "kconfirm.h"
 #include "rtc_clock.h"
 #include "ui.h"
 #include "ui_internal.h"
@@ -109,7 +110,7 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_THEME]    = { "light: black on", "white; dark: white", "on black" },
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
-    [ROW_UPDATE]   = { "new firmware over", "USB: asks the PIN,", "then locks, waits" },
+    [ROW_UPDATE]   = { "hold UPDATE (B4),", "then the PIN; locks", "and waits for USB" },
   };
   for (int i = 0; i < 3; i++) l[i] = help[row][i];
 }
@@ -166,6 +167,11 @@ void ui_settings_render(bool full)
   } else if (st.sel == ROW_UPDATE) {
     k[4].label = "UPDATE";
   }
+  /* Update mode needs a B4 hold the kernel sees itself (kconfirm.h): armed while this row is shown. */
+  uint32_t ks = kconfirm_status();
+  bool dfu_armed = (ks & 1u) != 0u && ((ks >> 8) & 0xFFu) == (uint32_t)KC_OP_DFU;
+  if (st.sel == ROW_UPDATE && row_changeable(ROW_UPDATE) && !dfu_armed) kconfirm_arm(KC_OP_DFU, 0u);
+  if (st.sel != ROW_UPDATE && dfu_armed && (ks & 2u) == 0u) kconfirm_cancel();
   ui_softkeys(k);
 }
 
@@ -232,16 +238,23 @@ void ui_settings_event(const button_evt_t *e)
       ui_about_open(UI_SETTINGS);
       return;
     } else if (st.sel == ROW_UPDATE) {
-      st.save_failed = !ui_settings_commit(true);   /* nothing pending across the PIN flow */
-      ui_pin_start(PIN_UPDATE, UI_SETTINGS);
-      return;
+      return;                                       /* a click does nothing: the hint says "hold UPDATE" */
     } else {
       change(st.sel);
     }
     ui_redraw();
   }
+  if (e->type == BTN_EVT_LONG && e->button == 4 && st.sel == ROW_UPDATE && row_changeable(ROW_UPDATE)) {
+    if ((kconfirm_status() & 2u) == 0u) {                          /* the kernel did not see it (armed too long ago): again */
+      ui_message("update", "hold not seen:", "hold UPDATE (B4)", "once more", UI_SETTINGS, 2000u);
+      return;
+    }
+    st.save_failed = !ui_settings_commit(true);   /* nothing pending across the PIN flow */
+    ui_pin_start(PIN_UPDATE, UI_SETTINGS);          /* the kernel saw the hold: update mode after the PIN */
+    return;
+  }
   if (shortp && e->button == 3) {
-    st.save_failed = !ui_settings_commit(true);
+    if (st.sel == ROW_UPDATE) kconfirm_cancel();
     if (st.save_failed) ui_redraw(); else ui_go(UI_MENU, false);
   }
 }

@@ -27,6 +27,8 @@
 #include "crypto.h"
 #include "ecc_p256.h"
 #include "link.h"
+#include "kconfirm.h"
+#include "kernel.h"
 #include "link_pairs.h"
 #include "main.h"
 #include "rtc_clock.h"
@@ -279,6 +281,10 @@ void link_secure_poll(bool host, uint8_t owner)
     return;
   }
   if (x.st == S_ASK) {
+    /* the application's "yes" counts only after the owner held B4 on the pairing screen (kconfirm.h) */
+    if (owner == LINK_PAIR_YES && kernel_serving((const void *)link_secure_poll) && !kconfirm_take(KC_OP_PAIR, 0u)) {
+      owner = LINK_PAIR_WAIT;
+    }
     if (owner == LINK_PAIR_YES) {
       uint32_t now = 0;
       if (!rtc_clock_get_unix(&now, NULL)) now = 0;

@@ -3,6 +3,8 @@
 
 #include <string.h>
 
+#include "kconfirm.h"
+#include "kernel.h"
 #include "piv_der.h"
 #include "piv_port.h"
 #include "piv_scan.h"
@@ -464,6 +466,8 @@ void piv_resume(bool allowed, uint8_t *rsp, uint16_t *rsp_len)
 {
   piv_op_t op = p.op;
   p.op = PIV_OP_NONE;
+  /* the application's "allowed" counts only after the owner held B4 on its screen (kconfirm.h) */
+  if (allowed && kernel_serving((const void *)piv_resume) && !kconfirm_take(KC_OP_PIV, 0u)) allowed = false;
   if (op == PIV_OP_NONE) {
     sw(SW_COND_NOT_SAT, rsp, rsp_len);
     return;
@@ -573,6 +577,7 @@ piv_status_t piv_apdu(const uint8_t *cmd, uint16_t len, uint8_t *rsp, uint16_t *
 
 bool piv_generate_now(void)
 {
+  if (kernel_serving((const void *)piv_generate_now) && !kconfirm_take(KC_OP_PIV, 0u)) return false;
   p.loaded = false;
   return generate();
 }
@@ -596,6 +601,7 @@ uint8_t piv_pin_tries(void)
 
 bool piv_pin_reset(void)
 {
+  if (kernel_serving((const void *)piv_pin_reset) && !kconfirm_take(KC_OP_PIV, 0u)) return false;
   if (!load()) return false;
   static const uint8_t def[PIV_PIN_LEN] = { '1', '2', '3', '4', '5', '6', 0xFF, 0xFF };
   memcpy(p.slot.pin, def, sizeof(def));

@@ -2,6 +2,7 @@
  * Record plaintext: repeated [tag u8][len u16 LE][value]. */
 #include "entries.h"
 #include "kernel.h"
+#include "kconfirm.h"
 
 #include <string.h>
 
@@ -33,9 +34,23 @@ static const entry_field_desc_t *given(const entry_field_desc_t *fields, uint32_
   return NULL;
 }
 
+/* The application changes a stored entry only after the owner held B4 for exactly that entry
+ * (kconfirm.h); pinning it or staging a new password (FIELD_PW_NEW, not used until confirmed) does
+ * not need it, and neither does a new entry. */
+static bool change_allowed(const void *fn, uint16_t id, const entry_field_desc_t *f, uint32_t n)
+{
+  if (id == 0u || !kernel_serving(fn)) return true;
+  bool harmless = true;
+  for (uint32_t k = 0; k < n; k++) {
+    if (f[k].tag != FIELD_PINNED && f[k].tag != FIELD_PW_NEW) harmless = false;
+  }
+  return harmless || kconfirm_take(KC_OP_CHANGE, id);
+}
+
 vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count)
 {
   uint32_t n = 0;
+  if (!change_allowed((const void *)entry_write, *id, fields, count)) return VLOG_ERR_LOCKED;
   const entry_field_desc_t *pw = given(fields, count, FIELD_PASSWORD);
   uint8_t when[4];
   bool stamp = pw && pw->len && !given(fields, count, FIELD_CHANGED) && stamp_now(when);
@@ -92,6 +107,7 @@ vlog_result_t entry_update(uint16_t *id, uint8_t type, const entry_field_desc_t 
   const entry_field_desc_t *pw = given(fields, count, FIELD_PASSWORD);
   bool new_pw = pw && pw->len && !given(fields, count, FIELD_CHANGED);   /* stamp unless it differs not */
   bool pw_gone = pw && pw->len == 0u;                       /* the password removed: its date goes too */
+  if (!change_allowed((const void *)entry_update, *id, fields, count)) return VLOG_ERR_LOCKED;
   if (*id != 0u) {
     r = vlog_get(*id, &old_type, plain, sizeof(plain), &old);
     if (r != VLOG_OK) {

@@ -5,6 +5,8 @@
 
 #include "crypto.h"
 #include "entries.h"
+#include "kconfirm.h"
+#include "kernel.h"
 #include "main.h"
 #include "pwgen.h"
 #include "vault.h"
@@ -442,6 +444,7 @@ bool backup_restore_has_key(void) { return rs.active && rs.key_ok; }
 backup_result_t backup_restore_begin(const uint8_t *hdr, uint16_t len, backup_info_t *info)
 {
   backup_abort();
+  kconfirm_restore_reset();                              /* this restore needs its own hold */
   if (vault_key() == NULL) return BACKUP_ERR_LOCKED;
   if (len != BACKUP_HDR_LEN || memcmp(hdr, HDR_MAGIC, 4) != 0 || hdr[4] != HDR_VERSION || hdr[5] != KDF_PBKDF2) {
     return BACKUP_ERR_FORMAT;
@@ -568,6 +571,8 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
   *done = false;
   *count = rs.count;
   if (!rs.active || !rs.key_ok || pass > 1u) return BACKUP_ERR_STATE;
+  /* records from the application only after the owner held B4 on "RESTORE ALL?" (kconfirm.h) */
+  if (kernel_serving((const void *)backup_restore_record) && !kconfirm_restore_ok()) return BACKUP_ERR_STATE;
   if (vault_key() == NULL) {
     backup_abort();
     return BACKUP_ERR_LOCKED;

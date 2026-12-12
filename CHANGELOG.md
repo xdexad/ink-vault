@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **Approvals the kernel sees itself.** The privileged kernel watches B4 on its own (SysTick, 1 kHz) and locks the
+  configuration of the button pins until the next reset (GPIO lock register, nothing persistent). An approval
+  screen arms the kernel with its operation and value; only a B4 hold that starts after that lets exactly this
+  operation through, once. Without it the kernel refuses an application call to: enter the USB update mode,
+  change the clock by more than 300 s in total, store a newly paired computer, delete or change a stored entry,
+  write the records of a restore, sign or replace the smart-card key, or reset its PIN. A bug in the USB stack or
+  the link code can no longer approve anything by itself (`docs/HARDENING.md`, section 10).
+- The clock rule of `SET_TIME` (small corrections free up to 300 s in total, larger ones only as confirmed) is
+  enforced by the kernel as well; the console's `time set` stays in development builds only.
+
+### Changed
+
+- Settings → **update**: hold UPDATE (B4) instead of a click.
+
+### Tests
+
+- `firmware/tests/host/test_kconfirm.c`: the kernel's confirmation logic on the PC (hold length, a hold from
+  before the screen, wrong operation or value, expiry, tampered pin configuration, the clock rule).
+- Console `kc` / `kc test` and `host/e2e/hw_checks.py kconfirm`: on the board, every gated call from the
+  application without a hold is refused and the button pins cannot be reconfigured.
+- `firmware/tools/check_kapi.py` checks only the objects of the last link.
+
 ## 1.2.0 — 2026-12-12
 
 Firmware and desktop app 1.2.0. A vault made with 1.1 (or any earlier 0.x with the same vault format) opens

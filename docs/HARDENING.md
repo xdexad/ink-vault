@@ -242,11 +242,35 @@ calls the kernel through the numbered list in `app/kapi.h`; the kernel checks ev
 TT instruction and the entry ids, and a failed check ends in the crash wipe. `firmware/tools/check_kapi.py`
 runs after every build and fails it if application code uses a kernel symbol outside that list.
 
+**Approvals the kernel sees itself** (`app/kconfirm.c`). The approval screens are drawn by the application, but
+the kernel no longer takes the application's word that the owner agreed. It samples B4 from the SysTick interrupt
+(1 kHz) and, at start-up, locks the configuration of the four button inputs and their drive pins with the GPIO
+lock register (LCKR: until the next reset, nothing persistent), so unprivileged code cannot turn a pin into a
+fake press; the drive pin's level is checked on every sample. When the application shows an approval screen it
+arms the kernel with the operation and the value it binds to (the entry id, the clock value shown). A B4 hold of
+0.5 s that starts after arming grants exactly that operation, once, for three minutes. These kernel functions
+refuse an application call without that grant:
+
+| Kernel function | Operation |
+|---|---|
+| `boot_enter_dfu` | USB update mode (settings → hold UPDATE, or UPDATE FIRMWARE? from the computer) |
+| `rtc_clock_set_app` | a clock change beyond 300 s in total since start-up or the last confirmed change; only the value shown on SET CLOCK? (plus the time since, 2 s slack) |
+| `link_secure_poll` | storing a newly paired computer |
+| `vlog_delete` | deleting an entry (that entry) |
+| `entry_write`, `entry_update` | changing an existing entry (that entry); new entries, pinning and staging a new password are free |
+| `backup_restore_record` | the records of a restore after RESTORE ALL? |
+| `piv_resume`, `piv_generate_now`, `piv_pin_reset` | smart-card signature, new key, PIN reset |
+
+`kc test` (development console) runs these calls from the application without a hold and checks that each is
+refused, and that the button pins cannot be reconfigured; `host/e2e/hw_checks.py kconfirm` runs it on the board,
+`firmware/tests/host/test_kconfirm.c` tests the logic on the PC. The development console's emulated buttons and
+a debugger (`firmware/tools/swd_buttons.py`) count as presses: both already control the device.
+
 What is left for a final device:
 
-- the trusted path is application code: a bug in the USB or link code can no longer read the vault key, but it
-  could draw a false screen or take an approval without a button press. Moving the approval screens and the
-  button handling into the kernel would close this;
+- the screen text is still application code: a bug in the USB or link code can no longer read the vault key or
+  take an approval without a button press, but it could show one request and arm another. Drawing the approval
+  screens in the kernel would close this;
 - while the vault is unlocked the application reads entries by design (it shows, types and sends them);
 - the application decides when to ask for USB firmware-update mode (section 5 removes that mode or signs it).
 

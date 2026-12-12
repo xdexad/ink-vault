@@ -65,3 +65,8 @@ awk '/^bool link_vault_time_check\(/{f=1} f{print} f&&/^}/{exit}' "$APP/link/lin
 gcc -std=c11 -Wall -Wextra -Werror -I"$OUT" -I"$APP/link" -I"$APP" -I"$APP/vault" \
   "$HERE/test_time_budget.c" -o "$OUT/test_time_budget"
 "$OUT/test_time_budget"
+# The kernel's own confirmation (kconfirm.c, copied so that its includes come from stub_kconfirm)
+cp "$APP/kconfirm.c" "$OUT/kconfirm_copy.c"
+gcc -std=c11 -Wall -Wextra -Werror -I"$HERE/stub_kconfirm" -I"$APP" \
+  "$HERE/test_kconfirm.c" "$OUT/kconfirm_copy.c" -o "$OUT/test_kconfirm"
+"$OUT/test_kconfirm"

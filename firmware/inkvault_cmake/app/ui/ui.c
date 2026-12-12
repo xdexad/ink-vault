@@ -983,9 +983,11 @@ void ui_tick(void)
     enter_standby();
   }
   if (u.screen == UI_UPDATE && !u.update_hold && !display_busy() && (now - u.entered_ms) > 500u) {
-    boot_enter_dfu();                        /* returns only when the option bytes or the build do not allow it */
+    bool possible = boot_dfu_possible();
+    boot_enter_dfu();                        /* returns when the build does not allow it or no hold was seen */
     console_puts("[ui] firmware update: USB DFU entry not possible\n");
-    ui_message("update", "USB update mode", "is not possible", "in this build", home(), 4000u);
+    if (possible) ui_message("update", "not started:", "hold UPDATE (B4)", "in the settings", home(), 4000u);
+    else ui_message("update", "USB update mode", "is not possible", "in this build", home(), 4000u);
   }
 
   if (u.screen == UI_BOOT && (now - u.entered_ms) > BOOT_SHOW_MS && !display_busy()) {

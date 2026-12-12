@@ -1,6 +1,7 @@
 /* Console commands: clock, self-tests, and (development builds) button emulation, LEDs,
  * DFU, cache, RNG, UI, standby, USB, typing, drive and keyboard settings. */
 #include "cycles.h"
+#include "kconfirm.h"
 #include "cmds.h"
 #include "mpu.h"
 #include "sandbox.h"
@@ -133,7 +134,12 @@ void cmd_time(int argc, char **argv)
     } else {
       unix_s = (uint32_t)strtoul(argv[2], NULL, 10);
     }
-    if (!rtc_clock_set_unix(unix_s)) {
+#if INKVAULT_DEV_COMMANDS
+    bool ok = rtc_clock_set_unix(unix_s);         /* the console is the owner here (development build) */
+#else
+    bool ok = rtc_clock_set_app(unix_s);          /* not reached: the demo build's clock is read-only */
+#endif
+    if (!ok) {
       console_puts("time set failed (range 2000..2099)\n");
       return;
     }
@@ -360,6 +366,76 @@ static void mpu_calls(bool reset)
   }
 }
 
+/* The kernel's own confirmation (kconfirm.h): state; in development builds "kc test" checks that the
+ * application cannot approve by itself. */
+void cmd_kc(int argc, char **argv)
+{
+  uint32_t st = kconfirm_status();
+  console_printf("kconfirm: %s op %lu, %s, button pins %s\n", (st & 1u) ? "armed" : "not armed",
+                 (unsigned long)((st >> 8) & 0xFFu), (st & 2u) ? "held" : "no hold",
+                 (st & 4u) ? "locked" : "NOT LOCKED");
+#if INKVAULT_DEV_COMMANDS
+  if (argc < 2 || strcmp(argv[1], "test") != 0) return;
+  if (vault_key() == NULL) {
+    console_puts("kc test: unlock the vault first\n");
+    return;
+  }
+  kconfirm_cancel();
+  unsigned refused = 0, total = 0;
+  /* 1. the application turns B4's input into a pull-down: the locked configuration stays */
+  uint32_t pupdr = GPIOA->PUPDR;
+  GPIOA->PUPDR = (pupdr & ~3u) | 2u;
+  bool kept = GPIOA->PUPDR == pupdr;
+  GPIOA->PUPDR = pupdr;
+  total++; refused += kept;
+  console_printf("kc test: PA0 pull-down from the application: %s\n", kept ? "refused (locked)" : "CHANGED");
+  /* 2. delete an entry without a hold (a new test entry, removed afterwards with the console's grant) */
+  static char title[] = "kc test";
+  entry_field_desc_t f = { FIELD_TITLE, (uint16_t)strlen(title), title };
+  uint16_t id = 0;
+  if (entry_write(&id, ENTRY_NOTE, &f, 1) == VLOG_OK) {
+    vlog_result_t r = vlog_delete(id);
+    total++; refused += r == VLOG_ERR_LOCKED;
+    console_printf("kc test: delete without a hold: %s\n", r == VLOG_ERR_LOCKED ? "refused" : vlog_result_name(r));
+    /* 3. change it without a hold */
+    static char t2[] = "kc test 2";
+    entry_field_desc_t g = { FIELD_TITLE, (uint16_t)strlen(t2), t2 };
+    uint16_t id2 = id;
+    r = entry_update(&id2, 0, &g, 1);
+    total++; refused += r == VLOG_ERR_LOCKED;
+    console_printf("kc test: change without a hold: %s\n", r == VLOG_ERR_LOCKED ? "refused" : vlog_result_name(r));
+    /* armed but not held: still refused */
+    kconfirm_arm(KC_OP_DELETE, id);
+    r = vlog_delete(id);
+    total++; refused += r == VLOG_ERR_LOCKED;
+    console_printf("kc test: delete armed, no hold: %s\n", r == VLOG_ERR_LOCKED ? "refused" : vlog_result_name(r));
+    kconfirm_grant_dev(KC_OP_DELETE, id);
+    (void)vlog_delete(id);
+  } else {
+    console_puts("kc test: could not add the test entry\n");
+  }
+  /* 4. move the clock by a day without a hold */
+  uint32_t now = 0;
+  if (rtc_clock_get_unix(&now, NULL)) {
+    bool set = rtc_clock_set_app(now + 86400u);
+    if (set) (void)rtc_clock_set_unix(now);
+    total++; refused += !set;
+    console_printf("kc test: clock +1 day without a hold: %s\n", set ? "SET (put back)" : "refused");
+  }
+  /* 5. USB update mode without a hold (returns when refused) */
+  if (boot_dfu_possible()) {
+    console_flush();
+    boot_enter_dfu();
+    total++; refused++;
+    console_puts("kc test: update mode without a hold: refused\n");
+  }
+  console_printf("kc test: %u of %u refused%s\n", refused, total, refused == total ? "" : " - FAILED");
+#else
+  (void)argc;
+  (void)argv;
+#endif
+}
+
 void cmd_mpu(int argc, char **argv)
 {
   char line[64];
@@ -562,6 +638,9 @@ void cmd_dfu(int argc, char **argv)
 #if INKVAULT_DFU_ENTRY
     console_puts("entering the ROM USB DFU bootloader (0483:df11); power cycle or 'go' to leave\n");
     console_flush();
+#if INKVAULT_DEV_COMMANDS
+    kconfirm_grant_dev(KC_OP_DFU, 0u);               /* the console is the owner here (development build) */
+#endif
     boot_enter_dfu();
     console_puts("DFU entry not possible\n");
 #else

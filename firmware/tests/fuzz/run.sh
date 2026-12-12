@@ -70,11 +70,11 @@ gcc "${CFLAGS[@]}" -I"$APP/link" -I"$APP/vault" -I"$APP/otp" "$HERE/fuzz_put.c" 
 # Smart-card mode: CCID + PIV + DER with the fake test platform (OpenSSL), when the code is there
 if [ -d "$APP/ccid" ] && [ -f "$HERE/../host/ccid_fake_port.c" ]; then
   CCID_SRC=("$HERE/../host/ccid_fake_port.c" "$APP/ccid/ccid.c" "$APP/ccid/piv.c" "$APP/ccid/piv_der.c" "$APP/ccid/piv_scan.c")
-  if gcc "${CFLAGS[@]}" -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/fuzz_ccid.c" "$HERE/driver.c" \
+  if gcc "${CFLAGS[@]}" -Wno-deprecated-declarations -I"$HERE/../host/stub_kc" -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/fuzz_ccid.c" "$HERE/driver.c" \
        "${CCID_SRC[@]}" -lcrypto -o "$OUT/fuzz_ccid" 2> ccid_build.log; then
     # Known bug check: GENERAL AUTHENTICATE without data once read
     # uninitialised locals. While it is open the random run would only find it again: report OPEN, skip.
-    gcc -std=c11 -g -O1 -Wno-deprecated-declarations -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/ccid_ga_lc0.c" \
+    gcc -std=c11 -g -O1 -Wno-deprecated-declarations -I"$HERE/../host/stub_kc" -I"$APP/ccid" -I"$HERE/../host" -I"$APP/vault" "$HERE/ccid_ga_lc0.c" \
       "${CCID_SRC[@]}" -lcrypto -o "$OUT/ccid_ga_lc0"
     ga_nodata=ok
     ./ccid_ga_lc0 > ccid_ga_lc0.log 2>&1 || ga_nodata=open

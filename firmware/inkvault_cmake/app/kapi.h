@@ -62,7 +62,7 @@ KAPI(28, crypto_sha256,             3, K_RL(0, 1, 0), K_W(2, CRYPTO_SHA256_LEN))
 /* clock, power, supply */
 KAPI(29, rtc_clock_get_unix,        2, K_WO(0, 4), K_WO(1, 2))
 KAPI(30, rtc_clock_is_set,          0)
-KAPI(31, rtc_clock_set_unix,        1)
+KAPI(175, rtc_clock_set_app,        1)           /* the raw setter is development-only (below) */
 KAPI(32, rtc_clock_wakeup_after,    1)
 KAPI(33, power_note_activity,       0)
 KAPI(34, power_idle_ms,             0)
@@ -70,6 +70,11 @@ KAPI(35, power_woke_from_standby,   0)
 KAPI(36, power_enter_standby,       0)
 KAPI(37, pvd_poll,                  0)
 KAPI(38, pvd_low,                   0)
+
+/* owner confirmations seen by the kernel (kconfirm.h) */
+KAPI(176, kconfirm_arm,             2)
+KAPI(177, kconfirm_cancel,          0)
+KAPI(178, kconfirm_status,          0)
 
 /* backup */
 KAPI(39, backup_abort,              0)
@@ -188,6 +193,9 @@ KAPI(144, vlog_txn_begin,           0)
 KAPI(145, vlog_txn_commit,          0)
 KAPI(146, vlog_txn_put,             4, K_CUST(CK_ENTRY_ID), K_RL(2, 3, 0))
 KAPI(147, vlog_txn_test_cut,        1)
+KAPI(31,  rtc_clock_set_unix,       1)           /* console 'time set': no confirmation */
+KAPI(148, kconfirm_virtual,         1)           /* the console's emulated buttons count as pressed */
+KAPI(149, kconfirm_grant_dev,       2)           /* console commands that change the vault */
 #endif
 
 #if INKVAULT_CCID

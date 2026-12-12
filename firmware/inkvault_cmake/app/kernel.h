@@ -24,7 +24,9 @@
  *
  * Not protected by the split: what the application handles by design. While the
  * vault is unlocked it reads entries (it shows, types and sends them), and the
- * trusted path (screen and buttons) is application code. */
+ * approval screens are application code. The approvals themselves are not: the
+ * kernel watches B4 itself and lets a change through only after a hold
+ * (kconfirm.h). */
 #ifndef KERNEL_H
 #define KERNEL_H
 

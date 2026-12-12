@@ -10,7 +10,8 @@
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py usbloss     # lock on USB loss, glitch, usblock off
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py put        # entry add / change / delete, malformed PUTs refused
     IV_LOCK_OWNER=qa python3 host/e2e/hw_checks.py idle       # suspend counter during a 10 min idle
-    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> update (PIN) -> USB DFU,
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py kconfirm    # the kernel refuses changes without a hold
+    IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py update      # settings -> hold update, PIN -> USB DFU,
                                          # flash-usb with dfu-util, the vault is kept (IV_UPDATE_ELF)
     IV_LOCK_OWNER=qa IV_PIN=... python3 host/e2e/hw_checks.py secure [--shot sas.png]   # encrypted link:
                                          # pairing, encrypted vault + fill, resume without a code (v5),
@@ -1329,6 +1330,26 @@ def check_notes(uart):
     return 1 if bad else 0
 
 
+def check_kconfirm(uart):
+    """Approvals seen by the kernel: the button pins' configuration is locked, and the application alone
+    (the console runs in it) can neither delete nor change an entry, move the clock by a day nor enter the
+    USB update mode without a B4 hold the kernel saw (`kc test`)."""
+    import re
+    ensure_unlocked(uart)
+    out = uart.cmd("kc", 0.8)
+    print(" ".join(out.split())[:120])
+    bad = [] if "pins locked" in out else ["button pins not locked: %s" % out.strip()[:120]]
+    out = uart.cmd("kc test", 4.0)
+    for ln in out.splitlines():
+        if ln.startswith("kc test"):
+            print(ln.strip())
+    m = re.search(r"kc test: (\d+) of (\d+) refused", out)
+    if not m or m.group(1) != m.group(2) or int(m.group(2)) < 5:
+        bad.append("kc test: %s" % (m.group(0) if m else out.strip()[-200:]))
+    print("FAIL " + "; ".join(bad) if bad else "kernel confirmations: ok")
+    return 1 if bad else 0
+
+
 def check_fp(uart):
     """Device fingerprint: `fp` prints a Crockford base32 code XXXX-XXXX and a mirrored 5 x 5 picture; the lock
     screen draws it; the same code after a hardware reset (it comes from the hardware unique key)."""
@@ -1434,8 +1455,18 @@ def check_update(uart):
             return False
         for _ in range(20):
             uart.cmd("press 2", 0.25)                         # the last row: update
-        uart.cmd("press 4", 1.5)
+        uart.cmd("press 4", 1.5)                              # a click is not enough (the hint says "hold")
+        if ui_screen(uart) != "settings":
+            bad.append("a click on UPDATE left the settings (%s); it needs a hold the kernel sees" % ui_screen(uart))
+            return False
+        for _ in range(60):                                   # armed when the row is drawn (after a refresh)
+            if "armed op 1" in uart.cmd("kc", 0.5):
+                break
+            time.sleep(0.5)
+        out = uart.cmd("long 4", 2.0)                         # hold UPDATE: the kernel sees it, then the PIN
         if not wait_screen(uart, "pin"):
+            info = [ln.strip() for ln in (out + uart.cmd("kc", 0.6)).splitlines() if "[ui]" in ln or "kconfirm" in ln]
+            print("hold on UPDATE: " + " | ".join(info))
             bad.append("UPDATE did not ask the PIN (%s)" % ui_screen(uart))
             return False
         return True
@@ -1485,7 +1516,7 @@ CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enr
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "update": check_update}
+          "pwage": check_pwage, "fp": check_fp, "kconfirm": check_kconfirm, "update": check_update}
 
 
 def main():

@@ -1,5 +1,6 @@
 /* USB CCID interface + owner confirmation + console, see ccid_usb.h. */
 #include "ccid_usb.h"
+#include "kconfirm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -190,7 +191,9 @@ static bool ask(piv_op_t op)
     l[0] = "PIV PIN back to";
     l[1] = "123456, 3 tries";
   }
-  return ui_link_ask(head, l);
+  if (!ui_link_ask(head, l)) return false;
+  kconfirm_arm(KC_OP_PIV, 0u);                           /* the kernel lets the operation through after the hold */
+  return true;
 }
 
 static piv_op_t pending_op(void)
@@ -204,6 +207,7 @@ static void close_screen(bool allowed, piv_op_t op, const char *why)
 {
   if (!s.asked) return;
   s.asked = false;
+  if (!allowed) kconfirm_cancel();
   if (allowed) ui_link_done(op == PIV_OP_SIGN ? "signed" : "done", NULL, false);
   else ui_link_done(why, NULL, false);
 }
