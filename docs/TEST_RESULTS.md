@@ -1,6 +1,6 @@
 # Test results
 
-Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.15.0, 1.0.0 and 1.1.0) with the
+Measured on the NUCLEO-C5A3ZG (STM32C5A3ZGT6, 144 MHz from the 48 MHz HSE, firmware 0.15.0, 1.0.0, 1.1.0 and 1.2.0) with the
 WeAct 2.9" black/white/red e-paper module, unless a line says otherwise. Every number here can be
 reproduced with the console command or script named next to it; the board-side suites run from a second
 computer over the ST-LINK (`firmware/tools/remote.sh`).
@@ -23,6 +23,7 @@ computer over the ST-LINK (`firmware/tools/remote.sh`).
 | the published 1.0.0 binaries (`inkvault-firmware-1.0.0.tar.gz` from the GitHub release, checksums verified, written with OpenOCD and verified) | `release/inkvault-1.0.0.elf`: `check_demo_build.py uart` and `link`; `dev/inkvault-1.0.0-dev.elf`: boots as v1.0.0 (commit 2023fc7), then `hil.py --no-flash --quick` (12 hardware checks) | UART 6 of 6, link 10 of 10; 12 of 12 hardware checks passed |
 | `host/e2e/hil.py --demo --elf … --demo-elf …` on the published 1.1.0 binaries (`inkvault-firmware-1.1.0.tar.gz`, checksums verified, flashed as they are; run of 2026-12-12) | flash, the board e2e cases, all 16 hardware checks (the 15 of 1.0 plus `fp`: code and mirrored picture, the lock screen shows it, the same code after a reset), then the release build `check_demo_build.py uart` + `link` and the development build back | 19 of 19 steps passed, 24 min |
 | `host/e2e/hw_checks.py update` (development build after 1.1.0; run of 2026-12-12) | settings -> update asks the PIN, B3 + B4 cancels back to the settings; with the PIN the vault locks, UPDATE MODE stays on the e-paper and the chip restarts into ST's USB bootloader (0483:df11, 22 s with the full refresh); `build_flash.sh flash-usb` writes the 437 584-byte image with dfu-util, reads it back identical and starts it; the vault is unchanged (same entries and storage) and unlocks with the same PIN; the RAM is erased in hardware before the restart | passed, 149 s |
+| `host/e2e/hil.py --demo --elf … --demo-elf …` on the published 1.2.0 binaries (`inkvault-firmware-1.2.0.tar.gz`, checksums verified, flashed as they are; run of 2026-12-12) | flash, the board e2e cases, all 17 hardware checks (the 16 of 1.1 plus `update`, which writes the package's development file again over USB DFU), then the release build `check_demo_build.py uart` + `link` and the development build back | 20 of 20 steps passed, 27 min |
 | build matrix (`firmware/tools/build_flash.sh`) | default, `SECURE=OFF`, `CCID FLOW NEWPW GAMES`, `DEMO=1`, `DEMO=1` with all options; `firmware/tools/check_kapi.py` after each build (application code reaches the kernel only through its kernel calls) | 0 warnings, check passed in each |
 
 ## 2. Known-answer tests (boot and console `selftest`)
