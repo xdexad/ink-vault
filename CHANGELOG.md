@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — 2026-12-12
+## 1.3.0 — 2026-12-13
 
 Firmware and desktop app 1.3.0. A vault made with 1.2 (or earlier) opens unchanged; paired computers stay paired.
 **Coming from 1.2.0 or earlier, flash the `_full.hex` once with the ST-LINK** (`FLASHING.txt`): older devices have
