@@ -135,3 +135,22 @@ const char *settings_full_str(uint8_t mode)
   static const char *const n[SETTINGS_FULL_COUNT] = { "rare", "normal", "off" };
   return mode < SETTINGS_FULL_COUNT ? n[mode] : "?";
 }
+
+void settings_guard(uint32_t w, uint16_t ext, uint16_t *autolock_s, bool *usb_lock)
+{
+  settings_t s;
+  (void)settings_unpack(w, &s);
+  settings_unpack_ext((uint8_t)ext, &s);
+  *autolock_s = settings_autolock_s[s.autolock < SETTINGS_AUTOLOCK_COUNT ? s.autolock : 0u];
+  *usb_lock = s.usb_lock;
+}
+
+bool settings_weaker(uint32_t old_w, uint16_t old_ext, uint32_t new_w, uint16_t new_ext)
+{
+  uint16_t a0, a1;
+  bool u0, u1;
+  settings_guard(old_w, old_ext, &a0, &u0);
+  settings_guard(new_w, new_ext, &a1, &u1);
+  bool later = a0 != 0u && (a1 == 0u || a1 > a0);
+  return later || (u0 && !u1);
+}

@@ -128,8 +128,8 @@ KAPI(108, link_secure_pair_abort,   0)
 /* sandbox, display SPI (the DMA channel stays privileged), USB interrupt, console */
 KAPI(77, sandbox_call,              2, K_CUST(CK_SANDBOX))
 KAPI(78, sandbox_calls,             0)
-KAPI(79, HAL_SPI_Transmit,          4, K_CUST(CK_SPI1), K_RL(1, 2, 0))
-KAPI(80, HAL_SPI_Transmit_DMA,      3, K_CUST(CK_SPI1), K_RL(1, 2, 0))
+KAPI(79, kband_tx,                  2, K_RL(0, 1, 0))      /* commands: the kernel adds its band (kband.h) */
+KAPI(80, HAL_SPI_Transmit_DMA,      3, K_CUST(CK_SPI1_DMA), K_RL(1, 2, 0))
 KAPI(81, HAL_SPI_Abort,             1, K_CUST(CK_SPI1))
 KAPI(82, kernel_usb_irq,            1)
 KAPI(83, kernel_reset,              0)
@@ -200,6 +200,7 @@ KAPI(147, vlog_txn_test_cut,        1)
 KAPI(31,  rtc_clock_set_unix,       1)           /* console 'time set': no confirmation */
 KAPI(148, kconfirm_virtual,         1)           /* the console's emulated buttons count as pressed */
 KAPI(149, kconfirm_grant_dev,       2)           /* console commands that change the vault */
+KAPI(150, kband_copy,               2, K_WL(0, 1, 0))  /* the kernel's band for fb (tools/fb_png.py) */
 #endif
 
 #if INKVAULT_CCID

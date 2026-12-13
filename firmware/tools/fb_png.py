@@ -42,7 +42,7 @@ def read_fb(port, cmds, wait):
     planes, cur = {}, None
     for ln in lines:
         ln = ln.strip()
-        if ln in ("BW", "RED"):
+        if ln in ("BW", "RED", "BAND"):
             cur = ln
             planes[cur] = bytearray()
         elif ln == "END":
@@ -51,10 +51,11 @@ def read_fb(port, cmds, wait):
             planes[cur] += bytes.fromhex(ln)
     if len(planes.get("BW", b"")) != 4736 or len(planes.get("RED", b"")) != 4736:
         sys.exit("incomplete frame buffer dump")
-    return planes["BW"], planes["RED"]
+    band = planes.get("BAND")
+    return planes["BW"], planes["RED"], (band if band and len(band) == 34 * 16 else None)
 
 
-def render(bw, red, scale):
+def render(bw, red, scale, band=None):
     img = Image.new("RGB", (W, H), PAPER)
     px = img.load()
     for ny in range(296):
@@ -66,6 +67,11 @@ def render(bw, red, scale):
                 px[x, y] = RED
             elif not bw[i] & bit:
                 px[x, y] = INK
+    if band:                                   # the kernel's band (app/kband.c): rows 0..33, written over the frame
+        for y in range(34):
+            for nx in range(128):
+                white = band[y * 16 + (nx >> 3)] & (0x80 >> (nx & 7))
+                px[127 - nx, y] = PAPER if white else INK
     return img.resize((W * scale, H * scale), Image.NEAREST)
 
 
@@ -78,8 +84,8 @@ def main():
     ap.add_argument("--wait", type=float, default=0.5)
     a = ap.parse_args()
     board_lock.require()
-    bw, red = read_fb(a.port or board_lock.console_port(), a.cmd, a.wait)
-    render(bw, red, a.scale).save(a.out)
+    bw, red, band = read_fb(a.port or board_lock.console_port(), a.cmd, a.wait)
+    render(bw, red, a.scale, band).save(a.out)
     print("saved", a.out)
 
 

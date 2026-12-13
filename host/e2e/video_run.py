@@ -88,8 +88,8 @@ class Run:
         if self.uart:
             self.uart.close()
         try:
-            bw, red = fb_png.read_fb(port, [], 0.0)
-            fb_png.render(bw, red, 3).save(os.path.join(OUT, rel))
+            bw, red, band = fb_png.read_fb(port, [], 0.0)
+            fb_png.render(bw, red, 3, band).save(os.path.join(OUT, rel))
         except SystemExit as e:                      # incomplete dump: log the event without a picture
             rel = None
             extra["fb_error"] = str(e)

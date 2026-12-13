@@ -46,6 +46,7 @@ static struct {
   bool editing;          /* time zone edit mode */
   int16_t tz_before;
   bool save_failed;
+  bool confirming;       /* BACK with weaker auto-lock / usb lock: waiting for the owner's hold */
 } st;
 
 void ui_settings_open(void)
@@ -54,6 +55,7 @@ void ui_settings_open(void)
   st.top = 0;
   st.editing = false;
   st.save_failed = false;
+  st.confirming = false;
   ui_go(UI_SETTINGS, false);
 }
 
@@ -125,16 +127,55 @@ static bool row_changeable(uint8_t row)
          (row == ROW_UPDATE && INKVAULT_DFU_ENTRY);
 }
 
+/* Weaker auto-lock / usb lock: stored only after a B4 hold the kernel sees, on its band naming the values. */
+static void render_confirm(void)
+{
+  settings_t *s = ui_settings();
+  char v[24], line[40];
+  int y = UI_BAND_TOP;
+  ui_text_center(y, "SAVE SETTINGS?", UF_14B, GFX_BLACK);
+  y += 26;
+  ui_text(UI_MARGIN, y, "these protect less", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 13, "than before:", UF_12, GFX_BLACK);
+  y += 34;
+  settings_seconds_str(settings_autolock_s[s->autolock], v, sizeof(v));
+  snprintf(line, sizeof(line), "auto-lock: %s", v);
+  ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
+  snprintf(line, sizeof(line), "usb lock:  %s", s->usb_lock ? "on" : "off");
+  ui_text(UI_MARGIN, y + 13, line, UF_12, GFX_BLACK);
+  y += 40;
+  ui_text(UI_MARGIN, y, "check the black band", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 13, "at the top, then", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 26, "hold B4 (0.7 s)", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 52, "B3: keep the old", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 65, "values", UF_12, GFX_BLACK);
+  ui_key_t k[5] = { { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 }, { NULL, UK_NORMAL, -1 },
+                    { "UNDO", UK_NORMAL, -1 }, { "SAVE", UK_PRIMARY, -1 } };
+  ui_softkeys(k);
+}
+
 void ui_settings_render(bool full)
 {
   (void)full;
   char val[24];
   const char *key;
+  if (st.confirming) {
+    uint32_t arg = 0, ks = kconfirm_status();
+    if (ui_settings_weaker(&arg)) {                 /* back from the idle screen or a message: armed again */
+      if ((ks & 1u) == 0u || ((ks >> 8) & 0xFFu) != (uint32_t)KC_OP_SETTINGS) kconfirm_arm(KC_OP_SETTINGS, arg);
+      render_confirm();
+      return;
+    }
+    st.confirming = false;                          /* nothing weaker pending any more (stored or undone) */
+  }
   ui_status_bar("settings", st.save_failed ? "SAVE ERR" : ui_settings_dirty() ? "*" : NULL, false);
-  int y = UI_TOP;
+  /* The update row arms the kernel, which puts its band over the top rows: one row less, further down. */
+  bool band = st.sel == ROW_UPDATE && row_changeable(ROW_UPDATE);
+  int y = band ? UI_BAND_TOP : UI_TOP;
+  uint8_t visible = band ? VISIBLE_ROWS - 1u : VISIBLE_ROWS;
   if (st.sel < st.top) st.top = st.sel;
-  if (st.sel >= st.top + VISIBLE_ROWS) st.top = (uint8_t)(st.sel - VISIBLE_ROWS + 1u);
-  for (uint8_t r = 0; r < VISIBLE_ROWS && st.top + r < ROW_COUNT; r++) {
+  if (st.sel >= st.top + visible) st.top = (uint8_t)(st.sel - visible + 1u);
+  for (uint8_t r = 0; r < visible && st.top + r < ROW_COUNT; r++) {
     uint8_t i = (uint8_t)(st.top + r);
     row_text(i, &key, val, sizeof(val));
     if (i == st.sel && st.editing) {          /* edit mode: < value > */
@@ -144,8 +185,8 @@ void ui_settings_render(bool full)
     }
     ui_row(y + r * UI_ROW_PITCH, key, val, i == st.sel);
   }
-  y += (int)VISIBLE_ROWS * UI_ROW_PITCH + 5;
-  bool above = st.top > 0u, below = st.top + VISIBLE_ROWS < ROW_COUNT;
+  y += (int)visible * UI_ROW_PITCH + 5;
+  bool above = st.top > 0u, below = st.top + visible < ROW_COUNT;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN - ((above || below) ? 16 : 0));
   if (above || below) {                       /* hidden rows: arrows at the end of the divider */
     const char *m = above && below ? UI_SYM_UP UI_SYM_DOWN : above ? UI_SYM_UP : UI_SYM_DOWN;
@@ -220,6 +261,23 @@ void ui_settings_event(const button_evt_t *e)
     ui_go(UI_LOCK, true);
     return;
   }
+  if (st.confirming) {
+    if (shortp && e->button == 3) {                 /* undo: the stored values again */
+      kconfirm_cancel();
+      st.confirming = false;
+      ui_settings_load();
+      ui_go(UI_MENU, false);
+    } else if (e->type == BTN_EVT_LONG && e->button == 4) {
+      if ((kconfirm_status() & 2u) == 0u) {         /* the kernel did not count it (band not shown yet) */
+        ui_message("settings", "hold not seen:", "hold SAVE (B4)", "once more", UI_SETTINGS, 2000u);
+        return;
+      }
+      st.confirming = false;
+      st.save_failed = !ui_settings_commit(true);
+      if (st.save_failed) ui_redraw(); else ui_go(UI_MENU, false);
+    }
+    return;
+  }
   if (st.editing) {
     if (step && e->button == 1) { tz_step(+1); ui_redraw(); }
     if (step && e->button == 2) { tz_step(-1); ui_redraw(); }
@@ -266,6 +324,14 @@ void ui_settings_event(const button_evt_t *e)
   }
   if (shortp && e->button == 3) {
     if (st.sel == ROW_UPDATE) kconfirm_cancel();
+    uint32_t arg = 0;
+    if (ui_settings_weaker(&arg)) {                 /* a later or no auto-lock, usb lock off: the owner confirms */
+      st.confirming = true;
+      kconfirm_arm(KC_OP_SETTINGS, arg);
+      ui_redraw();
+      return;
+    }
+    st.save_failed = !ui_settings_commit(true);
     if (st.save_failed) ui_redraw(); else ui_go(UI_MENU, false);
   }
 }

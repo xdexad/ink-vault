@@ -63,6 +63,12 @@ uint8_t settings_pack_ext2(const settings_t *s);
 void settings_unpack_ext2(uint8_t b, settings_t *s);
 const char *settings_full_str(uint8_t mode);
 
+/* The protective settings stored in (w, ext): auto-lock seconds (0 = off) and the USB-loss lock. */
+void settings_guard(uint32_t w, uint16_t ext, uint16_t *autolock_s, bool *usb_lock);
+/* The new values protect less: the device locks later or never, or the USB-loss lock goes off.
+ * Saving such a change needs the owner's hold seen by the kernel (vault_save_settings2). */
+bool settings_weaker(uint32_t old_w, uint16_t old_ext, uint32_t new_w, uint16_t new_ext);
+
 /* "2 min", "off", "+01:00" ... */
 void settings_seconds_str(uint16_t s, char *out, unsigned max);
 void settings_tz_str(int16_t tz_min, char *out, unsigned max);

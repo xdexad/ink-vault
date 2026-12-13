@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.4.0 — unreleased
+
+### New
+
+- **The kernel's own words on the screen** (`app/kband.c`, `docs/HARDENING.md` §10). While the device waits for
+  a B4 hold, the privileged kernel writes a black band with two white lines over the top of every refresh,
+  built from what it will really allow: `DELETE` + the entry title it reads from the vault, `SET CLOCK (UTC)` + the
+  date and time, `UPDATE FIRMWARE`, `PAIR A COMPUTER`, `WEAKER SETTINGS` + the new values, and so on. The hold
+  counts only once the refresh carrying the band has finished. The display commands go through a kernel call
+  for this; DMA planes are allowed only while D/C selects data.
+- **Settings that protect less need a hold.** A later auto-lock (or none) and the USB-loss lock off are stored
+  only after a B4 hold on the band: BACK shows **SAVE SETTINGS?**, B3 keeps the old values. Stricter values are
+  stored as before. The kernel refuses such a save from the application without the hold.
+
+### Changed
+
+- **Smaller firmware.** ST's HAL/LL drivers, the screens, the development console and the games are compiled
+  with `-Os`; crypto, the vault, the kernel and the link keep the preset's level. The development image with
+  every option went from 96% to 84% of the 472 KB slot.
+- `firmware/tools/build_matrix.sh` builds every option combination and prints the slot use;
+  `firmware/tools/remote.sh matrix` runs it on the development host.
+- `firmware/tests/host/test_floor.c` also runs on ARM64 hosts (no `MAP_32BIT` there).
+- **Final-device notes corrected** (`docs/HARDENING.md` §3–5, `firmware/UPDATE_FORMAT.md`): only WRP group 0
+  (pages 0 and 1) may be write-protected. One WRP bit covers two pages on the STM32C5A3, and the version floor page
+  (page 3) shares its group with page 2. A protected floor page would stop every newer update after the manifest is
+  erased. The bootloader code is under 16 KB; `build_matrix.sh` checks it still fits.
+- The development console's `fb` dump also carries the kernel's band, and `fb_png.py` draws it.
+- `firmware/tools/screens.py` scripts can `spawn` a host command (a fill request, the HID capture);
+  `media/screens/scripts/fill.txt` records the new fill GIF in the README.
+
+### Tests
+
+- `host/e2e/hw_checks.py band` on the board: the band appears, a hold before it does not count, the weaker-settings
+  confirmation (UNDO keeps, a hold stores, a stricter value needs nothing).
+- `firmware/tools/ecc_cut.py` cuts a manifest or floor page erase, or the programming of one flash word, with a
+  reset over SWD (user flash only). An interrupted programming left a double ECC error; the bootloader erased the
+  page at the next start and came up in update mode. An interrupted page erase left no ECC error.
+
 ## 1.3.0 — 2026-12-13
 
 Firmware and desktop app 1.3.0. A vault made with 1.2 (or earlier) opens unchanged; paired computers stay paired.

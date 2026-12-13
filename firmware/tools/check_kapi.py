@@ -31,6 +31,7 @@ PURE = {
     'settings_full_str', 'settings_seconds_str', 'settings_tz_str', 'settings_pack', 'settings_unpack',
     'settings_pack_ext', 'settings_unpack_ext', 'settings_pack_ext2', 'settings_unpack_ext2', 'settings_defaults',
     'settings_autolock_s', 'settings_idle_s', 'settings_sleep_s',   # const tables (flash)
+    'settings_guard', 'settings_weaker',                            # decode two settings words
     'entry_expiry_days', 'audit_decode', 'backup_words_phrase',
     'sandbox_data', 'sandbox_base', 'mpu_app_ram_start', 'mpu_app_ram_end', 'mpu_kernel_ram_addr',
     'kernel_app_stack_size',                                        # linker symbols only
@@ -68,6 +69,7 @@ KERNEL_USES_APP = {
     'der_ecdsa_sig', 'der_len_size', 'der_put_hdr', 'der_selfsigned_cert',  # DER encoding into caller buffers
     'piv_scan_auth', 'piv_scan_generate', 'piv_scan_get_data', 'piv_scan_put_data',  # pure parsers
     'HAL_GPIO_Init', 'HAL_GPIO_DeInit',                                  # register writes, no state
+    'font_8x16',                                                         # const glyphs in flash (kband.c)
     # start-up only (generated init, before the switch)
     'HAL_Init', 'HAL_UpdateCoreClock', 'mx_gpio_default_init', 'mx_usb_drd_fs_device_init',
 }

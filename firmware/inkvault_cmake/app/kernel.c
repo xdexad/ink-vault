@@ -26,6 +26,7 @@
 #include "sandbox.h"
 #include "fault.h"
 #include "mx_spi1.h"
+#include "kband.h"
 #include "mx_icache.h"
 #include "usb_core.h"
 
@@ -92,6 +93,7 @@ enum {
   CK_ENTRY_WRITE,           /* entry_write / entry_update: id, type, the field list */
   CK_SANDBOX,               /* sandbox_call: code in flash, argument in the arena */
   CK_SPI1,                  /* the display SPI handle */
+  CK_SPI1_DMA,              /* the display SPI handle, D/C selecting data (kband.h) */
   CK_FAULT_REC,             /* NULL or the kernel's own fault record */
   CK_TAMP_REC,              /* NULL or the kernel's own tamper record */
   CK_ARGV,                  /* argc, argv strings */
@@ -236,6 +238,8 @@ static bool custom_check(uint16_t ck, const uint32_t *a)
     }
     case CK_SPI1:
       return a[0] == (uint32_t)(uintptr_t)mx_spi1_gethandle();
+    case CK_SPI1_DMA:
+      return a[0] == (uint32_t)(uintptr_t)mx_spi1_gethandle() && kband_dma_ok();
     case CK_FAULT_REC:
       return a[0] == 0u || a[0] == (uint32_t)(uintptr_t)fault_last();
     case CK_TAMP_REC:

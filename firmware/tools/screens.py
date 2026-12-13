@@ -24,6 +24,8 @@ Script lines (one action each, '#' starts a comment):
                          ('ui anim hold'), step durations from the asset
   wait <s>               just wait (e.g. for the clock or a TOTP period)
   png <name>             save the current screen as <name>.png only
+  spawn <shell command>  start a command in host/ in the background, no frame (e.g. a fill request from the
+                         link tool, with firmware/tools/hid_capture.py grabbing what the board types)
 
 The frame buffer can hold secrets: use a test vault only. The tool never
 reads or prints vault contents itself.
@@ -31,6 +33,7 @@ reads or prints vault contents itself.
 import argparse
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -42,6 +45,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fb_png import H, W, render  # noqa: E402
 
+HOST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "host")
 QUAD_BUTTON = {0: 1, 1: 4, 2: 2, 3: 3}
 # soft key rectangles in screen pixels (ui_draw.c ui_softkeys)
 SOFTKEY = {1: (1, 248), 2: (1, 277), 3: (66, 277), 4: (66, 248)}
@@ -236,6 +240,18 @@ class Recorder:
 
 
 def run_script(path, rec):
+    procs = []
+    try:
+        _run_lines(path, rec, procs)
+    finally:
+        for p in procs:
+            try:
+                p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+def _run_lines(path, rec, procs):
     for raw in open(path):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -261,6 +277,8 @@ def run_script(path, rec):
             rec.anim(int(args[0]) if args else 2)
         elif op == "wait":
             time.sleep(float(args[0]))
+        elif op == "spawn":
+            procs.append(subprocess.Popen(" ".join(args), shell=True, cwd=HOST_DIR))
         elif op == "png":
             img = rec.compose(screen(rec.b, rec.scale))
             img.save(os.path.join(rec.outdir, args[0] + ".png"))

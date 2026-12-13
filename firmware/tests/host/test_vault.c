@@ -13,7 +13,9 @@
 
 #include "crc32.h"
 #include "crypto.h"
+#include "kconfirm.h"
 #include "nvm.h"
+#include "settings.h"
 #include "vault.h"
 #include "vlog.h"
 
@@ -270,6 +272,37 @@ int main(void)
   CHECK(vault_create(PIN_OK) == VAULT_ERR_STATE, "create twice");
   if (vault_key()) memcpy(key0, vault_key(), sizeof(key0));
   else memset(key0, 0, sizeof(key0));
+
+  /* Settings: locking later / never or the usb lock off needs the owner's hold when the application
+   * stores it (kconfirm.h, KC_OP_SETTINGS); stricter values and kernel-internal saves do not. */
+  {
+    extern bool kernel_stub_serving, kconfirm_stub_deny;
+    settings_t st;
+    settings_defaults(&st);
+    st.autolock = 2u;                                   /* 60 s */
+    st.usb_lock = true;
+    uint16_t ext = settings_pack_ext(&st);
+    CHECK(vault_save_settings2(settings_pack(&st), ext) == VAULT_OK, "settings: 60 s stored");
+    kernel_stub_serving = true;
+    kconfirm_stub_deny = true;
+    st.autolock = 1u;                                   /* 30 s: stricter */
+    CHECK(vault_save_settings2(settings_pack(&st), ext) == VAULT_OK, "settings: stricter auto-lock without a hold");
+    st.autolock = 4u;                                   /* 300 s: weaker */
+    CHECK(vault_save_settings2(settings_pack(&st), ext) == VAULT_ERR_HOLD, "settings: later auto-lock needs a hold");
+    st.autolock = 0u;                                   /* off */
+    CHECK(vault_save_settings2(settings_pack(&st), ext) == VAULT_ERR_HOLD, "settings: auto-lock off needs a hold");
+    st.autolock = 1u;
+    st.usb_lock = false;
+    CHECK(vault_save_settings2(settings_pack(&st), settings_pack_ext(&st)) == VAULT_ERR_HOLD,
+          "settings: usb lock off needs a hold");
+    kconfirm_stub_deny = false;                         /* the owner held B4 */
+    CHECK(vault_save_settings2(settings_pack(&st), settings_pack_ext(&st)) == VAULT_OK, "settings: usb lock off held");
+    kconfirm_stub_deny = true;
+    st.autolock = 5u;
+    kernel_stub_serving = false;                        /* the kernel itself (restore of a backup) */
+    CHECK(vault_save_settings2(settings_pack(&st), settings_pack_ext(&st)) == VAULT_OK, "settings: kernel-internal save");
+    kconfirm_stub_deny = false;
+  }
 
   /* Lock. */
   vault_lock();

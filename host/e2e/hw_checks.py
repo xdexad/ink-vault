@@ -1467,6 +1467,136 @@ def check_kconfirm(uart):
     return 1 if bad else 0
 
 
+def check_band(uart):
+    """The kernel's band (app/kband.h): while a confirmation is armed the kernel writes its own two lines over
+    the top of every refresh, and counts a B4 hold only once the refresh with the band has finished. A hold
+    that ends right after the band appears does not count, one after it does. Settings that protect less (a
+    later auto-lock, usb lock off) are stored only after such a hold: B3 on the confirmation keeps the stored
+    values, a hold on the band stores them; a stricter value needs nothing."""
+    import re
+    bad = []
+
+    def kc():
+        return uart.cmd("kc", 0.4)
+
+    def wait_kc(want, timeout=30.0):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            out = kc()
+            if all(w in out for w in want):
+                return time.time() - t0
+            time.sleep(0.3)
+        return None
+
+    def stored():
+        m = re.search(r"stored\s+autolock (\d+) s, usb lock (on|off)", uart.cmd("ui", 0.6))
+        return (int(m.group(1)), m.group(2)) if m else None
+
+    def to_list():
+        ensure_unlocked(uart)
+        for _ in range(6):                                    # long presses on the list open other screens
+            scr = ui_screen(uart)
+            if scr == "list":
+                return True
+            uart.cmd("press 3" if scr in ("menu", "settings") else "press 1", 1.2)
+        return wait_screen(uart, "list")
+
+    def to_settings():
+        if not to_list():
+            bad.append("entry list not reached (%s)" % ui_screen(uart))
+            return False
+        uart.cmd("press 3", 1.2)                              # entry list -> menu
+        if not wait_screen(uart, "menu"):
+            bad.append("menu not reached (%s)" % ui_screen(uart))
+            return False
+        for _ in range(20):
+            uart.cmd("press 2", 0.25)                         # menu: the last row
+        uart.cmd("press 1", 0.4)
+        uart.cmd("press 1", 0.4)                              # "about", then "settings"
+        uart.cmd("press 4", 1.5)
+        if not wait_screen(uart, "settings"):
+            bad.append("settings not reached (%s)" % ui_screen(uart))
+            return False
+        uart.cmd("press 2", 0.4)                              # row 2: auto-lock
+        return True
+
+    to_list()
+    before = stored()
+    print("stored before:", before)
+    # 1. a hold that ends just after the band appears does not count; one after it does
+    uart.cmd("kc band 1", 0.05)
+    uart.cmd("long 4 700", 0.1)
+    t = wait_kc(["band shown"])
+    out = kc()
+    print("band shown after %.1f s; early hold: %s" % (t or -1, "counted" if "held" in out and "no hold" not in out
+                                                          else "not counted"))
+    if t is None:
+        bad.append("band never reported shown: %s" % out.strip()[:120])
+    if "no hold" not in out:
+        bad.append("a hold that started before the band counted: %s" % out.strip()[:120])
+    uart.cmd("long 4", 1.2)
+    out = kc()
+    if " held" not in out.replace("no hold", ""):
+        bad.append("hold on the shown band not counted: %s" % out.strip()[:120])
+    uart.cmd("kc cancel", 1.5)
+    if "not armed" not in kc():
+        bad.append("kc cancel left it armed")
+    to_list()
+    # the band as the owner sees it, over the entry list: DELETE + the first entry's title (screenshot only)
+    m = re.search(r"^\s+1\s+\*?\s*#(\d+)", uart.cmd("ui list", 0.8), re.M)
+    if m:
+        uart.cmd("kc band 4 %s" % m.group(1), 0.1)
+        if wait_kc(["band shown"]) is not None:
+            shot = os.environ.get("IV_BAND_SHOT", "/tmp/iv_band_delete.png")
+            img = _fb(uart, shot)
+            dark = sum(1 for x in range(128) for y in range(34) if img.getpixel((x * img.width // 128,
+                                                                                  y * img.height // 296)) < 100)
+            print("band screenshot %s (%d of %d band pixels dark)" % (shot, dark, 128 * 34))
+            if dark < 128 * 34 // 2:
+                bad.append("the fb dump shows no band over the screen")
+        uart.cmd("kc cancel", 1.5)
+    # 2. settings: auto-lock 60 s stored, then a later one needs the band and a hold
+    uart.cmd("ui autolock 60", 0.6)
+    if stored() != (60, "on") and stored() != (60, "off"):
+        bad.append("console autolock 60 not stored: %s" % (stored(),))
+    usb = (stored() or (0, "on"))[1]
+    if to_settings():
+        uart.cmd("press 4", 0.6)                              # CHANGE: 60 s -> 120 s (weaker)
+        uart.cmd("press 3", 0.6)                              # BACK: the confirmation, not the menu
+        t = wait_kc(["armed op 8", "band shown"])
+        print("weaker settings: confirmation armed, band after %s s" % ("%.1f" % t if t else "never"))
+        if t is not None:
+            _fb(uart, os.environ.get("IV_BAND_SHOT2", "/tmp/iv_band_settings.png"))
+        if t is None or ui_screen(uart) != "settings":
+            bad.append("no confirmation for a later auto-lock (%s, %s)" % (ui_screen(uart), kc().strip()[:80]))
+        uart.cmd("press 3", 1.0)                              # UNDO
+        if not wait_screen(uart, "menu", 10) or stored() != (60, usb):
+            bad.append("UNDO: %s, stored %s" % (ui_screen(uart), stored()))
+        if "autolock 60 s" not in uart.cmd("ui", 0.6):
+            bad.append("UNDO did not put the stored auto-lock back in effect")
+    if to_settings():
+        uart.cmd("press 4", 0.6)
+        uart.cmd("press 3", 0.6)
+        if wait_kc(["armed op 8", "band shown"]) is None:
+            bad.append("second confirmation not armed / shown")
+        uart.cmd("long 4", 1.5)                               # SAVE on the band
+        if not wait_screen(uart, "menu", 10) or stored() != (120, usb):
+            bad.append("SAVE with the hold: %s, stored %s" % (ui_screen(uart), stored()))
+        print("held on the band: stored", stored())
+    if to_settings():
+        for _ in range(4):
+            uart.cmd("press 4", 0.5)                          # 120 -> 300 -> 600 -> off -> 30 s: stricter
+        uart.cmd("press 3", 1.0)
+        if not wait_screen(uart, "menu", 10) or stored() != (30, usb):
+            bad.append("stricter auto-lock: %s, stored %s" % (ui_screen(uart), stored()))
+    if before:
+        uart.cmd("ui autolock %d" % before[0], 0.6)           # as before (the console grants on a development build)
+    for x in bad:
+        print("FAIL", x)
+    print("kernel band:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_fp(uart):
     """Device fingerprint: `fp` prints a Crockford base32 code XXXX-XXXX and a mirrored 5 x 5 picture; the lock
     screen draws it; the same code after a hardware reset (it comes from the hardware unique key)."""
@@ -1702,8 +1832,9 @@ def check_update(uart):
         if ui_screen(uart) != "settings":
             bad.append("a click on UPDATE left the settings (%s); it needs a hold the kernel sees" % ui_screen(uart))
             return False
-        for _ in range(60):                                   # armed when the row is drawn (after a refresh)
-            if "armed op 1" in uart.cmd("kc", 0.5):
+        for _ in range(60):                                   # armed when the row is drawn; the hold counts once
+            k = uart.cmd("kc", 0.5)                           # the kernel's band is on the panel
+            if "armed op 1" in k and "band shown" in k:
                 break
             time.sleep(0.5)
         out = uart.cmd("long 4", 2.0)                         # hold UPDATE: the kernel sees it, then the PIN
@@ -1843,7 +1974,7 @@ def check_clean(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"clean": check_clean, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

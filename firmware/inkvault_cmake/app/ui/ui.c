@@ -2,6 +2,7 @@
  * system screens (boot, lock, setup, wrong PIN, wiped, message).
  * Layouts follow the e-paper design mockups (strict and geek sheets). */
 #include "cycles.h"
+#include "kconfirm.h"
 #include "ui.h"
 #include "boot_dfu.h"
 
@@ -684,6 +685,12 @@ static void ui_render_screen(bool full)
     case UI_GENOPT:  ui_gen_render(u.screen, full); break;
     default:         ui_vault_render(u.screen, full); break;
   }
+  if (ui_band()) gfx_fill_rect(0, 0, UI_W, (int)KBAND_ROWS, GFX_BLACK);   /* the kernel's band goes here */
+}
+
+bool ui_band(void)
+{
+  return (kconfirm_status() & 1u) != 0u;
 }
 
 static bool ui_wants_full(void)
@@ -701,8 +708,16 @@ static ui_screen_t home(void)
   return vault_state() == VAULT_NONE ? UI_NOVAULT : UI_LOCK;
 }
 
+/* A weaker-settings confirmation does not outlive the settings screen (lock, idle screen). */
+static void settings_confirm_drop(void)
+{
+  uint32_t ks = kconfirm_status();
+  if ((ks & 1u) != 0u && ((ks >> 8) & 0xFFu) == (uint32_t)KC_OP_SETTINGS) kconfirm_cancel();
+}
+
 static void lock_all(bool commit_settings)
 {
+  settings_confirm_drop();
   hs.code = 0;                 /* notices end with the session */
   hs.have = false;
   ui_qr_wipe();
@@ -874,7 +889,10 @@ static void go_idle(void)
 {
   console_printf("[ui] idle screen (%s, after %u s)\n", screen_names[u.screen], settings_idle_s[u.set.idle]);
   u.idle_now = false;
-  if (u.screen == UI_SETTINGS) (void)ui_settings_commit(true);
+  if (u.screen == UI_SETTINGS) {
+    settings_confirm_drop();
+    (void)ui_settings_commit(true);
+  }
   if (u.screen == UI_GEN || u.screen == UI_GENOPT) ui_gen_wipe();
   if (u.screen == UI_BACKUP) ui_backup_wipe();
   ui_vault_hide_secrets();
@@ -1080,8 +1098,34 @@ bool ui_settings_commit(bool store)
   if (!store || !u.set_dirty) return true;
   if (vault_state() == VAULT_NONE) return true;       /* kept in RAM until a vault exists */
   uint16_t ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
-  if (vault_save_settings2(settings_pack(&u.set), ext) != VAULT_OK) return false;
+  vault_result_t r = vault_save_settings2(settings_pack(&u.set), ext);
+  if (r == VAULT_ERR_HOLD) {
+    /* A weaker auto-lock or usb lock without the owner's hold (the settings screen asks for it first):
+     * keep the stored ones, in effect and in the vault, and store the rest. */
+    settings_t old;
+    (void)settings_unpack(vault_settings(), &old);
+    settings_unpack_ext((uint8_t)vault_settings_ext(), &old);
+    u.set.autolock = old.autolock;
+    u.set.usb_lock = old.usb_lock;
+    console_puts("[ui] weaker auto-lock / usb lock not stored: no B4 hold\n");
+    ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
+    r = vault_save_settings2(settings_pack(&u.set), ext);
+  }
+  if (r != VAULT_OK) return false;
   u.set_dirty = false;
+  return true;
+}
+
+bool ui_settings_weaker(uint32_t *arg)
+{
+  if (!u.set_dirty || vault_state() == VAULT_NONE) return false;
+  uint16_t ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
+  uint32_t w = settings_pack(&u.set);
+  if (!settings_weaker(vault_settings(), vault_settings_ext(), w, ext)) return false;
+  uint16_t al = 0;
+  bool usb = false;
+  settings_guard(w, ext, &al, &usb);
+  *arg = kconfirm_settings_arg(al, usb);
   return true;
 }
 

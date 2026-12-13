@@ -174,7 +174,7 @@ static const console_cmd_t commands[] = {
   { "pvd",   INKVAULT_DEV_COMMANDS ? "[test] supply monitor (lock on a drop)" : "supply monitor (lock on a drop)", cmd_pvd },
   { "mpu",   INKVAULT_DEV_COMMANDS ? "[calls [reset]|test ramexec|nullwrite|sandbox ..] memory protection, kernel calls" : "[calls [reset]] memory protection, kernel calls",
              cmd_mpu },
-  { "kc",    INKVAULT_DEV_COMMANDS ? "[test] owner confirmations seen by the kernel" : "owner confirmations seen by the kernel",
+  { "kc",    INKVAULT_DEV_COMMANDS ? "[test | band <op> [arg] | cancel] owner confirmations seen by the kernel" : "owner confirmations seen by the kernel",
              cmd_kc },
   { "fault", INKVAULT_DEV_COMMANDS ? "[clear|test read|undef|stack|irq] last fault, stack use"
                                    : "[clear] last fault, stack use", fault_cmd },

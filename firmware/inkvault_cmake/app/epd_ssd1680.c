@@ -7,6 +7,7 @@
 
 #include "main.h"
 #include "mx_spi1.h"
+#include "kband.h"
 
 #define PIN_CS_PORT    HAL_GPIOB
 #define PIN_CS         HAL_GPIO_PIN_5
@@ -17,7 +18,6 @@
 #define PIN_BUSY_PORT  HAL_GPIOA
 #define PIN_BUSY       HAL_GPIO_PIN_8
 
-#define SPI_TIMEOUT_MS   100u
 #define BUSY_TIMEOUT_MS  45000u   /* FULL refresh takes ~21 s at room temperature */
 
 /* SSD1680 commands */
@@ -173,12 +173,12 @@ bool epd_busy_pin(void)
   return HAL_GPIO_ReadPin(PIN_BUSY_PORT, PIN_BUSY) == HAL_GPIO_PIN_SET;
 }
 
+/* Blocking transfers go through the kernel (kband.h), which adds its confirmation band to the panel. */
 static epd_status_t spi_tx(const uint8_t *data, uint32_t len)
 {
-  hal_spi_handle_t *h = mx_spi1_gethandle();
   while (len > 0u) {
     uint32_t n = len > 1024u ? 1024u : len;
-    if (HAL_SPI_Transmit(h, data, n, SPI_TIMEOUT_MS) != HAL_OK) {
+    if (kband_tx(data, n) != 0) {
       return EPD_ERR_SPI;
     }
     data += n;

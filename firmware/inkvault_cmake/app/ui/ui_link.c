@@ -769,8 +769,12 @@ static void render_newpw(void)
 {
   ui_status_bar("password", "change", false);
   int y = UI_TOP + 9;
-  ui_text_center(y, "NEW PASSWORD", UF_14B, GFX_BLACK);
-  y += 24;
+  if (ui_band()) {
+    y = UI_BAND_TOP;                                   /* the kernel's band: "SAVE CHANGES TO <entry>" */
+  } else {
+    ui_text_center(y, "NEW PASSWORD", UF_14B, GFX_BLACK);
+    y += 24;
+  }
   y = label(y, "site");
   y = site_box(y, l.site) + 4;
   y = label(y, "entry");
@@ -784,7 +788,7 @@ static void render_newpw(void)
 static void render_pair(void)
 {
   ui_status_bar("pair", "link setup", false);
-  int y = UI_TOP + 3;
+  int y = ui_band() ? UI_BAND_TOP : UI_TOP + 3;
   ui_text(UI_MARGIN, y, "a computer wants an", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 12, "encrypted link.", UF_12, GFX_BLACK);
   y += 32;
@@ -837,11 +841,13 @@ static void render_progress(void)
 static void render_ask(void)
 {
   ui_status_bar("computer", "request", false);
-  gfx_rect(4, 18, UI_W - 8, 26, GFX_BLACK);
-  if (ui_text_w(l.head, UF_14B) <= UI_W - 12) {
-    ui_text_center(24, l.head, UF_14B, GFX_BLACK);
-  } else {                                             /* "UPDATE FIRMWARE?": the bold font is too wide */
-    ui_text_center(25, l.head, UF_12, GFX_BLACK);
+  if (!ui_band()) {                                    /* armed: the kernel's band names the request */
+    gfx_rect(4, 18, UI_W - 8, 26, GFX_BLACK);
+    if (ui_text_w(l.head, UF_14B) <= UI_W - 12) {
+      ui_text_center(24, l.head, UF_14B, GFX_BLACK);
+    } else {                                           /* "UPDATE FIRMWARE?": the bold font is too wide */
+      ui_text_center(25, l.head, UF_12, GFX_BLACK);
+    }
   }
   for (int i = 0; i < LINES; i++) ui_text(UI_MARGIN, 52 + 14 * i, l.line[i], UF_12, GFX_BLACK);
   ui_hline_dotted(UI_MARGIN, 128, UI_W - 2 * UI_MARGIN);

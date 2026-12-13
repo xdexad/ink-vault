@@ -37,6 +37,7 @@ Order used: `wipe.txt`, (demo vault), `vix.txt`, `unlock.txt`, `totp.txt`, `gene
 | `generator.txt` | password generator: characters, options, diceware passphrase |
 | `wipe.txt` | geek mode: three wrong PINs, angry Vix before the last try, ghost after the erase. **Erases the vault** |
 | `vix.txt` | geek mode: Vix dozing on the lock screen, wagging on the About screen |
+| `fill.txt` | a fill: the request from `inkvault_agent.link fill` (DevHub example plan), the B4 hold, typing, fill ended. Run on the test host with the board's USB: `hid_capture.py` grabs what it types (vault from `host/demo_vault.json`, unlocked) |
 
 ## Stills of the fill screens (2026-12-07)
 

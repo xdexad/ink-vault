@@ -47,8 +47,17 @@ static uint32_t *page(void) { return (uint32_t *)(uintptr_t)floor_base; }
 
 int main(void)
 {
+  /* The code under test keeps flash addresses in 32 bits: the page must sit below 4 GB. MAP_32BIT exists on
+   * x86-64 only; elsewhere (the ARM64 development host) ask for a low address. */
+#ifdef MAP_32BIT
   void *p = mmap(NULL, IV_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
-  if (p == MAP_FAILED) { perror("mmap"); return 1; }
+#else
+  void *p = MAP_FAILED;
+  for (uintptr_t a = 0x10000000u; p == MAP_FAILED && a < 0xF0000000u; a += 0x10000000u) {
+    p = mmap((void *)a, IV_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  }
+#endif
+  if (p == MAP_FAILED || (uintptr_t)p > 0xFFFFFFFFu - IV_PAGE_SIZE) { perror("mmap below 4 GB"); return 1; }
   floor_base = (uint32_t)(uintptr_t)p;
   memset(p, 0xFF, IV_PAGE_SIZE);
 

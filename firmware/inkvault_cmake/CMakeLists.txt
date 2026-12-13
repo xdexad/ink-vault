@@ -57,6 +57,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/sandbox.c
   app/kernel.c
   app/kconfirm.c
+  app/kconfirm_text.c
+  app/kband.c
   app/pvd.c
   app/tamp.c
   app/console/cmd_device.c
@@ -195,6 +197,16 @@ set_source_files_properties(app/gen/wordlist.c app/gen/pwgen.c PROPERTIES COMPIL
 # Drawing into the frame buffers is per pixel; -O2 makes a frame several times faster.
 set_source_files_properties(app/gfx/gfx.c app/gfx/fonts.c app/gfx/ivg/ivg_decode.c app/ui/ui_draw.c
                             PROPERTIES COMPILE_OPTIONS "-O2")
+# ST's HAL/LL drivers are about a quarter of the code at -O0; -Os keeps the firmware well inside
+# its 472 KB slot. The sources come in through an INTERFACE library, so mark them here.
+file(GLOB_RECURSE IV_ST_DRIVER_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/stm32c5xx_drivers/*.c)
+set_source_files_properties(${IV_ST_DRIVER_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
+# The screens, the development console and the games hold no secrets and are not timing critical:
+# -Os as well. Crypto, the vault, the kernel and the link stay at the preset's level.
+file(GLOB IV_SIZE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/app/ui/*.c ${CMAKE_CURRENT_SOURCE_DIR}/app/console/*.c
+     ${CMAKE_CURRENT_SOURCE_DIR}/app/games/*.c)
+list(REMOVE_ITEM IV_SIZE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/app/ui/ui_draw.c)
+set_source_files_properties(${IV_SIZE_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
 
 target_link_options(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional linker flags here

@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "crc32.h"
+#include "kconfirm.h"
+#include "kernel.h"
+#include "settings.h"
 #include "crypto.h"
 #include "main.h"
 #include "nvm.h"
@@ -328,6 +331,14 @@ vault_result_t vault_save_settings2(uint32_t settings, uint16_t ext)
 {
   if (state == VAULT_NONE) return VAULT_ERR_STATE;
   if (settings == cur.settings && ext == vault_settings_ext()) return VAULT_OK;
+  /* Locking later (or never) or switching the USB-loss lock off is stored only after the owner held B4
+   * on the kernel's band naming the new values (kconfirm.h); stricter values need nothing. */
+  if (kernel_serving((const void *)vault_save_settings2) && settings_weaker(cur.settings, vault_settings_ext(), settings, ext)) {
+    uint16_t al = 0;
+    bool usb = false;
+    settings_guard(settings, ext, &al, &usb);
+    if (!kconfirm_take(KC_OP_SETTINGS, kconfirm_settings_arg(al, usb))) return VAULT_ERR_HOLD;
+  }
   state_rec_t rec = cur;                  /* same key, salt, counter: only the settings change */
   rec.settings = settings;
   rec.settings_ext = (uint8_t)ext;
@@ -343,8 +354,8 @@ vault_result_t vault_save_settings(uint32_t settings)
 const char *vault_result_name(vault_result_t r)
 {
   static const char *const n[] = { "ok", "6 hex symbols needed", "wrong PIN", "wrong PIN: wiped",
-                                   "not allowed now", "flash error", "crypto error" };
-  return (r <= VAULT_ERR_CRYPTO) ? n[r] : "?";
+                                   "not allowed now", "flash error", "crypto error", "needs a B4 hold" };
+  return (r <= VAULT_ERR_HOLD) ? n[r] : "?";
 }
 
 const char *vault_state_name(vault_state_t s)

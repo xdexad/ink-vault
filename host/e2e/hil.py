@@ -31,10 +31,10 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "settings",
-          "gate", "secure", "kconfirm", "migrate", "clean", "signed", "update"]
+          "gate", "secure", "kconfirm", "band", "migrate", "clean", "signed", "update"]
 SLOW = {"lockcycle", "usbloss", "secure", "migrate", "signed", "update"}
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
-UART_ONLY = {"games", "order", "fp", "kconfirm", "clean"}          # these talk to the board over the ST-LINK UART only
+UART_ONLY = {"games", "order", "fp", "kconfirm", "band", "clean"}          # these talk to the board over the ST-LINK UART only
 
 
 def on_usb(wait=25.0):

@@ -145,6 +145,20 @@ static void finish_data(uint8_t status, const uint8_t *data, uint16_t len)
   }
 }
 
+/* SETTINGS_SET fields (below) */
+enum { SET_MODE = 1, SET_AUTOLOCK, SET_SLEEP, SET_TZ, SET_FULL, SET_LEDS, SET_IDLE, SET_USB_LOCK, SET_HOST_INFO,
+       SET_LIST_ORDER, SET_THEME };
+
+/* The protective settings after a SETTINGS_SET request (kconfirm.h, KC_OP_SETTINGS). */
+static uint32_t setting_arg(const uint8_t *p, uint16_t len)
+{
+  uint32_t al = ui_autolock();
+  bool usb = ui_usb_lock();
+  if (len == 3u && p[0] == SET_AUTOLOCK) al = (uint32_t)p[1] | (uint32_t)p[2] << 8;
+  if (len == 2u && p[0] == SET_USB_LOCK) usb = p[1] != 0u;
+  return kconfirm_settings_arg(al, usb);
+}
+
 static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, const char *const lines[5])
 {
   if (s.state == ST_WAITING) return LINK_ERR_BUSY;
@@ -158,6 +172,7 @@ static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, 
                                               (uint32_t)p[3] << 24); break;
     case OP_RESTORE: kconfirm_arm(KC_OP_RESTORE, 0u); break;
     case OP_DFU:     kconfirm_arm(KC_OP_DFU, 0u); break;
+    case OP_SETTING: kconfirm_arm(KC_OP_SETTINGS, setting_arg(p, len)); break;
     default:         break;
   }
   s.op = op;
@@ -848,9 +863,6 @@ static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
 /* ------------------------------------------------------------------ */
 /* SETTINGS_GET / SETTINGS_SET (v4, for the host app)                   */
 
-enum { SET_MODE = 1, SET_AUTOLOCK, SET_SLEEP, SET_TZ, SET_FULL, SET_LEDS, SET_IDLE, SET_USB_LOCK, SET_HOST_INFO,
-       SET_LIST_ORDER, SET_THEME };
-
 /* Response: version 1, mode u8 (0 strict, 1 geek), autolock_s u16, sleep_s u16, tz_min i16,
  * full_refresh u8 (0 rare, 1 normal, 2 off), leds u8, idle_s u16, usb_lock u8, host_info u8,
  * list_order u8 (0 added, 1 A-Z), theme u8 (0 light, 1 dark);
@@ -955,6 +967,7 @@ static void exec_setting(void)
     case SET_THEME:    ui_set_dark(v != 0u); break;
     default:           ui_set_leds(v != 0u); break;
   }
+  kconfirm_cancel();                                  /* a grant a stricter value did not need */
   finish(LINK_OK, 0);
   ui_link_done("setting changed", "", false);
 }

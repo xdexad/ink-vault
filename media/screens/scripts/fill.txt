@@ -1,0 +1,14 @@
+# A fill: the request on the e-paper, the B4 hold, the device types (demo vault, unlocked, paired or plain link).
+# What the board types is grabbed by hid_capture.py on the test host, so it reaches no window there.
+console ui sleep 0
+gif 2026-12-13_fill
+spawn python3 ../firmware/tools/hid_capture.py --idle 8 --wait-device 3 > /dev/null
+wait 1.5
+spawn python3 -m inkvault_agent.link fill inkvault_agent/link/examples/login_devhub.json > /dev/null
+wait 3.5
+shot 3000
+long 4 2500
+wait 2
+shot 2500
+gif -
+console ui sleep 300

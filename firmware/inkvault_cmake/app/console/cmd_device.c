@@ -371,10 +371,23 @@ static void mpu_calls(bool reset)
 void cmd_kc(int argc, char **argv)
 {
   uint32_t st = kconfirm_status();
-  console_printf("kconfirm: %s op %lu, %s, button pins %s\n", (st & 1u) ? "armed" : "not armed",
+  console_printf("kconfirm: %s op %lu, %s, button pins %s, band %s\n", (st & 1u) ? "armed" : "not armed",
                  (unsigned long)((st >> 8) & 0xFFu), (st & 2u) ? "held" : "no hold",
-                 (st & 4u) ? "locked" : "NOT LOCKED");
+                 (st & 4u) ? "locked" : "NOT LOCKED", (st & 8u) ? "shown" : "not shown");
 #if INKVAULT_DEV_COMMANDS
+  /* kc band <op> [arg]: arm as a screen would and refresh: the kernel's band appears at the top */
+  if (argc >= 3 && strcmp(argv[1], "band") == 0) {
+    kconfirm_arm((uint32_t)atoi(argv[2]), argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 0) : 0u);
+    display_request(false);
+    console_puts("kc band: armed, the next refresh shows the band\n");
+    return;
+  }
+  if (argc >= 2 && strcmp(argv[1], "cancel") == 0) {
+    kconfirm_cancel();
+    display_request(false);
+    console_puts("kc: cancelled, the next refresh takes the band away\n");
+    return;
+  }
   if (argc < 2 || strcmp(argv[1], "test") != 0) return;
   if (vault_key() == NULL) {
     console_puts("kc test: unlock the vault first\n");
@@ -473,7 +486,8 @@ void cmd_mpu(int argc, char **argv)
     if (strcmp(argv[2], "nullwrite") == 0) {
       console_puts("writing through a NULL pointer (expect MemManage) ...\n");
       console_flush();
-      volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)0x20u;   /* not 0: a store to NULL may be dropped */
+      volatile uintptr_t addr = 0x20u;   /* not 0: a store to NULL may be dropped; volatile: no constant */
+      volatile uint32_t *p = (volatile uint32_t *)addr;
       *p = 0u;
       console_puts("returned: the write was not blocked (MPU off?)\n");
       return;
@@ -692,6 +706,18 @@ void cmd_rng(int argc, char **argv)
   console_puts("\n");
 }
 
+/* A weaker auto-lock or usb lock is stored only after a B4 hold (vault_save_settings2); on a
+ * development build the console is the owner and grants it. Release builds keep the stored value. */
+static void settings_console_grant(uint16_t autolock_s, bool usb_lock)
+{
+#if INKVAULT_DEV_COMMANDS
+  kconfirm_grant_dev(KC_OP_SETTINGS, kconfirm_settings_arg(autolock_s, usb_lock));
+#else
+  (void)autolock_s;
+  (void)usb_lock;
+#endif
+}
+
 void cmd_ui(int argc, char **argv)
 {
   const char *sub = (argc > 1) ? argv[1] : "";
@@ -700,10 +726,23 @@ void cmd_ui(int argc, char **argv)
   else if (strcmp(sub, "tz") == 0 && argc > 2) {
     if (!ui_set_tz((int16_t)atoi(argv[2]))) console_puts("tz: -720..840 minutes, multiple of 15\n");
   }
-  else if (strcmp(sub, "autolock") == 0 && argc > 2) ui_set_autolock((uint16_t)atoi(argv[2]));
+  else if (strcmp(sub, "autolock") == 0 && argc > 2) {
+    uint16_t want = (uint16_t)atoi(argv[2]), al = 0;
+    for (uint32_t k = 0; k < SETTINGS_AUTOLOCK_COUNT; k++) {     /* as ui_set_autolock: largest step <= want */
+      if (settings_autolock_s[k] <= want) al = settings_autolock_s[k];
+    }
+    settings_console_grant(al, ui_usb_lock());
+    ui_set_autolock(want);
+    kconfirm_cancel();
+  }
   else if (strcmp(sub, "leds") == 0 && argc > 2) ui_set_leds(strcmp(argv[2], "off") != 0);
   else if (strcmp(sub, "sleep") == 0 && argc > 2) ui_set_sleep((uint16_t)atoi(argv[2]));
-  else if (strcmp(sub, "usblock") == 0 && argc > 2) ui_set_usb_lock(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "usblock") == 0 && argc > 2) {
+    bool on = strcmp(argv[2], "off") != 0;
+    settings_console_grant(ui_autolock(), on);
+    ui_set_usb_lock(on);
+    kconfirm_cancel();
+  }
   else if (strcmp(sub, "hostinfo") == 0 && argc > 2) ui_set_host_info(strcmp(argv[2], "off") != 0);
   else if (strcmp(sub, "theme") == 0 && argc > 2 && (strcmp(argv[2], "dark") == 0 || strcmp(argv[2], "light") == 0)) {
     ui_set_dark(strcmp(argv[2], "dark") == 0);
@@ -768,6 +807,12 @@ void cmd_ui(int argc, char **argv)
                  ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
                  ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
                  ui_host_info() ? "on" : "off", ui_sort_az() ? "A-Z" : "added", ui_dark() ? "dark" : "light");
+  if (vault_state() != VAULT_NONE) {
+    uint16_t al = 0;
+    bool usb = false;
+    settings_guard(vault_settings(), vault_settings_ext(), &al, &usb);
+    console_printf("stored   autolock %u s, usb lock %s\n", (unsigned)al, usb ? "on" : "off");
+  }
   if (vault_key()) {
     char st[24];
     ui_storage_str(st, sizeof(st));

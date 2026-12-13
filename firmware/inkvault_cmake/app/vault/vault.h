@@ -31,6 +31,7 @@ typedef enum {
   VAULT_ERR_STATE,        /* operation not allowed in this state */
   VAULT_ERR_FLASH,
   VAULT_ERR_CRYPTO,       /* RNG/SAES/AES failure or self-test failed */
+  VAULT_ERR_HOLD,         /* weaker settings without the owner's B4 hold (kconfirm.h) */
 } vault_result_t;
 
 /* Scan the state pages; call once at boot (after the crypto self-test). */

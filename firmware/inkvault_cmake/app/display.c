@@ -4,6 +4,7 @@
  * drawn by a renderer callback (the UI). */
 #include "cycles.h"
 #include "display.h"
+#include "kband.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -553,5 +554,22 @@ void display_cmd_fb(int argc, char **argv)
       console_puts(line);
     }
   }
+#if INKVAULT_DEV_COMMANDS
+  static uint8_t band[KBAND_ROWS * EPD_ROW_BYTES];
+  if (kband_copy(band, sizeof(band)) != 0u) {          /* the kernel's confirmation band on the panel */
+    console_puts("BAND\n");
+    for (uint32_t i = 0; i < sizeof(band); i += 32u) {
+      char line[70];
+      for (uint32_t k = 0; k < 32u; k++) {
+        static const char hx[] = "0123456789abcdef";
+        line[2 * k] = hx[band[i + k] >> 4];
+        line[2 * k + 1] = hx[band[i + k] & 15u];
+      }
+      line[64] = '\n';
+      line[65] = '\0';
+      console_puts(line);
+    }
+  }
+#endif
   console_puts("END\n");
 }

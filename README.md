@@ -129,6 +129,9 @@ reopen the encrypted link.
 
 ## How a fill works
 
+<p align="center"><img src="media/screens/2026-12-13_fill.gif" width="200" alt="A fill on the device: the request, a hold of B4 on ALLOW, the fields typed, fill ended"><br>
+<sub>a real fill, captured from the device: the request, a hold of B4, the device types, the fill ends</sub></p>
+
 <table>
 <tr>
 <td align="center"><img src="media/screens/2026-12-07_fill-login.png" width="128" alt="Fill request: site, entry, what will be typed"></td>

@@ -80,8 +80,9 @@ The flash of the STM32C5A3 has two banks. InkVault uses them as follows (`app/st
 per bit on this part) impossible to program or erase. Protected pages can be released again only at RDP L0, so
 at L2 the protection is permanent. For InkVault:
 
-- **Firmware (bank 1):** protecting the whole application, or at least a first boot stage (section 4), stops a
-  firmware bug, a stray write or an update path from replacing code. At run time the memory protection unit
+- **Firmware (bank 1):** protecting the bootloader (section 4: WRP group 0, never the version floor page) stops a
+  firmware bug, a stray write or an update path from replacing the code that checks signatures. The application
+  slot cannot be protected: the bootloader rewrites it at every update. At run time the memory protection unit
   already keeps bank 1 read-only for the firmware itself.
 - **Vault (bank 2):** the vault is a log that is written and erased all the time, so its pages must stay
   writable. RM0522 says a **bank erase aborts if the bank contains a write-protected or hide-protected page**;
@@ -120,14 +121,20 @@ counter), not a finished signature check of the application. A final InkVault wo
 3. It raises the HDPL, which hides itself and its key, and starts the application.
 
 Since 1.3.0 InkVault has steps 1 and 2 without the option bytes. A first stage at `0x0800 0000`
-(`firmware/bootloader/`: 24 KB of code and an 8 KB version-floor page) checks the signed manifest and the image
+(`firmware/bootloader/`: a 24 KB code area, under 16 KB used, and an 8 KB version-floor page) checks the signed manifest and the image
 hash on the HASH and PKA engines at every start.
 It is also the only USB update path, and it refuses unsigned, foreign and (in the release bootloader) older
 images ([firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md)).
 
 What a final device adds:
 
-- WRP over its four pages (two WRP groups), so it becomes immutable;
+- WRP over **group 0 only** (pages 0 and 1, `0x0800 0000` – `0x0800 3FFF`), so the bootloader becomes immutable.
+  On the STM32C5A3 one WRP bit covers two pages (RM0522 §6.5.5, table 29), and the bootloader's last page
+  (page 3, the version floor) shares group 1 with page 2. The floor page must stay writable: the release
+  bootloader records every newer version there *after* it has erased the manifest, so with page 3 protected every
+  update would stop with "version floor write failed" and leave the device in update mode for good. The
+  bootloader code is under 16 KB and fits in group 0 (`firmware/tools/build_matrix.sh` prints its size against
+  that limit); page 2 stays empty, and the bootloader never runs code from it;
 - `BOOTADD` at `0x0800 0000` with `BOOT_LOCK`, so BOOT0 can no longer start the ROM bootloader;
 - RDP.
 
@@ -161,8 +168,8 @@ ST's ROM bootloader is no longer reachable from the firmware of a release build:
 `dfu rom`, and BOOT0 needs the board in hand. A final device:
 
 - keeps the signing key offline;
-- protects the bootloader pages with WRP and locks the boot address (sections 3, 4), so the trusted keys cannot
-  be swapped;
+- protects the bootloader code with WRP (group 0, section 4) and locks the boot address, so the trusted keys
+  cannot be swapped;
 - or builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field.
 
 The vault in bank 2 survives an application update, as it does today.
@@ -280,17 +287,30 @@ refuse an application call without that grant:
 | `entry_write`, `entry_update` | changing an existing entry (that entry); new entries, pinning and staging a new password are free |
 | `backup_restore_record` | the records of a restore after RESTORE ALL? |
 | `piv_resume`, `piv_generate_now`, `piv_pin_reset` | smart-card signature, new key, PIN reset |
+| `vault_save_settings2` | storing settings that protect less: a later auto-lock or none, the USB-loss lock off (the values shown) |
 
 `kc test` (development console) runs these calls from the application without a hold and checks that each is
 refused, and that the button pins cannot be reconfigured; `host/e2e/hw_checks.py kconfirm` runs it on the board,
 `firmware/tests/host/test_kconfirm.c` tests the logic on the PC. The development console's emulated buttons and
 a debugger (`firmware/tools/swd_buttons.py`) count as presses: both already control the device.
 
+**The kernel's own words on the panel** (`app/kband.c`, `app/kconfirm_text.c`). Every byte the application sends
+to the e-paper goes through the kernel: commands one at a time through a kernel call, the two RAM planes by DMA
+only while D/C selects data. Just before the panel's Master Activation command the kernel checks whether a
+confirmation is armed. If one is, it writes its own band into the top 34 rows of the panel RAM: white text on black,
+two lines it builds itself from the operation and the value it binds to (DELETE + the entry title read from the
+vault, SET CLOCK + the date and time, WEAKER SETTINGS + the auto-lock and USB-lock values, UPDATE FIRMWARE, ...).
+Every refresh while it stays armed carries the band; the next refresh after it ends takes it away again (in display
+mode 2 the band is written as the old image, so the changed pixels are driven back). The kernel counts a B4 hold
+only once the refresh that carried the band has finished (the panel's BUSY line low again), so the owner has seen
+the kernel's text before the hold starts. `hw_checks.py band` checks this on the board, including the settings
+confirmation; `test_kconfirm.c` the timing rule.
+
 What is left for a final device:
 
-- the screen text is still application code: a bug in the USB or link code can no longer read the vault key or
-  take an approval without a button press, but it could show one request and arm another. Drawing the approval
-  screens in the kernel would close this;
+- a hostile application, not only a buggy one, can still hide the band: it can load its own waveform table, or
+  flip D/C while a DMA plane is running. The band closes the confusing-screen case (one request shown, another
+  armed) for application bugs; against hostile code the display would have to be driven by the kernel alone;
 - while the vault is unlocked the application reads entries by design (it shows, types and sends them);
 - the application decides when to ask for USB firmware-update mode (section 5 removes that mode or signs it).
 

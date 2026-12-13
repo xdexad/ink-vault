@@ -49,6 +49,13 @@ On every screen where the computer asks for permission: **hold B4 to allow, pres
 must start while that request is on the screen; a button that was already down when the request appeared
 does not count.
 
+**The black band at the top.** While the device waits for such a hold, the top of the screen shows a black band
+with two lines in white, for example `DELETE` / `github.com` or `SET CLOCK (UTC)` / `2026-12-13 14:05`. The
+security core of the firmware writes this band itself, from what it will really allow, not from what the rest of
+the screen says. Read the band before you hold B4: if it does not match what you want, press B1. The hold counts
+from the moment the band is on the screen, so a hold that started while the screen was still changing needs a
+moment longer.
+
 ## 3. First start
 
 1. Connect the e-paper **before** powering the board (see [HARDWARE.md](HARDWARE.md)), then plug in CN1 and
@@ -444,6 +451,11 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | screen clean | `flash` (`running` while it runs) | START (B4) cleans a ghosted panel: full refreshes in black, red, white and patterns, about 21 s each, until any button is pressed (that press does nothing else), at most 10 hours. A panel stored for years can show an old image faintly; leave it running for half an hour or more. The vault still locks on time; the device does not sleep while it runs; a request from the computer stops it. Console: `epd restore [minutes] [all\|solid\|pattern]`, `epd restore stop` |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
 | update | `over USB` | hold UPDATE (B4) to put the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
+
+Settings that protect less are stored only after a hold: a longer **auto-lock** (or off) and **usb lock**
+off. BACK then shows **SAVE SETTINGS?** with the new values and the band `WEAKER SETTINGS` / `lock 10m usb on`;
+hold B4 to store them, or press B3 (UNDO) to keep the old ones. A shorter auto-lock or usb lock on is stored
+without a question.
 
 The desktop app can change some settings too; every such change asks "CHANGE SETTING?" on the device. The
 computer may switch **usb lock** on, never off.

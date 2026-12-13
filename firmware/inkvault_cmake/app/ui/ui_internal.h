@@ -8,6 +8,12 @@
 #include "buttons.h"
 #include "settings.h"
 #include "ui_draw.h"
+#include "kband.h"
+
+/* While the kernel waits for a confirmation it writes its own band over the top KBAND_ROWS rows of
+ * every refresh (kband.h); screens that arm it start their content at UI_BAND_TOP. */
+#define UI_BAND_TOP ((int)KBAND_ROWS + 4)
+bool ui_band(void);
 
 typedef enum {
   UI_BOOT = 0,
@@ -84,6 +90,9 @@ void ui_settings_load(void);             /* from the vault (defaults without one
 void ui_settings_mark(void);
 bool ui_settings_commit(bool store);
 bool ui_settings_dirty(void);
+/* The changes on the settings screen protect less than the stored values (settings_weaker): the
+ * kconfirm value for the owner's hold. */
+bool ui_settings_weaker(uint32_t *arg);
 
 /* ui_settings.c */
 void ui_settings_open(void);

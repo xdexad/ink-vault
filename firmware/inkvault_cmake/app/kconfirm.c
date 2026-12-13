@@ -2,6 +2,8 @@
  * privileged part of RAM, so the application can neither read nor change the state below. */
 #include "kconfirm.h"
 
+#include <string.h>
+
 #include "kernel.h"
 #include "main.h"
 #include "rtc_clock.h"
@@ -13,6 +15,7 @@
 #define LOCK_B  ((1u << 0) | (1u << 3) | (1u << 4))
 #define LOCK_H  ((1u << 4) | (1u << 5))
 #define B4_BIT  0x08u
+#define BUSY_PA 8u                  /* the panel's BUSY output, PA8: high while a refresh runs */
 
 volatile uint8_t kconfirm_dbg_mask;
 
@@ -31,6 +34,12 @@ static struct {
   uint32_t arm_ms;
   uint32_t grant_ms;
   uint32_t held_ms;
+  uint32_t seq;                     /* counts armings: a band belongs to one */
+  bool sent;                        /* a refresh carrying this arming's band was started */
+  bool shown;                       /* ... and has finished: the band is on the panel */
+  uint32_t sent_ms;
+  char l1[KCONFIRM_LINE + 1u];
+  char l2[KCONFIRM_LINE + 1u];
 } kc;
 
 static bool lock_port(GPIO_TypeDef *g, uint32_t pins)
@@ -72,6 +81,9 @@ void kconfirm_tick(void)
     if ((now - kc.grant_ms) > KCONFIRM_GRANT_MS) kc.armed = kc.granted = false;
     return;
   }
+  if (!kc.shown && kc.sent && (now - kc.sent_ms) >= KCONFIRM_SHOWN_MS && (GPIOA->IDR & (1u << BUSY_PA)) == 0u) {
+    kc.shown = true;
+  }
   bool down = b4_pressed() || ((kconfirm_dbg_mask | virt_mask) & B4_BIT) != 0u;
   if (!down) {
     kc.seen_up = true;
@@ -79,6 +91,10 @@ void kconfirm_tick(void)
     return;
   }
   if (!kc.seen_up) return;
+  if (!kc.shown) {                  /* the hold counts from the moment the kernel's band is visible */
+    kc.held_ms = 0;
+    return;
+  }
   if (++kc.held_ms >= KCONFIRM_HOLD_MS) {
     kc.granted = true;
     kc.grant_ms = now;
@@ -108,7 +124,13 @@ static void irq_restore(uint32_t m)
 void kconfirm_arm(uint32_t op, uint32_t arg)
 {
   if (op == KC_OP_NONE || op >= KC_OP_COUNT) return;
+  char l1[KCONFIRM_LINE + 1u], l2[KCONFIRM_LINE + 1u];
+  kconfirm_describe(op, arg, l1, l2);          /* outside the interrupt lock: it may read the vault */
   uint32_t m = irq_off();
+  memcpy(kc.l1, l1, sizeof(kc.l1));
+  memcpy(kc.l2, l2, sizeof(kc.l2));
+  kc.seq++;
+  kc.sent = kc.shown = false;
   kc.armed = true;
   kc.granted = false;
   kc.seen_up = false;
@@ -128,7 +150,31 @@ void kconfirm_cancel(void)
 
 uint32_t kconfirm_status(void)
 {
-  return (kc.armed ? 1u : 0u) | (kc.granted ? 2u : 0u) | (pins_locked ? 4u : 0u) | (kc.armed ? (uint32_t)kc.op << 8 : 0u);
+  return (kc.armed ? 1u : 0u) | (kc.granted ? 2u : 0u) | (pins_locked ? 4u : 0u) | (kc.armed && kc.shown ? 8u : 0u) |
+         (kc.armed ? (uint32_t)kc.op << 8 : 0u);
+}
+
+bool kconfirm_band(char l1[KCONFIRM_LINE + 1u], char l2[KCONFIRM_LINE + 1u], uint32_t *seq)
+{
+  uint32_t m = irq_off();
+  bool armed = kc.armed;
+  if (armed) {
+    memcpy(l1, kc.l1, KCONFIRM_LINE + 1u);
+    memcpy(l2, kc.l2, KCONFIRM_LINE + 1u);
+    *seq = kc.seq;
+  }
+  irq_restore(m);
+  return armed;
+}
+
+void kconfirm_band_sent(uint32_t seq)
+{
+  uint32_t m = irq_off();
+  if (kc.armed && kc.seq == seq && !kc.sent) {   /* a later refresh keeps it shown: the band stays drawn */
+    kc.sent = true;
+    kc.sent_ms = ms;
+  }
+  irq_restore(m);
 }
 
 bool kconfirm_take(kc_op_t op, uint32_t arg)

@@ -7,6 +7,7 @@
 #   firmware/tools/remote.sh flash [VAR=… ...]    sync + build + flash over SWD + verify + reset
 #   firmware/tools/remote.sh reset                hardware reset over SWD (also wakes from Standby)
 #   firmware/tools/remote.sh uart <args...>       firmware/tools/uart.py there (ST-LINK console found by id)
+#   firmware/tools/remote.sh matrix               sync + every build option combination there (build_matrix.sh)
 #   firmware/tools/remote.sh test [--fuzz]        sync + host/e2e/regress.sh there
 #   firmware/tools/remote.sh sh <command...>      any command in the working copy there
 #
@@ -51,10 +52,11 @@ case "${1:-}" in
   flash) shift; sync_tree; remote "env $(args "$@") firmware/tools/build_flash.sh flash" ;;
   reset) remote "firmware/tools/build_flash.sh reset" ;;
   uart)  shift; remote "python3 -u firmware/tools/uart.py $(args "$@")" ;;
+  matrix) sync_tree; remote "firmware/tools/build_matrix.sh" ;;
   test)  shift; sync_tree; remote "host/e2e/regress.sh $(args "$@")" ;;
   sh)    shift; remote "$*" ;;
   *)
-    echo "usage: $0 sync | build [VAR=…] | flash [VAR=…] | reset | uart <args> | test [--fuzz] | sh <command>" >&2
+    echo "usage: $0 sync | build [VAR=…] | flash [VAR=…] | reset | matrix | uart <args> | test [--fuzz] | sh <command>" >&2
     exit 1
     ;;
 esac

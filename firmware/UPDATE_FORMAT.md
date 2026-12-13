@@ -109,6 +109,12 @@ raises an NMI at every read. If that happens while the bootloader reads the mani
 erases that page and restarts. A damaged manifest then means "no firmware" (update mode), and a damaged floor page
 means "no floor recorded" (the installed firmware raises it again). The device does not stop at every start.
 
+`firmware/tools/ecc_cut.py` provokes this on the board over SWD (user flash only). A reset during a page erase did
+not leave an ECC error: FLASH_OPSR reported the erase as interrupted, and the page read back erased. A reset in the
+middle of programming one 128-bit flash word did (`--program`: FLASH_ECCDETR `0x8000 0800`, a double error at
+offset `0x8000`). The development bootloader then erased the manifest page at the next start and came up in update
+mode. The floor page goes through the same handler; only a release bootloader reads it.
+
 The update can be cut off at any point: a cable pulled, power lost, the computer gone (3 s without data, or the
 port closed and opened again). The device then has no valid manifest, and the bootloader stays in update mode
 at every start until a good file is written. It never starts a half-written image.
@@ -170,7 +176,9 @@ hashes and whether the bootloader trusts its key.
   - over SWD (ST-LINK);
   - over ST's ROM bootloader (BOOT0 pin, or `dfu rom` on a development build).
 
-  A finished device protects the bootloader pages with WRP and sets RDP; the owner decides that.
+  A finished device protects the bootloader code with WRP and sets RDP; the owner decides that. Only WRP group 0
+  (pages 0 and 1) may be protected: the floor page (page 3) shares group 1 with page 2 and must stay writable, or
+  every newer update stops after the manifest is erased (`docs/HARDENING.md` §4).
 - **Version floor.** The manifest is erased first thing during an update. "Not older than the
   installed firmware" alone would therefore let an update that was cut off on purpose be followed by an older
   signed release. The release bootloader also keeps a version floor in its own last page (`0x0800 6000`), which

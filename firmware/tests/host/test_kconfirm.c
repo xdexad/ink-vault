@@ -54,6 +54,32 @@ static void run(uint32_t ms)
 
 static bool granted(void) { return (kconfirm_status() & 2u) != 0u; }
 
+/* kconfirm_text.c is a kernel object that reads the vault; the band text is not tested here. */
+void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], char l2[KCONFIRM_LINE + 1u])
+{
+  (void)arg;
+  snprintf(l1, KCONFIRM_LINE + 1u, "op %u", (unsigned)op);
+  l2[0] = '\0';
+}
+
+/* What kband.c does at the next Master Activation: the refresh with this arming's band started. */
+static void band_sent(void)
+{
+  char l1[KCONFIRM_LINE + 1u], l2[KCONFIRM_LINE + 1u];
+  uint32_t seq = 0;
+  if (kconfirm_band(l1, l2, &seq)) kconfirm_band_sent(seq);
+}
+
+/* Arm and let the band's refresh finish (BUSY is low in these tests unless set). */
+static void arm(uint32_t op, uint32_t arg)
+{
+  kconfirm_arm(op, arg);
+  band_sent();
+  run(KCONFIRM_SHOWN_MS);
+}
+
+static bool band_shown(void) { return (kconfirm_status() & 8u) != 0u; }
+
 int main(void)
 {
   wire();
@@ -65,7 +91,7 @@ int main(void)
   CHECK(!kconfirm_take(KC_OP_DFU, 0));
 
   /* armed: 499 ms is not enough, 500 ms is; used once, for that operation and value only */
-  kconfirm_arm(KC_OP_DELETE, 7);
+  arm(KC_OP_DELETE, 7);
   CHECK((kconfirm_status() & 1u) && ((kconfirm_status() >> 8) & 0xFFu) == KC_OP_DELETE);
   run(5); b4(true); run(499);
   CHECK(!granted());
@@ -79,7 +105,7 @@ int main(void)
 
   /* a hold that started before the screen does not count until B4 goes up */
   b4(true); run(100);
-  kconfirm_arm(KC_OP_DFU, 0);
+  arm(KC_OP_DFU, 0);
   run(2000);
   CHECK(!granted());
   b4(false); run(5); b4(true); run(600);
@@ -88,7 +114,7 @@ int main(void)
   CHECK(kconfirm_take(KC_OP_DFU, 0));
 
   /* a short press resets the count */
-  kconfirm_arm(KC_OP_PAIR, 0);
+  arm(KC_OP_PAIR, 0);
   run(5); b4(true); run(300); b4(false); run(5); b4(true); run(300);
   CHECK(!granted());
   run(250);
@@ -96,21 +122,21 @@ int main(void)
   b4(false);
 
   /* re-arming (another screen) drops the grant */
-  kconfirm_arm(KC_OP_PIV, 0);
+  arm(KC_OP_PIV, 0);
   CHECK(!granted());
   CHECK(!kconfirm_take(KC_OP_PAIR, 0));
   kconfirm_cancel();
   CHECK((kconfirm_status() & 3u) == 0u);
 
   /* a grant expires */
-  kconfirm_arm(KC_OP_DFU, 0);
+  arm(KC_OP_DFU, 0);
   run(5); b4(true); run(600); b4(false);
   CHECK(granted());
   run(KCONFIRM_GRANT_MS + 10u);
   CHECK(!kconfirm_take(KC_OP_DFU, 0));
 
   /* an armed screen expires */
-  kconfirm_arm(KC_OP_DFU, 0);
+  arm(KC_OP_DFU, 0);
   run(KCONFIRM_ARM_MS + 10u);
   b4(true); run(600); b4(false);
   CHECK(!granted());
@@ -125,7 +151,7 @@ int main(void)
   for (unsigned k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
     wire();
     *bad[k].reg = bad[k].val;
-    kconfirm_arm(KC_OP_CHANGE, 3);
+    arm(KC_OP_CHANGE, 3);
     run(5); b4(true); run(800); b4(false); run(5);
     if (granted()) printf("FAIL: %s counted as a press\n", bad[k].what);
     CHECK(!granted());
@@ -133,20 +159,20 @@ int main(void)
   wire();
 
   /* the debugger's emulated buttons and the development console's count; nothing else */
-  kconfirm_arm(KC_OP_CHANGE, 3);
+  arm(KC_OP_CHANGE, 3);
   run(5); kconfirm_dbg_mask = 0x08u; run(600); kconfirm_dbg_mask = 0;
   CHECK(kconfirm_take(KC_OP_CHANGE, 3));
-  kconfirm_arm(KC_OP_CHANGE, 4);
+  arm(KC_OP_CHANGE, 4);
   run(5); kconfirm_virtual(0x08u); run(600); kconfirm_virtual(0);
   CHECK(kconfirm_take(KC_OP_CHANGE, 4));
-  kconfirm_arm(KC_OP_CHANGE, 5);
+  arm(KC_OP_CHANGE, 5);
   run(5); kconfirm_virtual(0x01u); run(600); kconfirm_virtual(0);   /* B1 is not B4 */
   CHECK(!kconfirm_take(KC_OP_CHANGE, 5));
 
   /* restore: one hold allows the records of this restore, until the next restore starts */
   kconfirm_restore_reset();
   CHECK(!kconfirm_restore_ok());
-  kconfirm_arm(KC_OP_RESTORE, 0);
+  arm(KC_OP_RESTORE, 0);
   run(5); b4(true); run(600); b4(false);
   CHECK(kconfirm_restore_ok());
   kconfirm_restore_reset();
@@ -163,13 +189,45 @@ int main(void)
   CHECK(!rtc_clock_set_app(fake_now + 86400u));   /* large: needs a hold */
   /* large change confirmed: only the shown value, advanced by the time since the screen */
   uint32_t shown = fake_now + 86400u;
-  kconfirm_arm(KC_OP_TIME, shown);
+  arm(KC_OP_TIME, shown);
   run(5); b4(true); run(600); b4(false); run(10000 - 605);   /* 10 s after arming */
   CHECK(!rtc_clock_set_app(shown + 3600u));        /* another value */
   CHECK(rtc_clock_set_app(shown + 10u));           /* shown + 10 s */
   CHECK(fake_now == shown + 10u);
   CHECK(rtc_clock_set_app(fake_now + 250u));       /* the budget starts again after a confirmed change */
   CHECK(!rtc_clock_set_app(fake_now + 86400u));    /* the hold was used */
+
+  /* the band: a hold counts only once the refresh carrying it has finished */
+  kconfirm_arm(KC_OP_DELETE, 9);
+  CHECK(!band_shown());
+  char t1[KCONFIRM_LINE + 1u], t2[KCONFIRM_LINE + 1u];
+  uint32_t seq = 0;
+  CHECK(kconfirm_band(t1, t2, &seq) && strcmp(t1, "op 4") == 0);
+  run(5); b4(true); run(2000);                       /* no refresh with the band yet: nothing counts */
+  CHECK(!granted());
+  fake_gpioa.IDR |= 1u << 8;                         /* the refresh starts: BUSY high */
+  kconfirm_band_sent(seq);
+  run(700);
+  CHECK(!band_shown() && !granted());
+  fake_gpioa.IDR &= ~(1u << 8);                      /* refresh done: the band is visible */
+  run(1);
+  CHECK(band_shown());
+  run(KCONFIRM_HOLD_MS - 2u);
+  CHECK(!granted());                                 /* the hold counts from the moment it was visible */
+  run(2);
+  CHECK(granted());
+  b4(false); run(5);
+  CHECK(kconfirm_take(KC_OP_DELETE, 9));
+  /* a band of an earlier arming does not count for the next one */
+  kconfirm_arm(KC_OP_DELETE, 10);
+  uint32_t old_seq = seq;
+  kconfirm_arm(KC_OP_DELETE, 11);
+  kconfirm_band_sent(old_seq + 1u);                  /* the band of id 10 */
+  run(100); b4(true); run(1000); b4(false); run(5);
+  CHECK(!band_shown() && !kconfirm_take(KC_OP_DELETE, 11));
+  CHECK(!kconfirm_band(t1, t2, &seq) || seq == old_seq + 2u);
+  kconfirm_cancel();
+  CHECK(!kconfirm_band(t1, t2, &seq));               /* nothing armed: no band */
 
   printf("test_kconfirm: %s (%d checks, %d failures)\n", fails ? "FAILED" : "OK", checks, fails);
   return fails ? 1 : 0;

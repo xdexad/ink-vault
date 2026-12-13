@@ -139,6 +139,35 @@ int main(void)
     settings_unpack_ext2(0u, &b);               /* older records: light */
     CHECK(!b.dark);
   }
+  {                                             /* weaker = locks later or never, or the usb lock goes off */
+    settings_t a, b;
+    settings_defaults(&a);
+    a.autolock = 2u;                            /* 60 s */
+    a.usb_lock = true;
+    b = a;
+    uint32_t wa = settings_pack(&a);
+    uint16_t ea = settings_pack_ext(&a);
+    uint16_t al = 0;
+    bool usb = false;
+    settings_guard(wa, ea, &al, &usb);
+    CHECK(al == 60u && usb);
+    b.autolock = 1u;
+    CHECK(!settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));     /* 30 s: stricter */
+    b.autolock = 3u;
+    CHECK(settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));      /* 120 s */
+    b.autolock = 0u;
+    CHECK(settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));      /* off */
+    CHECK(!settings_weaker(settings_pack(&b), ea, wa, ea));                        /* off -> 60 s */
+    b = a;
+    b.usb_lock = false;
+    CHECK(settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));
+    CHECK(!settings_weaker(settings_pack(&b), settings_pack_ext(&b), wa, ea));     /* usb lock on again */
+    b = a;
+    b.geek = !a.geek;
+    b.dark = true;
+    b.tz_min = 60;
+    CHECK(!settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));     /* other fields: free */
+  }
   printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
   return failures ? 1 : 0;
 }
