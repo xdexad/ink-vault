@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "boot_dfu.h"
+#include "display.h"
 #include "kconfirm.h"
 #include "rtc_clock.h"
 #include "ui.h"
@@ -31,8 +32,9 @@ enum {
   ROW_THEME,
   ROW_CLOCK,
   ROW_PIN,
+  ROW_CLEAN,             /* panel cleaning against ghosting */
   ROW_VERSION,
-  ROW_UPDATE,
+  ROW_UPDATE,            /* last row (the update check and the user guide count on it) */
   ROW_COUNT,
 };
 
@@ -87,6 +89,7 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
     case ROW_THEME:    *key = "theme";      snprintf(val, max, "%s", s->dark ? "dark" : "light"); break;
     case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
+    case ROW_CLEAN:    *key = "screen clean"; snprintf(val, max, "%s", display_restoring() ? "running" : "flash"); break;
     case ROW_UPDATE:   *key = "update";     snprintf(val, max, "%s", INKVAULT_DFU_ENTRY && boot_dfu_possible() ? "over USB" : "off"); break;
     default: break;
   }
@@ -111,13 +114,15 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
     [ROW_UPDATE]   = { "hold UPDATE (B4),", "then the PIN; locks", "and waits for USB" },
+    [ROW_CLEAN]    = { "flashes black, red,", "white and patterns", "till a button (10 h)" },
   };
   for (int i = 0; i < 3; i++) l[i] = help[row][i];
 }
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_THEME || row == ROW_PIN || row == ROW_VERSION || (row == ROW_UPDATE && INKVAULT_DFU_ENTRY);
+  return row <= ROW_THEME || row == ROW_PIN || row == ROW_VERSION || row == ROW_CLEAN ||
+         (row == ROW_UPDATE && INKVAULT_DFU_ENTRY);
 }
 
 void ui_settings_render(bool full)
@@ -166,6 +171,8 @@ void ui_settings_render(bool full)
     k[4].label = "ABOUT";
   } else if (st.sel == ROW_UPDATE) {
     k[4].label = "UPDATE";
+  } else if (st.sel == ROW_CLEAN) {
+    k[4].label = "START";
   }
   /* Update mode needs a B4 hold the kernel sees itself (kconfirm.h): armed while this row is shown. */
   uint32_t ks = kconfirm_status();
@@ -239,6 +246,10 @@ void ui_settings_event(const button_evt_t *e)
       return;
     } else if (st.sel == ROW_UPDATE) {
       return;                                       /* a click does nothing: the hint says "hold UPDATE" */
+    } else if (st.sel == ROW_CLEAN) {
+      st.save_failed = !ui_settings_commit(true);   /* the vault may lock while it runs */
+      (void)display_restore_start(DISPLAY_RESTORE_MAX_MIN, "all");
+      return;                                       /* the panel shows the cleaning frames from now on */
     } else {
       change(st.sel);
     }

@@ -214,15 +214,35 @@ static const console_cmd_t commands[] = {
 
 static void handle_buttons(void)
 {
+  /* The press that stops the panel cleaning does nothing else: its events (SHORT / DOUBLE come after the
+   * release, a DOUBLE up to double_ms later) are dropped until every button is up and that time has passed. */
+  static bool swallow;
+  static uint32_t swallow_end;              /* 0 = a button is still down */
   button_evt_t e;
   while (buttons_get_event(&e)) {
     const char *src = e.virtual_src ? " (uart)" : "";
+    if (swallow && swallow_end != 0u && (int32_t)(HAL_GetTick() - swallow_end) >= 0) swallow = false;
     if (e.type == BTN_EVT_DOWN) {
       st.presses[e.button - 1u]++;
+      if (display_restoring()) {
+        swallow = true;
+        swallow_end = 0u;
+      }
     }
     display_user_input();
     if (st.raw_log || (e.type != BTN_EVT_DOWN && e.type != BTN_EVT_UP)) {
-      console_printf("[btn] %s B%u (mask 0x%X)%s\n", buttons_evt_name(e.type), e.button, e.mask, src);
+      console_printf("[btn] %s B%u (mask 0x%X)%s%s\n", buttons_evt_name(e.type), e.button, e.mask, src,
+                     swallow ? " (stopped the cleaning)" : "");
+    }
+    if (swallow) {
+      bool any = false;
+      for (uint8_t b = 1u; b <= BUTTON_COUNT; b++) any |= buttons_is_pressed(b);
+      if (e.type == BTN_EVT_UP && !any) {
+        buttons_timing_t t;
+        buttons_get_timing(&t);
+        swallow_end = (HAL_GetTick() + t.double_ms + 100u) | 1u;
+      }
+      continue;
     }
     ui_event(&e);
   }

@@ -36,6 +36,11 @@ bool display_busy(void);
  * can be PARTIAL instead of FULL. Call right after display_init. */
 void display_prime_shown(void);
 bool display_restoring(void);
+/* Panel cleaning ("restore"): FULL refreshes in solid colours and patterns against ghosting, until a button
+ * (display_user_input), display_restore_stop or the time limit. kind: "all", "solid" or "pattern"; minutes 1..600. */
+bool display_restore_start(uint32_t minutes, const char *kind);
+void display_restore_stop(void);
+#define DISPLAY_RESTORE_MAX_MIN 600u   /* 10 h: an overnight run; the panel never cycles longer */
 /* Panel deep sleep (before Standby). */
 bool display_sleep(void);
 void display_print_info(void);

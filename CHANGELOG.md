@@ -43,6 +43,10 @@ no InkVault bootloader yet. After that, updates go over USB.
 - Console `dfu` (now also in the release build) shows the bootloader, the signature of the running firmware and
   whether ST's ROM DFU is reachable. `dfu enter` starts update mode; `dfu rom` (development builds only) starts
   ST's ROM DFU.
+- **Screen cleaning in the settings.** Settings → screen clean → START runs the panel cleaning that was a
+  console command (`epd restore`): full refreshes in black, red, white and patterns until any button, at most
+  10 hours. The press that stops it does nothing else; the vault still locks on time; a screen the owner must
+  see (a request from the computer) stops it. Hardware check `clean`.
 - **Moving in and out.** Long notes: a note keeps up to 3900 bytes (link protocol 6, APPEND: the computer adds the
   rest of a note to the entry it has just added; the kernel checks it again). The CSV import keeps long notes
   whole. **SSH keys**: `import-ssh` (desktop app: Vault → Import SSH keys) stores every private key of `~/.ssh`

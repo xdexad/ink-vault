@@ -821,6 +821,14 @@ def check_secure(uart, shot=None):
     print("after forget   %s" % json.dumps(r))
     if r.get("resumed") is not False or r.get("key_kept"):
         bad.append("resume after forget: %s, expected false and the key dropped" % r)
+    # A pairing in this boot keeps the plain link refused until the next start (by design): reset, so the checks
+    # after this one find the fresh-boot state they expect.
+    rr = subprocess.run(["firmware/tools/build_flash.sh", "reset"], cwd=ROOT, capture_output=True, text=True,
+                        timeout=300, env=dict(os.environ, BUILD_DIR="/tmp/ivhil_dev", GAMES="ON"))
+    if rr.returncode != 0:
+        bad.append("reset after the check failed: %s" % rr.stderr.strip()[-120:])
+    time.sleep(3.0)
+    ensure_unlocked(uart)
     for b in bad:
         print("FAIL", b)
     print("encrypted link:", "ok" if not bad else "%d problem(s)" % len(bad))
@@ -1747,7 +1755,95 @@ def check_update(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+def check_clean(uart):
+    """Screen cleaning from the settings (row "screen clean", above "firmware"): START cycles FULL refreshes in
+    colours and patterns; any button stops it and does nothing else (the selection stays, so START again starts
+    it again); locking the vault does not stop it; a screen the owner must see (a message) does."""
+    bad = []
+
+    def to_clean_row():
+        ensure_unlocked(uart)
+        if not wait_screen(uart, "list"):
+            bad.append("entry list not reached (%s)" % ui_screen(uart))
+            return False
+        uart.cmd("press 3", 1.2)                              # entry list -> menu
+        if not wait_screen(uart, "menu"):
+            bad.append("menu not reached (%s)" % ui_screen(uart))
+            return False
+        for _ in range(20):
+            uart.cmd("press 2", 0.25)                         # menu: the last row
+        uart.cmd("press 1", 0.4)
+        uart.cmd("press 1", 0.4)                              # "about", then "settings"
+        uart.cmd("press 4", 1.5)
+        if not wait_screen(uart, "settings"):
+            bad.append("settings not reached (%s)" % ui_screen(uart))
+            return False
+        for _ in range(20):
+            uart.cmd("press 2", 0.25)                         # the last row: update
+        uart.cmd("press 1", 0.4)
+        uart.cmd("press 1", 0.4)                              # firmware, then screen clean
+        return True
+
+    def started(out, wait=8.0):
+        t0 = time.time()
+        while "[restore] " not in out and time.time() - t0 < wait:
+            out += uart.cmd("", 1.0)
+        return "frames 'all'" in out
+
+    def stopped(out, wait=60.0):                              # a FULL refresh in progress finishes first
+        t0 = time.time()
+        while "[restore] stopped" not in out and time.time() - t0 < wait:
+            out += uart.cmd("", 1.0)
+        return "[restore] stopped" in out
+
+    if not to_clean_row():
+        for b in bad:
+            print("FAIL", b)
+        return 1
+    out = uart.cmd("press 4", 2.0)
+    if not started(out):
+        bad.append("START did not start the cleaning: %s" % out.strip()[-160:])
+    out = uart.cmd("", 25.0)                                  # at least one cleaning frame
+    steps = out.count("[restore] step")
+    print("frames in 25 s:", steps)
+    if steps < 1:
+        bad.append("no cleaning frame in 25 s")
+    out = uart.cmd("press 1", 2.0)                            # B1 stops it; it must not move the selection
+    if not stopped(out):
+        bad.append("B1 did not stop the cleaning: %s" % out.strip()[-160:])
+    if "(stopped the cleaning)" not in out:
+        bad.append("the stopping press was not marked as swallowed")
+    time.sleep(2.0)
+    if ui_screen(uart) != "settings":
+        bad.append("after the stop the screen is %s, expected settings" % ui_screen(uart))
+    out = uart.cmd("press 4", 2.0)                            # still on "screen clean": starts again
+    if not started(out):
+        bad.append("the stopping press moved the selection (START again did nothing): %s" % out.strip()[-120:])
+    uart.cmd("ui lock", 2.0)                                  # a lock is passive: the cleaning goes on
+    out = uart.cmd("", 3.0)
+    if "[restore] stopped" in out:
+        bad.append("locking stopped the cleaning")
+    out = uart.cmd("press 2", 2.0)
+    if not stopped(out):
+        bad.append("B2 on the lock screen did not stop the cleaning")
+    time.sleep(2.0)
+    if ui_screen(uart) not in ("lock", "pin"):
+        bad.append("after the stop on the lock screen: %s" % ui_screen(uart))
+    out = uart.cmd("epd restore 1", 2.0)                      # a screen the owner must see stops it
+    if not started(out):
+        bad.append("epd restore 1 did not start")
+    out = uart.cmd("ui update show", 2.0)
+    if not stopped(out):
+        bad.append("a screen for the owner (update) did not stop the cleaning")
+    uart.cmd("press 1", 1.5)                                  # leave the shown update screen
+    ensure_unlocked(uart)
+    for b in bad:
+        print("FAIL", b)
+    print("screen cleaning:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+CHECKS = {"clean": check_clean, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

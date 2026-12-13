@@ -441,6 +441,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | list order | added, A-Z | the entry list in the order the entries were added, or A-Z by title (case ignored; equal titles in the order they were added). Console: `ui order az\|added` |
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
+| screen clean | `flash` (`running` while it runs) | START (B4) cleans a ghosted panel: full refreshes in black, red, white and patterns, about 21 s each, until any button is pressed (that press does nothing else), at most 10 hours. A panel stored for years can show an old image faintly; leave it running for half an hour or more. The vault still locks on time; the device does not sleep while it runs; a request from the computer stops it. Console: `epd restore [minutes] [all\|solid\|pattern]`, `epd restore stop` |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
 | update | `over USB` | hold UPDATE (B4) to put the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
 
@@ -679,6 +680,7 @@ remains: if the board loses power while a 2FA code or an open password is on the
 | Lock screen shows `--:--` "clock not set", 2FA screens say "clock not set" | The clock was lost (the Nucleo has no backup battery, so a power loss resets it; Standby and resets keep it). Connect the desktop app on a computer with NTP time; it sets the clock. A large change asks "SET CLOCK?" on the device |
 | 2FA codes are rejected by a site | The device clock is off. Let the app set it again. The time zone setting only changes what the screens show |
 | Faint ghosts of earlier screens, grey areas | Normal for e-paper after many fast refreshes. Lock and unlock (locking does a full refresh), or set settings → full refresh to `normal` |
+| An old image shows through (a panel stored for a long time) | Settings → screen clean → START, leave it for half an hour or more, press any button to stop |
 | Red parts look dark or missing | Red appears only after a full refresh (about 21 s, the panel flashes); fast refreshes keep black and white only |
 | The board resets or the display stays blank after connecting the panel | The panel was hot-plugged and tripped the board's over-current protection. Unplug the board, connect the panel, then power the board |
 | The computer does not see the device | Use CN13 with a cable that carries data (CN1 is the debugger). Check the lock screen: `USB -` means no computer configured the device. If the device is asleep, press B4. On Linux the link port needs the `dialout` group ([INSTALL.md](INSTALL.md)). If USB on the computer stops responding after many re-plugs, restart the computer |

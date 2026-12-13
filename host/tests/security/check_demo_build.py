@@ -32,7 +32,8 @@ sys.path.insert(0, os.path.join(ROOT, "host"))
 
 results = []
 DEV_COMMANDS = ("press", "long", "double", "chord", "type", "vault", "entry", "totp", "backup", "fill",
-                "identity", "kbd", "rng", "nvm", "dfu", "gen", "ui", "usb", "msc", "fb", "led", "rot", "icache")
+                "identity", "kbd", "rng", "nvm", "gen", "ui", "usb", "msc", "fb", "led", "rot", "icache")
+# `dfu` is in every build: it shows the bootloader and the signature; only a development build enters update mode
 
 
 def check(name, ok, detail=""):
@@ -40,22 +41,31 @@ def check(name, ok, detail=""):
     print("%s  %s%s" % ("PASS" if ok else "FAIL", name, ("  (%s)" % (detail,)) if detail and not ok else ""))
 
 
-def sysfs_device(vid="1209", pid="0001"):
+def _sysfs(d, name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def sysfs_device(vid="1209", pid="0001", update_mode=False):
+    """The device with this USB id; for 1209:0001 the running firmware (update_mode=False) or the InkVault
+    bootloader's update mode (bcdDevice B001, same id)."""
     for d in glob.glob("/sys/bus/usb/devices/*"):
-        try:
-            with open(os.path.join(d, "idVendor")) as f:
-                v = f.read().strip()
-            with open(os.path.join(d, "idProduct")) as f:
-                p = f.read().strip()
-        except OSError:
+        if _sysfs(d, "idVendor") != vid or _sysfs(d, "idProduct") != pid:
             continue
-        if v == vid and p == pid:
-            return d
+        if vid == "1209" and (_sysfs(d, "bcdDevice") or "").lower() == "b001" and not update_mode:
+            continue
+        if vid == "1209" and update_mode and (_sysfs(d, "bcdDevice") or "").lower() != "b001":
+            continue
+        return d
     return None
 
 
 def dfu_present():
-    return sysfs_device("0483", "df11") is not None
+    """ST's ROM bootloader or the InkVault bootloader's update mode."""
+    return sysfs_device("0483", "df11") is not None or sysfs_device(update_mode=True) is not None
 
 
 def run_link(port):
@@ -159,6 +169,11 @@ def run_uart(port):
     for c in ("press 4", "vault", "entry list", "type x"):     # never a PIN, even a wrong one
         o = cmd(c).lower()
         check("UART %r is unknown" % c, "unknown" in o, o.strip()[-80:])
+    for c in ("dfu enter", "dfu rom"):                         # information only in a demo build
+        o = cmd(c)
+        time.sleep(2.0)
+        check("UART %r shows the bootloader and enters nothing" % c,
+              "bootloader" in o and "settings -> update" in o and not dfu_present(), o.strip()[-80:])
 
 
 def main():

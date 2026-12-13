@@ -69,7 +69,7 @@ static const char *const restore_frame_names[] = {
 };
 
 #define RESTORE_DEFAULT_MIN  15u
-#define RESTORE_MAX_MIN      600u   /* 10 h: enough for an overnight run */
+#define RESTORE_MAX_MIN      DISPLAY_RESTORE_MAX_MIN
 #define RESTORE_CELL         8
 
 static void render_pattern(void)
@@ -367,29 +367,10 @@ void display_cmd_epd(int argc, char **argv)
       return;
     }
     uint32_t minutes = (argc > 2) ? (uint32_t)atoi(argv[2]) : RESTORE_DEFAULT_MIN;
-    const char *kind = (argc > 3) ? argv[3] : "all";
-    if (minutes == 0u || minutes > RESTORE_MAX_MIN) {
+    if (!display_restore_start(minutes, (argc > 3) ? argv[3] : "all")) {
       console_printf("usage: epd restore [1-%u minutes] [all|solid|pattern] | epd restore stop\n",
                      (unsigned)RESTORE_MAX_MIN);
-      return;
     }
-    if (strcmp(kind, "solid") == 0) {
-      d.restore_seq = restore_solid;
-      d.restore_seq_len = sizeof(restore_solid) / sizeof(restore_solid[0]);
-    } else if (strcmp(kind, "pattern") == 0) {
-      d.restore_seq = restore_pattern;
-      d.restore_seq_len = sizeof(restore_pattern) / sizeof(restore_pattern[0]);
-    } else {
-      kind = "all";
-      d.restore_seq = restore_all;
-      d.restore_seq_len = sizeof(restore_all) / sizeof(restore_all[0]);
-    }
-    d.restore_active = true;
-    d.restore_start_ms = HAL_GetTick();
-    d.restore_duration_ms = minutes * 60u * 1000u;
-    d.restore_step = 0;
-    console_printf("[restore] %lu min, frames '%s' (~%lu full refreshes); any button stops it\n",
-                   (unsigned long)minutes, kind, (unsigned long)(minutes * 60u / 21u));
   } else if (strcmp(sub, "lut") == 0) {
     if (argc > 2) {
       epd_set_partial_lut(strcmp(argv[2], "weact") == 0 ? EPD_LUT_WEACT : EPD_LUT_KEEP);
@@ -497,6 +478,34 @@ void display_prime_shown(void)
 bool display_restoring(void)
 {
   return d.restore_active;
+}
+
+bool display_restore_start(uint32_t minutes, const char *kind)
+{
+  if (minutes == 0u || minutes > RESTORE_MAX_MIN) return false;
+  if (strcmp(kind, "solid") == 0) {
+    d.restore_seq = restore_solid;
+    d.restore_seq_len = sizeof(restore_solid) / sizeof(restore_solid[0]);
+  } else if (strcmp(kind, "pattern") == 0) {
+    d.restore_seq = restore_pattern;
+    d.restore_seq_len = sizeof(restore_pattern) / sizeof(restore_pattern[0]);
+  } else {
+    kind = "all";
+    d.restore_seq = restore_all;
+    d.restore_seq_len = sizeof(restore_all) / sizeof(restore_all[0]);
+  }
+  d.restore_active = true;
+  d.restore_start_ms = HAL_GetTick();
+  d.restore_duration_ms = minutes * 60u * 1000u;
+  d.restore_step = 0;
+  console_printf("[restore] %lu min, frames '%s' (~%lu full refreshes); any button stops it\n",
+                 (unsigned long)minutes, kind, (unsigned long)(minutes * 60u / 21u));
+  return true;
+}
+
+void display_restore_stop(void)
+{
+  restore_stop("stopped");
 }
 
 bool display_sleep(void)

@@ -122,6 +122,11 @@ static void update_leds(void)
 
 void ui_go(ui_screen_t s, bool full)
 {
+  /* The panel cleaning covers the screen: anything but the passive screens (lock, idle, the settings it was
+   * started from) is something the owner must see, e.g. a request from the computer. */
+  if (display_restoring() && s != UI_LOCK && s != UI_IDLE && s != UI_SETTINGS && s != UI_NOVAULT) {
+    display_restore_stop();
+  }
   if (full) console_printf("[ui] FULL asked: %s -> %s\n", screen_names[u.screen], screen_names[s]);
   u.screen = s;
   u.entered_ms = HAL_GetTick();
