@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.4.0 — unreleased
+## 1.4.0 — 2026-12-13
+
+Firmware and desktop app 1.4.0. A vault made with an earlier version opens unchanged; paired computers stay paired.
+A device with 1.3.0 updates over USB (`release/inkvault-1.4.0.ivfw`); from 1.2.0 or earlier, flash the `_full.hex` once
+with the ST-LINK.
 
 ### New
 

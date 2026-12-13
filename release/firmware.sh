@@ -12,6 +12,12 @@
 # environment are ignored (only the two sets above). The build
 # refuses if this machine's home path is left in any file, or if a build has a
 # compiler warning. Needs bash, coreutils, tar, gzip, sha256sum and the ARM toolchain build_flash.sh finds.
+#
+#   PREBUILT=DIR release/firmware.sh
+#       signs builds made elsewhere (e.g. on the development host, so the release key stays on this computer):
+#       DIR/release and DIR/dev each hold inkvault.elf, inkvault_boot.elf and build.log of
+#       "DEMO=1 GAMES=ON BOOT_RELEASE=1" and "GAMES=ON" (firmware/tools/build_flash.sh with BUILD_DIR=...).
+#       Nothing is compiled here; the same warning and home-path checks apply (any /home/ path).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,9 +41,25 @@ fi
 build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three images to $PKG/<dir>
     local dir="$1" suffix="$2"; shift 2
     local out="$STAGE/b-$dir" log="$STAGE/$dir.log"
-    if ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF -u BOOT_RELEASE "$@" BUILD_DIR="$out" \
+    if [ -n "${PREBUILT:-}" ]; then
+        local pre="$PREBUILT/$dir"
+        for f in inkvault.elf inkvault_boot.elf build.log; do
+            [ -f "$pre/$f" ] || { echo "firmware: $pre/$f missing" >&2; exit 1; }
+        done
+        cp "$pre/build.log" "$log"
+        mkdir -p "$out"
+        cp "$pre/inkvault.elf" "$pre/inkvault_boot.elf" "$out/"
+        local devimg=""
+        case " $* " in *" DEMO=1 "*) ;; *) devimg="--dev-image" ;; esac
+        python3 "$ROOT/firmware/tools/fw_sign.py" sign --app "$out/inkvault.elf" --boot "$out/inkvault_boot.elf" \
+            --out "$out" --key "$SIGN_KEY" $devimg >>"$log" 2>&1 ||
+            { tail -5 "$log" >&2; echo "firmware: signing the $dir build failed" >&2; exit 1; }
+    elif ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF -u BOOT_RELEASE "$@" BUILD_DIR="$out" \
          SIGN_KEY="$SIGN_KEY" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
         tail -20 "$log" >&2; echo "firmware: the $dir build failed" >&2; exit 1
+    fi
+    if [ -n "${PREBUILT:-}" ] && ! grep -q "BOOT_RELEASE=1\|release bootloader" "$log" && [ "$dir" = release ]; then
+        echo "firmware: $PREBUILT/release/build.log does not show a release bootloader build" >&2; exit 1
     fi
     if grep -q "warning:" "$log"; then
         grep "warning:" "$log" | head -5 >&2; echo "firmware: the $dir build has warnings" >&2; exit 1
@@ -105,7 +127,8 @@ or, from a checkout of the repository, this file as it is (no build):
 
 All of them write the application flash only. Never write option bytes or readout protection for this
 firmware: InkVault does not need them, and RDP level 2 cannot be undone. (Locking the bootloader pages with
-write protection and setting RDP is the owner's decision for a finished device; it is not needed to use it.)
+write protection — WRP group 0 only, docs/HARDENING.md section 4 — and setting RDP is the owner's decision for a
+finished device; it is not needed to use it.)
 
 What is new: CHANGELOG.md in the repository.
 EOF
@@ -115,7 +138,8 @@ EOF
 # privacy gate: nothing of this machine in the package (strings of the binaries included)
 user="$(id -un)"
 for f in $(find "$PKG" -type f); do
-    if LC_ALL=C grep -a -q -e "$HOME" -e "/home/$user" "$f"; then
+    if LC_ALL=C grep -a -q -e "$HOME" -e "/home/$user" "$f" ||
+       { [ -n "${PREBUILT:-}" ] && LC_ALL=C grep -a -q -e "/home/" "$f"; }; then
         echo "firmware: $f holds a home path — not packaging" >&2; exit 1
     fi
 done
