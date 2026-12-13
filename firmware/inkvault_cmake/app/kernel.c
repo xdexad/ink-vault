@@ -36,6 +36,7 @@
 #include "boot_dfu.h"
 #include "crypto.h"
 #include "devfp.h"
+#include "devproof.h"
 #include "ecc_p256.h"
 #include "entries.h"
 #include "kconfirm.h"

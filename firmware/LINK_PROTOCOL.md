@@ -1,13 +1,14 @@
-# InkVault companion link protocol — version 5
+# InkVault companion link protocol — version 7
 
 Binary request/response protocol between the host tool (companion app) and the device.
 Firmware: `firmware/inkvault_cmake/app/link/`. Reference host client: `firmware/tools/inkvault_link.py`.
-Status: **v5, development**. v1 had the device commands only; v2 adds
+Status: **v7**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
 link, the audit log, payment cards and the host status line; v5 adds paired computers (PAIR_RESUME: a paired
-computer reopens the encrypted link after an unlock without a new code). Each version is a superset of the previous one;
+computer reopens the encrypted link after an unlock without a new code); v6 adds APPEND (long notes); v7 adds
+DEVICE_PROOF (the device proves which chip it is, also while locked). Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -99,6 +100,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x32 | PAIR_REVEAL | `host_pub` 65 B | 7 (SAS on the e-paper) → POLL → — (v4, option SECURE) |
 | 0x31 | SECURE | `counter u32`, ciphertext, tag 16 B | the same, device → host (v4, option SECURE) |
 | 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
+| 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B; works locked and plain (v7, see "Device proof") |
 
 `GET_INFO.flags`: bit 0 RTC set, bit 1 vault present, bit 2 unlocked, bit 3 USB drive medium
 present, bit 4 USB drive writable, bit 5 companion session open (v2), bit 6 a fill is active,
@@ -481,7 +483,7 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
    A counter that does not increase → status 3; counter 0xFFFFFFFF ends the session.
    SECURE before a completed pairing → status 9; the inner frame is never parsed as plain.
 5. Once a computer is paired (v5: stored on the device) or was paired since boot, everything except PING,
-   GET_INFO, GET_TIME, LOCK, SETTINGS_GET, HOST_STATUS and PAIR_COMMIT / PAIR_REVEAL / PAIR_RESUME is accepted only
+   GET_INFO, GET_TIME, LOCK, SETTINGS_GET, HOST_STATUS, DEVICE_PROOF and PAIR_COMMIT / PAIR_REVEAL / PAIR_RESUME is accepted only
    inside SECURE (else 17) — also after the session ended (lock, re-plug, port closed). POLL and
    CANCEL may come plain only while a pairing waits for the owner, plus one POLL for its outcome (0 or 4). A plain PAIR_COMMIT or PAIR_RESUME while a
    session is **in use** (confirmed by the owner, or at least one authentic SECURE frame) answers 6 (no teardown
@@ -512,6 +514,29 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
 9. Host library (`Device`): `pair()` stores the key, `resume()` uses it; any request refused with 17, or a
    SECURE frame answered 9 (session ended), resumes once with the stored key and is sent again (the device
    did not execute it). The desktop app resumes on its own after every unlock. CLI: `inkvault_link.py pair`.
+
+### Device proof (v7, firmware 1.5)
+
+10. **DEVICE_PROOF (0x34)** `challenge` (32 B, random from the computer) → 0 + proof key (65 B, uncompressed
+    P-256 point `04 ‖ X ‖ Y`) ‖ `r` ‖ `s` (32 B each, big endian): an ECDSA P-256 signature of
+    SHA-256("InkVault device proof v1" ‖ challenge). Plain or inside SECURE, vault locked or unlocked, no
+    confirmation, nothing on the screen. Errors: 2 length (a challenge of another size), 13 crypto error.
+11. **The key.** The private key is derived in the kernel (`app/crypto/devproof.c`) from the hardware unique
+    key: d = SHA-256(SAES-ECB with DHUK of the 32 bytes "inkvault-proof-1inkvault-proof-2" ‖ "InkVault device
+    proof key v1" ‖ counter), the first counter (0, 1, …) that gives 1 ≤ d < n. It is the same at every start,
+    also after a wipe or a restore, different on every chip, and never leaves the kernel (wiped after each
+    signature; the signature is verified with the public key before it is sent, against fault injection). It
+    signs nothing but the domain-separated challenge. One answer takes about 60 ms.
+12. **The computer's check.** At pairing (after the owner confirmed the code, inside the encrypted link) the
+    host library stores the proof key next to the pair key (`pairs.json`, `"proof"`); a pairing made with
+    earlier firmware learns it at its next resume. Later, at every connect and before the PIN is typed, it
+    sends a fresh challenge and compares: `Device.check_device()` → `verified` (the stored key signed it),
+    `different` (another key, a bad signature or no answer: a look-alike with a copied fingerprint picture),
+    `unknown` (no key stored), `unsupported` (firmware before v7). CLI: `python3 -m inkvault_agent.link verify`
+    (exit 0 verified, 3 different, 2 not checked). The desktop app checks at every connect and blocks fills and
+    the vault (gate state `not_genuine`) with a warning not to type the PIN when the answer is `different`.
+13. The proof key is public; it identifies the chip to anyone who asks over USB, like the UID in GET_INFO
+    and the fingerprint on the lock screen.
 
 ## Capabilities in GET_INFO (v4, build options)
 

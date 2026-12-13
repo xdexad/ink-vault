@@ -160,6 +160,7 @@ KAPI(105, kernel_stack_report,      2, K_W(0, 4), K_W(1, 4))
 KAPI(106, kernel_app_started,       0)
 KAPI(107, kernel_calls,             0)
 KAPI(110, devfp_get,                1, K_W(0, DEVFP_LEN))   /* public 5-byte device fingerprint only */
+KAPI(151, devproof_answer,          2, K_R(0, DEVPROOF_CHALLENGE), K_W(1, DEVPROOF_ANSWER))   /* signs the challenge only */
 KAPI(172, kernel_call_top,          3, K_WL(0, 1, 0))
 /* caller's key and buffers only (selftest bench / gcm) */
 KAPI(120, crypto_gcm_encrypt,       8, K_R(0, CRYPTO_KEY256), K_R(1, CRYPTO_GCM_NONCE), K_RLO(2, 3, 0), K_RL(4, 6, 0),

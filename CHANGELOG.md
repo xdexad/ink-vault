@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0 — unreleased
+
+### New
+
+- **Device proof** (link protocol v7, `firmware/LINK_PROTOCOL.md` "Device proof", `docs/SECURITY.md`). The kernel
+  derives a P-256 key from the chip's hardware unique key and signs a computer's random challenge with it
+  (DEVICE_PROOF, 0x34, also while the vault is locked). A computer keeps the public key from pairing and checks
+  the device at every connect, before the PIN: a look-alike that copies the fingerprint picture cannot answer.
+  The desktop app shows "device proof checked" or blocks the device with **Device check failed**; CLI
+  `python3 -m inkvault_agent.link verify`; console `fp proof [challenge]`. A pairing made with earlier firmware
+  learns the key at its next resume. HIL check `proof`; `secure` checks it while locked.
+
+### Changed
+
+- ECDSA P-256 signing and verification moved into the kernel's `crypto/ecc_p256.c` (shared by the smart card
+  and the device proof).
+- **Bootloader 3**: the update commands are parsed without the C library (no `strcmp` / `strtoul`): 1.2 KB
+  smaller, 14.7 KB of the 16 KB write-protectable group. Flash the `_full.hex` once with the ST-LINK to get it;
+  bootloader 2 keeps working with signed 1.5 images.
+
 ## 1.4.0 — 2026-12-13
 
 Firmware and desktop app 1.4.0. A vault made with an earlier version opens unchanged; paired computers stay paired.

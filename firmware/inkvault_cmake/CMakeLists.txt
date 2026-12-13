@@ -26,6 +26,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/crypto/crypto.c
   app/crypto/crypto_selftest.c
   app/crypto/devfp.c
+  app/crypto/devproof.c
   app/epd_ssd1680.c
   app/gen/pwgen.c
   app/gen/wordlist.c

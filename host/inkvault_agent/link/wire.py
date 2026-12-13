@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 6
+PROTO = 7
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -113,6 +113,25 @@ def decode_settings(d):
             "usb_lock": usb_lock, "host_info": host_info, "list_order": list_order, "theme": theme}
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24
 CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32, 0x33
+CMD_DEVICE_PROOF = 0x34          # v7: challenge (32) -> proof key (65) + r (32) + s (32); works locked
+PROOF_DOMAIN = b"InkVault device proof v1"
+
+
+def verify_device_proof(challenge, answer):
+    """The device's answer to DEVICE_PROOF -> (key bytes, signature valid). Raises ValueError on a bad length."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    if len(challenge) != 32 or len(answer) != 129:
+        raise ValueError("device proof: bad length")
+    key, r, s = bytes(answer[:65]), int.from_bytes(answer[65:97], "big"), int.from_bytes(answer[97:129], "big")
+    try:
+        pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), key)
+        pub.verify(encode_dss_signature(r, s), PROOF_DOMAIN + bytes(challenge), ec.ECDSA(hashes.SHA256()))
+        return key, True
+    except (ValueError, InvalidSignature):
+        return key, False
 
 # status byte
 OK, FRAME, DENIED, VALUE, BUSY, PENDING, LOCKED, NO_SESSION, NOT_FOUND = 0, 3, 4, 5, 6, 7, 8, 9, 10

@@ -21,6 +21,7 @@
 #include "console.h"
 #include "crypto.h"
 #include "devfp.h"
+#include "devproof.h"
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "fault.h"
@@ -268,10 +269,53 @@ void cmd_tamp(int argc, char **argv)
   tamp_print(tamp_last());
 }
 
-/* Device fingerprint (public, the same on the lock and about screens): code and picture. */
+static void put_hex(const char *label, const uint8_t *b, uint32_t n)
+{
+  console_printf("%s", label);
+  for (uint32_t i = 0; i < n; i++) console_printf("%02x", b[i]);
+  console_puts("\n");
+}
+
+static int hexval(char c)
+{
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+/* fp proof [64 hex digits]: the device proof (crypto/devproof.h) for a challenge (default 00 01 .. 1f). Public:
+ * the proof key and a signature that covers only the challenge. */
+static void fp_proof(int argc, char **argv)
+{
+  uint8_t chal[DEVPROOF_CHALLENGE], ans[DEVPROOF_ANSWER];
+  for (uint32_t i = 0; i < sizeof(chal); i++) chal[i] = (uint8_t)i;
+  if (argc > 2) {
+    if (strlen(argv[2]) != 2u * sizeof(chal)) { console_puts("fp proof: 64 hex digits\n"); return; }
+    for (uint32_t i = 0; i < sizeof(chal); i++) {
+      int hi = hexval(argv[2][2 * i]), lo = hexval(argv[2][2 * i + 1]);
+      if (hi < 0 || lo < 0) { console_puts("fp proof: 64 hex digits\n"); return; }
+      chal[i] = (uint8_t)(hi << 4 | lo);
+    }
+  }
+  uint32_t t0 = HAL_GetTick();
+  bool ok = devproof_answer(chal, ans);
+  uint32_t ms = HAL_GetTick() - t0;
+  if (!ok) { console_puts("proof    failed (SAES/HASH/PKA)\n"); return; }
+  put_hex("chal     ", chal, sizeof(chal));
+  put_hex("key      ", ans, DEVPROOF_PUB);
+  put_hex("sig      ", ans + DEVPROOF_PUB, 64u);
+  console_printf("proof    %lu ms\n", (unsigned long)ms);
+}
+
+/* Device fingerprint (public, the same on the lock and about screens): code and picture; "fp proof": the device
+ * proof a paired computer checks. */
 void cmd_fp(int argc, char **argv)
 {
-  (void)argc; (void)argv;
+  if (argc > 1 && strcmp(argv[1], "proof") == 0) {
+    fp_proof(argc, argv);
+    return;
+  }
   uint8_t fp[DEVFP_LEN];
   if (!devfp_get(fp)) {
     console_puts("fp       not available (SAES/HASH failed)\n");

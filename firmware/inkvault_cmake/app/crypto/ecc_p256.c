@@ -109,6 +109,66 @@ bool ecc_p256_ecdh(const uint8_t d[ECC_P256_LEN], const uint8_t peer[ECC_P256_PU
   return ok;
 }
 
+bool ecc_p256_priv_ok(const uint8_t d[ECC_P256_LEN])
+{
+  return !is_zero32(d) && cmp32(d, N) < 0;
+}
+
+bool ecc_p256_pub_from(const uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB])
+{
+  if (!ecc_p256_priv_ok(d)) return false;
+  pub[0] = 0x04u;
+  return mul(d, GX, GY, pub + 1, pub + 33);
+}
+
+bool ecc_p256_verify(const uint8_t pub[ECC_P256_PUB], const uint8_t h[32], const uint8_t r[32], const uint8_t s[32])
+{
+  hal_pka_ecdsa_verif_config_t c = {
+    .prime_order_size_byte = 32, .modulus_size_byte = 32, .coeff_sign = 1u, .p_coeff = A_ABS, .p_modulus = P,
+    .p_base_pt_x = GX, .p_base_pt_y = GY, .p_pub_key_curve_pt_x = pub + 1, .p_pub_key_curve_pt_y = pub + 33,
+    .p_r_sign = r, .p_s_sign = s, .p_hash = h, .p_prime_order = N,
+  };
+  bool ok = HAL_PKA_ECDSA_SetConfigVerifSignature(pka(), &c) == HAL_OK && HAL_PKA_Compute(pka(), PKA_TIMEOUT_MS) == HAL_OK &&
+            HAL_PKA_ECDSA_IsValidVerifSignature(pka()) == PKA_ECDSA_SIGNATURE_VALID;
+  pka_wipe();
+  return ok;
+}
+
+bool ecc_p256_sign(const uint8_t d[ECC_P256_LEN], const uint8_t *pub, const uint8_t h[32], uint8_t r[32], uint8_t s[32])
+{
+  uint8_t k[32], x[40], y[40], rr[40], ss[40];
+  bool ok = false;
+  for (int tries = 0; tries < 8 && !ok; tries++) {
+    if (!crypto_random(k, sizeof(k))) break;
+    if (is_zero32(k) || cmp32(k, N) >= 0) continue;
+    hal_pka_ecdsa_signature_protect_config_t c = {
+      .prime_order_size_byte = 32, .modulus_size_byte = 32, .coeff_sign = 1u, .p_coeff = A_ABS, .p_coeff_b = B,
+      .p_modulus = P, .p_integer = k, .p_base_pt_x = GX, .p_base_pt_y = GY, .p_hash = h, .p_private_key = d,
+      .p_prime_order = N,
+    };
+    hal_pka_ecdsa_signature_protect_result_t res = { .p_r_sign = rr, .p_s_sign = ss };
+    hal_pka_ecdsa_signature_result_ext_config_t ext = { .p_pt_x = x, .p_pt_y = y };
+    if (HAL_PKA_ECDSA_SetConfigSignatureProtect(pka(), &c) == HAL_OK && HAL_PKA_Compute(pka(), PKA_TIMEOUT_MS) == HAL_OK &&
+        HAL_PKA_ECDSA_GetResultSignatureProtect(pka(), &res, &ext) == 32u && !is_zero32(rr) && !is_zero32(ss)) {
+      memcpy(r, rr, 32);
+      memcpy(s, ss, 32);
+      ok = true;
+    }
+    pka_wipe();
+    if (ok && pub != NULL && !ecc_p256_verify(pub, h, r, s)) {   /* fault check: never a bad signature */
+      crypto_wipe(r, 32);
+      crypto_wipe(s, 32);
+      ok = false;
+    }
+  }
+  crypto_wipe(k, sizeof(k));
+  crypto_wipe(x, sizeof(x));
+  crypto_wipe(y, sizeof(y));
+  crypto_wipe(rr, sizeof(rr));
+  crypto_wipe(ss, sizeof(ss));
+  return ok;
+}
+
 bool ecc_p256_selftest(void)
 {
   uint8_t one[32] = { 0 }, x[32], y[32], d1[32], d2[32], q1[65], q2[65], s1[32], s2[32];

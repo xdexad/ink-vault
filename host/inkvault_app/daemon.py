@@ -27,6 +27,8 @@ GATE_TEXT = {
     "no_device": "Connect your InkVault.",
     "not_set_up": "Set up first: confirm that the connected InkVault is yours (Setup guide, step 1).",
     "other_device": "This is not the InkVault you set up. Nothing is filled or read with it.",
+    "not_genuine": "This device does not prove it is the InkVault this computer paired with (device check failed). "
+                   "Do not type the PIN on it. Nothing is filled or read with it.",
     "locked": "Unlock InkVault on the device (the PIN is entered only there).",
 }
 
@@ -130,6 +132,8 @@ class App:
             st = "not_set_up"
         elif d.get("uid") != mine:
             st = "other_device"
+        elif d.get("proof") == "different":
+            st = "not_genuine"                                 # same uid, but not the same chip (device proof)
         elif not d.get("unlocked"):
             st = "locked"
         else:
@@ -143,7 +147,9 @@ class App:
         return {"state": st, "ok": st == "ok", "text": GATE_TEXT.get(st, ""), "pin_off": pin_off,
                 "pin_off_source": pin_src if pin_off else None,
                 "mine": _tail(mine), "connected_uid": _tail(d.get("uid")),
-                "verified_by": "device id" + (" + pairing key" if d.get("secure") else "")}
+                "verified_by": "device id" + (" + device proof" if d.get("proof") == "verified" else "")
+                               + (" + pairing key" if d.get("secure") else ""),
+                "proof": d.get("proof")}
 
     def _gate_hook(self, ev):
         """Publish a `gate` event whenever the app gate changes (device, settings or device-settings change)."""
@@ -153,7 +159,7 @@ class App:
             g = scrub(self.gate())
             if g != self._gate_last:
                 old, self._gate_last = self._gate_last, g
-                lost = g["state"] in ("other_device", "not_set_up") or \
+                lost = g["state"] in ("other_device", "not_set_up", "not_genuine") or \
                     (old is not None and old.get("mine") and g.get("mine") != old.get("mine"))
                 if lost and (self.ops.entries or self.ops.audit or self.ops.device_settings or self.fills.history):
                     self.ops.clear_caches()                    # nothing of the old device stays
@@ -170,7 +176,7 @@ class App:
         plugged, self._was_connected = now and not self._was_connected, now
         if not (plugged and self.auto_open and self.settings.get("open_on_connect")):
             return
-        if self.gate()["state"] == "other_device" or self.http.ui_clients > 0:
+        if self.gate()["state"] in ("other_device", "not_genuine") or self.http.ui_clients > 0:
             return
         if time.monotonic() - self._last_auto_open < 20:    # a flapping cable opens one window, not many
             return
@@ -305,7 +311,7 @@ class App:
                 return False, why
         if kind == "pair":                                   # only the owner's device (or before setup)
             g = self.gate()
-            if g["state"] in ("other_device", "no_device"):
+            if g["state"] in ("other_device", "no_device", "not_genuine"):
                 return False, g["text"]
         return self.ops.start(kind, body)
 

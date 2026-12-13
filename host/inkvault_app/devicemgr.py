@@ -138,6 +138,7 @@ class DeviceManager:
         self.info = {}
         self._pending_release = None
         self.error = None
+        self.proof, self.proof_why = None, None   # device check at connect (check_device)
         self.busy = None              # short text while an operation holds the device
         self.released = False         # "Disconnect": port closed and left to other tools
         self.known_titles = mock.titles() if mock else []
@@ -217,6 +218,8 @@ class DeviceManager:
             "caps": i.get("caps"),
             "rtc_set": i.get("rtc_set"),
             "known_titles": len(self.known_titles),
+            "proof": self.proof,                  # verified / different / unknown / unsupported / None
+            "proof_why": self.proof_why,
         }
 
     # -- access ------------------------------------------------------------------
@@ -291,7 +294,21 @@ class DeviceManager:
             return
         self.dev, self.error = dev, None
         self.bus.publish("log", {"msg": "device connected (%s, firmware %s)" % (info.get("name"), info.get("firmware"))})
+        self._check_proof()
         self._set_info(self._resume(info), force=True)
+
+    def _check_proof(self):
+        """Is it the chip this computer paired with? Checked at every connect, before the PIN (link v7)."""
+        try:
+            r = self.dev.check_device() if hasattr(self.dev, "check_device") else {"state": "unsupported"}
+        except Exception as e:                   # never stops the connection; shown as not checked
+            r = {"state": None, "why": str(e) or e.__class__.__name__}
+        self.proof, self.proof_why = r.get("state"), r.get("why")
+        if self.proof == "different":
+            self.bus.publish("log", {"msg": "WARNING: this is not the device this computer paired with (%s). "
+                                            "Do not type the PIN on it." % self.proof_why})
+        elif self.proof == "verified":
+            self.bus.publish("log", {"msg": "device check: the same device this computer paired with"})
 
     def _resume(self, info):
         """Unlocked, a computer is paired, no encrypted session yet: reopen it with this computer's
@@ -305,6 +322,8 @@ class DeviceManager:
         except LinkError:
             return info
         self.bus.publish("log", {"msg": "encrypted link resumed (paired computer)"})
+        if self.proof == "unknown":              # a pairing from before firmware 1.5 learned the key just now
+            self._check_proof()
         return self.dev.info()
 
     def gone(self, why):
@@ -315,6 +334,7 @@ class DeviceManager:
         self._close()
         self.error = why
         self.info = {}
+        self.proof, self.proof_why = None, None
         self.bus.publish("log", {"msg": "device disconnected: %s" % why})
         self._publish_state()
 

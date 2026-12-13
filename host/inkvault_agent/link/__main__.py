@@ -1,6 +1,7 @@
 """Command line for the link library (run from host/):
 
     python3 -m inkvault_agent.link info [--mock]
+    python3 -m inkvault_agent.link verify            is it the device this computer paired with? (also locked)
     python3 -m inkvault_agent.link fill PLAN.json [--mock] [--delay S] [--yes]
     python3 -m inkvault_agent.link load-vault [--vault host/demo_vault.json] [--base demo.example]
     python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]
@@ -39,7 +40,7 @@ from . import Device, LinkError, MockDevice, Refused, wire
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m inkvault_agent.link")
     ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv", "import-ssh", "backup-info", "export",
-                                    "export-ssh", "update"])
+                                    "export-ssh", "update", "verify"])
     ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file / "
                                             "import-ssh: the key directory / export: the backup file")
     ap.add_argument("-o", "--output", help="export: the file to write / export-ssh: the directory")
@@ -87,6 +88,16 @@ def main(argv=None):
 
     dev = MockDevice(vault=a.vault, approve=True if a.yes else "ask") if a.mock else Device.open(a.port)
     try:
+        if a.cmd == "verify":                      # also while locked: check the device before the PIN
+            r = dev.check_device()
+            msg = {"verified": "verified: the same device this computer paired with (fresh signature checked)",
+                   "different": "DIFFERENT DEVICE: not the one this computer paired with (%s). Do not type the PIN."
+                                % r.get("why", "?"),
+                   "unknown": "not checked: this computer has no proof key for this device (pair it, or unlock "
+                              "once so a pairing from before firmware 1.5 learns it)",
+                   "unsupported": "not checked: firmware %s has no device proof (1.5 and later)" % r.get("firmware")}
+            print(msg.get(r["state"], r["state"]))
+            return {"verified": 0, "different": 3}.get(r["state"], 2)
         if a.cmd == "info":
             for k, v in dev.info().items():
                 print("%-14s %s" % (k, v))

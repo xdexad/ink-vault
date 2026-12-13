@@ -572,6 +572,22 @@ class FakeSerial:
         self.locked = False
         self.pairs = {}                 # v5: id -> pair key, kept by the "vault"
         self.uid = (0x11111111, 0x22222222, 0x33333333)
+        self.proto = 5
+        self.proof_priv = None          # v7: the device proof key (None: no DEVICE_PROOF)
+        self.proof_bad = False          # answer with a broken signature
+
+    def proof(self, chal):
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+        if self.proof_priv is None or len(chal) != 32:
+            return 1, b""
+        pub = self.proof_priv.public_key().public_bytes(serialization.Encoding.X962,
+                                                        serialization.PublicFormat.UncompressedPoint)
+        r, s = decode_dss_signature(self.proof_priv.sign(wire.PROOF_DOMAIN + bytes(chal),
+                                                          self.ec.ECDSA(hashes.SHA256())))
+        if self.proof_bad:
+            s ^= 1
+        return 0, pub + r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
     def reset_input_buffer(self):
         pass
@@ -588,7 +604,7 @@ class FakeSerial:
 
     def info(self):
         flags = (0 if self.locked else 4) | (128 if self.st == "paired" else 0) | (256 if self.pairs else 0)
-        return st_pack("<BBBBH", 5, 0, 14, 0, flags) + st_pack("<III", *self.uid) + b"fake"
+        return st_pack("<BBBBH", self.proto, 0, 14, 0, flags) + st_pack("<III", *self.uid) + b"fake"
 
     def write(self, raw):
         import hashlib
@@ -600,6 +616,8 @@ class FakeSerial:
         p = f[4:4 + n]
         if cmd == wire.CMD_GET_INFO:
             return self.reply(cmd, seq, 0, self.info())
+        if cmd == wire.CMD_DEVICE_PROOF:                     # plain, also locked
+            return self.reply(cmd, seq, *self.proof(p))
         if cmd == wire.CMD_PAIR_RESUME:
             if self.locked:
                 return self.reply(cmd, seq, 8)
@@ -651,7 +669,8 @@ class FakeSerial:
             self.proven = True
             icmd, ip = inner[0], inner[1:]
             ist, idata = ((0, bytes(ip)) if icmd == wire.CMD_PING else (0, b"secret list") if icmd == wire.CMD_LIST
-                          else (0, self.info()) if icmd == wire.CMD_GET_INFO else (1, b""))
+                          else (0, self.info()) if icmd == wire.CMD_GET_INFO
+                          else self.proof(ip) if icmd == wire.CMD_DEVICE_PROOF else (1, b""))
             self.tx_ctr += 1
             ct = AESGCM(self.k_dh).encrypt(b"\x01" + bytes(7) + self.tx_ctr.to_bytes(4, "big"), bytes([ist]) + idata,
                                            bytes([cmd | 0x80, seq]) + c.to_bytes(4, "little"))
@@ -783,3 +802,100 @@ class SecureLink(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviceProof(unittest.TestCase):
+    """DEVICE_PROOF (link v7): the computer keeps the device's proof key from pairing and checks a fresh
+    signature at every connect, also while the device is locked (before the PIN)."""
+
+    def setUp(self):
+        import tempfile
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from inkvault_agent.link.pairstore import PairStore
+        self.ec = ec
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = PairStore(os.path.join(self.tmp.name, "pairs.json"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _fake(self, proto=7):
+        f = FakeSerial()
+        f.proto = proto
+        f.proof_priv = self.ec.generate_private_key(self.ec.SECP256R1()) if proto >= 7 else None
+        return f
+
+    def _pair(self, fake):
+        from inkvault_agent.link import Device
+        import inkvault_agent.link.device as devmod
+        dev = Device(fake, pairs=self.store)
+        orig, devmod.time.sleep = devmod.time.sleep, lambda s: None
+        try:
+            self.assertTrue(dev.pair(show_sas=lambda c: None))
+        finally:
+            devmod.time.sleep = orig
+        return dev
+
+    def test_verify_answer(self):
+        f = self._fake()
+        chal = os.urandom(32)
+        st, ans = f.proof(chal)
+        key, ok = wire.verify_device_proof(chal, ans)
+        self.assertTrue(ok)
+        self.assertEqual((len(key), key[0]), (65, 4))
+        self.assertFalse(wire.verify_device_proof(os.urandom(32), ans)[1])          # another challenge
+        bad = bytearray(ans)
+        bad[100] ^= 1
+        self.assertFalse(wire.verify_device_proof(chal, bytes(bad))[1])             # broken signature
+        self.assertFalse(wire.verify_device_proof(chal, b"\x04" + bytes(128))[1])   # not a curve point
+        with self.assertRaises(ValueError):
+            wire.verify_device_proof(chal, ans[:-1])
+
+    def test_pairing_learns_key_and_check_works_locked(self):
+        from inkvault_agent.link import Device
+        f = self._fake()
+        dev = self._pair(f)
+        uid = dev.info()["uid"]
+        self.assertIsNotNone(self.store.get_proof(uid))
+        f.st, f.locked = "none", True                       # locked, no session: the check still works
+        dev2 = Device(f, pairs=self.store)
+        self.assertEqual(dev2.check_device(), {"state": "verified"})
+
+    def test_look_alike_with_the_same_uid_is_different(self):
+        from inkvault_agent.link import Device
+        f = self._fake()
+        self._pair(f)
+        fake2 = self._fake()                                # same uid, another chip (another key)
+        fake2.locked = True
+        r = Device(fake2, pairs=self.store).check_device()
+        self.assertEqual(r["state"], "different")
+        f.st, f.locked, f.proof_bad = "none", True, True    # the right key, a bad signature
+        self.assertEqual(Device(f, pairs=self.store).check_device()["state"], "different")
+        f.proof_priv = None                                 # no answer at all
+        self.assertEqual(Device(f, pairs=self.store).check_device()["state"], "different")
+
+    def test_old_pairing_learns_key_at_resume(self):
+        from inkvault_agent.link import Device
+        f = self._fake(proto=5)
+        dev = self._pair(f)
+        uid = dev.info()["uid"]
+        self.assertIsNone(self.store.get_proof(uid))
+        self.assertEqual(Device(f, pairs=self.store).check_device()["state"], "unsupported")
+        f.proto, f.proof_priv = 7, self.ec.generate_private_key(self.ec.SECP256R1())   # firmware updated
+        f.st = "none"
+        dev2 = Device(f, pairs=self.store)
+        self.assertEqual(dev2.check_device()["state"], "unknown")
+        self.assertEqual(dev2.exchange(wire.CMD_LIST), (0, b"secret list"))    # resume (authenticated)
+        self.assertIsNotNone(self.store.get_proof(uid))
+        self.assertEqual(Device(f, pairs=self.store).check_device(), {"state": "verified"})
+
+    def test_store_rules(self):
+        with self.assertRaises(KeyError):
+            self.store.set_proof("X", b"\x04" + bytes(64))                     # no pairing for it
+        self.store.put("X", bytes(32))
+        with self.assertRaises(ValueError):
+            self.store.set_proof("X", bytes(65))                               # not an uncompressed point
+        self.store.set_proof("X", b"\x04" + bytes(64))
+        self.assertEqual(self.store.get_proof("X"), b"\x04" + bytes(64))
+        self.store.put("X", bytes(32))                                         # pairing again: learned again
+        self.assertIsNone(self.store.get_proof("X"))

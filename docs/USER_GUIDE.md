@@ -154,6 +154,15 @@ restore; the console command `fp` prints it with the picture. The fingerprint is
 built by someone who has seen your screen could show a copy of it: it catches a swap by anyone else, not one
 by a person who had a close look at your device first.
 
+**A paired computer checks the device for you** (firmware 1.5). When you pair a computer (section on the secure
+link), it also keeps the device's public *proof key*, which comes from the same hardware unique key. Every time
+the device is plugged in, before you type the PIN, the desktop app sends it a random question that only the
+genuine chip can answer with a valid signature. A look-alike that copies the fingerprint picture cannot answer.
+The Device view shows "device proof checked"; if the answer is wrong the app shows **Device check failed** and
+refuses to fill or read anything: do not type the PIN on that device. From a terminal:
+`python3 -m inkvault_agent.link verify`. A computer paired with earlier firmware learns the key the next time
+the vault is unlocked while it is connected.
+
 **Idle screen.** If the device stays unlocked without a button press for the **idle screen** time (settings),
 it replaces whatever was open (an entry, a 2FA code) with a neutral screen: the time, "screen idle · vault
 still open", the auto-lock time and, with host info on, the computer's CPU / memory bars and the latest notice

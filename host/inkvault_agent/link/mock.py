@@ -405,6 +405,10 @@ class MockDevice:
     def paired(self):
         return self._paired
 
+    def check_device(self):
+        """Like Device.check_device: the mock is "verified" once paired, "unknown" before."""
+        return {"state": "verified" if self._pair_known else "unknown"}
+
     def resume(self):
         """Like Device.resume: reopens the encrypted link after an unlock without a code."""
         if self._paired:

@@ -207,6 +207,21 @@ class DaemonCase(unittest.TestCase):
         finally:
             self.app.settings.update({"device_uid": "MOCK"})
 
+    def test_gate_device_proof_failure_blocks(self):              # device proof (link v7)
+        orig = self.app.devices.state
+        self.app.devices.state = lambda: dict(orig(), proof="different")
+        try:
+            g = self.app.gate()
+            self.assertEqual(g["state"], "not_genuine")
+            self.assertIn("Do not type the PIN", g["text"])
+            self.assertEqual(self._post("/api/fill", {"delay": 0}).status, 409)
+            self.assertEqual(self._post("/api/op/refresh", {}).status, 409)
+            self.assertFalse(self.app.ctl({"cmd": "fill"})["ok"])
+            self.app.devices.state = lambda: dict(orig(), proof="verified")
+            self.assertIn("device proof", self.app.gate()["verified_by"])
+        finally:
+            self.app.devices.state = orig
+
     def test_gate_loss_clears_device_metadata(self):               # security hardening
         app = self.app
         app.ops.entries = [{"id": 1, "title": "Northwind Bank", "type": "password"}]

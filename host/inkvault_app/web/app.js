@@ -56,7 +56,7 @@ async function post(path, body) {
 
 const GATED_VIEWS = ["vault", "history", "backup"];
 const GATE_HEAD = { no_device: "No InkVault connected", not_set_up: "Set up your InkVault",
-  other_device: "Another InkVault", locked: "InkVault is locked" };
+  other_device: "Another InkVault", not_genuine: "Device check failed", locked: "InkVault is locked" };
 let replaceArmed = false;     // "Use this device instead" asks for a second click
 
 function gateOk() { return !S.gate || !!S.gate.ok; }   // before the first state: nothing is gated in the UI
@@ -83,7 +83,7 @@ function renderGate() {
   const card = $("gate-card");
   // on the Device view too (the app may open before the device is plugged in), without hiding it
   card.hidden = gateOk() || !(GATED_VIEWS.includes(S.view) || S.view === "device");
-  card.classList.toggle("other", st === "other_device");
+  card.classList.toggle("other", st === "other_device" || st === "not_genuine");
   $("gate-h").textContent = GATE_HEAD[st] || "InkVault needed";
   $("gate-t").textContent = g.text || "";
   $("gate-ids").hidden = !(st === "other_device" || st === "not_set_up");
@@ -102,9 +102,13 @@ function renderGate() {
     if (S.view === v) sec.hidden = !gateOk();
   }
   // Device card row
-  const mineRow = st === "ok" || st === "locked" ? ["yes", g.mine || ""] : st === "other_device"
-    ? ["no — another InkVault", "set up: " + (g.mine || "?")] : st === "not_set_up" ? ["not set up", "Setup guide, step 1"] : ["—", ""];
-  dot("st-mine-dot", st === "ok" || st === "locked", st === "other_device");
+  const proofTxt = { verified: "device proof checked", unknown: "device proof: not learned yet",
+    unsupported: "device proof: firmware before 1.5" }[g.proof] || "";
+  const mineRow = st === "ok" || st === "locked" ? ["yes", [g.mine || "", proofTxt].filter(Boolean).join(" · ")]
+    : st === "other_device" ? ["no — another InkVault", "set up: " + (g.mine || "?")]
+    : st === "not_genuine" ? ["NO — device check failed", "do not type the PIN on it"]
+    : st === "not_set_up" ? ["not set up", "Setup guide, step 1"] : ["—", ""];
+  dot("st-mine-dot", st === "ok" || st === "locked", st === "other_device" || st === "not_genuine");
   $("st-mine").textContent = "This app's device: " + mineRow[0];
   $("st-mine-d").textContent = mineRow[1];
   // Settings → Device and the fill button

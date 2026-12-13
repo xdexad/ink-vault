@@ -11,7 +11,6 @@
  * before it is written; the manifest is written last. */
 #include "boot.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include "stm32_hal.h"
@@ -216,20 +215,45 @@ static void on_chunk(const uint8_t *data, uint32_t n)
   boot_reset();
 }
 
+/* s starts with the literal p; returns what follows, or NULL. (No libc: strcmp / strtoul cost the bootloader
+ * a kilobyte, and it has to stay inside one write-protection group, docs/HARDENING.md section 4.) */
+static const char *after(const char *s, const char *p)
+{
+  while (*p != '\0') {
+    if (*s++ != *p++) return NULL;
+  }
+  return s;
+}
+
+/* Decimal digits only, the whole rest of the line, at most 9 digits (the size limit is far below that). */
+static bool parse_dec(const char *s, uint32_t *out)
+{
+  uint32_t n = 0;
+  int k = 0;
+  for (; *s != '\0'; s++, k++) {
+    if (*s < '0' || *s > '9' || k >= 9) return false;
+    n = n * 10u + (uint32_t)(*s - '0');
+  }
+  *out = n;
+  return k > 0;
+}
+
 static void on_line(char *s)
 {
-  if (strcmp(s, "INFO") == 0) {
+  const char *arg = after(s, "WRITE ");
+  const char *rest;
+  if ((rest = after(s, "INFO")) != NULL && *rest == '\0') {
     cmd_info();
-  } else if (strncmp(s, "WRITE ", 6) == 0) {
-    unsigned long n = strtoul(s + 6, NULL, 10);
-    if (n <= IV_MAN_SIZE || n > IV_MAN_SIZE + IV_APP_MAX) { fail("size"); return; }
-    total = (uint32_t)n;
+  } else if (arg != NULL) {
+    uint32_t n = 0;
+    if (!parse_dec(arg, &n) || n <= IV_MAN_SIZE || n > IV_MAN_SIZE + IV_APP_MAX) { fail("size"); return; }
+    total = n;
     got = 0;
     chunk_got = 0;
     st = ST_DATA;
     boot_led(0, 1);
     reply("OK");
-  } else if (strcmp(s, "BOOT") == 0) {
+  } else if ((rest = after(s, "BOOT")) != NULL && *rest == '\0') {
     reply("OK");
     uint32_t t0 = boot_ms();
     while (boot_ms() - t0 < 300u) busb_poll();

@@ -17,6 +17,15 @@ bool ecc_p256_keygen(uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB]);
 bool ecc_p256_pub_ok(const uint8_t pub[ECC_P256_PUB]);
 /* Shared secret = X of d * peer (peer checked first). */
 bool ecc_p256_ecdh(const uint8_t d[ECC_P256_LEN], const uint8_t peer[ECC_P256_PUB], uint8_t secret[ECC_P256_LEN]);
+/* d in [1, n-1]. */
+bool ecc_p256_priv_ok(const uint8_t d[ECC_P256_LEN]);
+/* pub = d * G (d checked first). */
+bool ecc_p256_pub_from(const uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB]);
+/* ECDSA signature (r, s) of the 32-byte hash h with a random nonce (protected PKA mode). With pub, the
+ * signature is verified before it is returned (fault check); NULL skips that. */
+bool ecc_p256_sign(const uint8_t d[ECC_P256_LEN], const uint8_t *pub, const uint8_t h[32], uint8_t r[32], uint8_t s[32]);
+/* ECDSA verification on the PKA. */
+bool ecc_p256_verify(const uint8_t pub[ECC_P256_PUB], const uint8_t h[32], const uint8_t r[32], const uint8_t s[32]);
 /* Known-answer and consistency test (d = 1 gives G; d1*(d2 G) = d2*(d1 G)). */
 bool ecc_p256_selftest(void);
 

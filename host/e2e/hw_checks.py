@@ -803,6 +803,15 @@ def check_secure(uart, shot=None):
     print("resume locked  %s" % json.dumps(r))
     if not (isinstance(r.get("resumed"), list) and r["resumed"][1] == 8) or not r.get("key_kept"):
         bad.append("resume while locked: %s, expected status 8 and the key kept" % r)
+    proof = 'print("@@RESULT " + json.dumps({"check": dev.check_device(), "unlocked": dev.info()["unlocked"]}))'
+    r = run(proof)                                         # still locked: the device proves itself before the PIN
+    print("proof locked   %s" % json.dumps(r))
+    if (r.get("check") or {}).get("state") != "verified" or r.get("unlocked") is not False:
+        bad.append("device proof while locked: %s, expected verified (key learned at pairing)" % r)
+    r = run(proof, store=HW_OTHER)
+    print("proof other    %s" % json.dumps(r))
+    if (r.get("check") or {}).get("state") != "unknown":
+        bad.append("device proof from an unpaired computer: %s, expected unknown" % r)
     unlock(uart)
     uart.cmd("ui open 1", 1.0)
     r = run(SECURE_RESUME)
@@ -1643,6 +1652,85 @@ def check_fp(uart):
     return 1 if bad else 0
 
 
+def check_proof(uart):
+    """Device proof (link v7, DEVICE_PROOF): the device signs a challenge with a key derived from its hardware
+    unique key. Over the link while the vault is locked (before the PIN) and unlocked: the signature verifies,
+    the key is the one `fp proof` prints on the console, a second challenge gives a new signature with the same
+    key; the key stays the same over a hardware reset."""
+    import re
+    sys.path.insert(0, os.path.join(ROOT, "host"))
+    from inkvault_agent.link import wire
+    bad = []
+
+    def console(chal):
+        out = uart.cmd("fp proof " + chal.hex(), 1.5)
+        f = dict(re.findall(r"^(chal|key|sig)\s+([0-9a-f]+)\s*$", out, re.M))
+        ms = re.search(r"proof\s+(\d+) ms", out)
+        if set(f) != {"chal", "key", "sig"} or bytes.fromhex(f["chal"]) != chal:
+            bad.append("console: no proof in %r" % out[-200:])
+            return None, None
+        key, ok = wire.verify_device_proof(chal, bytes.fromhex(f["key"] + f["sig"]))
+        if not ok:
+            bad.append("console: the signature does not verify")
+        return key, int(ms.group(1)) if ms else None
+
+    def link(tag):
+        res, _, lines = remote_py("""
+import os
+out = []
+for i in range(2):
+    c = os.urandom(32)
+    st, d = dev.exchange(0x34, c)
+    out.append([c.hex(), st, d.hex()])
+st, _ = dev.exchange(0x34, bytes(31))
+print("@@RESULT " + json.dumps({"tries": out, "short": st, "info": dev.info()["unlocked"]}))
+""", uart, timeout=60)
+        if res is None:
+            bad.append("%s: no result from the link: %s" % (tag, lines[-3:]))
+            return None
+        keys = set()
+        for c, st, d in res["tries"]:
+            if st != 0:
+                bad.append("%s: status %d" % (tag, st))
+                continue
+            key, ok = wire.verify_device_proof(bytes.fromhex(c), bytes.fromhex(d))
+            keys.add(key)
+            if not ok:
+                bad.append("%s: the signature does not verify" % tag)
+        if len({d[130:] for _, _, d in res["tries"]}) != 2:
+            bad.append("%s: two challenges, the same signature" % tag)
+        if res["short"] != 2:
+            bad.append("%s: a 31-byte challenge gave status %d, expected 2 (length)" % (tag, res["short"]))
+        print("%s: unlocked=%s, %d answers, keys %s" % (tag, res["info"], len(res["tries"]),
+                                                       sorted(k.hex()[:16] for k in keys)))
+        return keys.pop() if len(keys) == 1 else None
+
+    ensure_unlocked(uart)
+    k_con, ms = console(bytes(range(32)))
+    print("console key", k_con.hex()[:16] if k_con else None, "in", ms, "ms")
+    k_unl = link("link, unlocked")
+    uart.cmd("ui lock", 1.0)
+    time.sleep(2.0)
+    k_lck = link("link, locked")
+    if not (k_con and k_con == k_unl == k_lck):
+        bad.append("keys differ: console %s, unlocked %s, locked %s"
+                   % tuple(k.hex()[:16] if k else None for k in (k_con, k_unl, k_lck)))
+    r = subprocess.run(["firmware/tools/build_flash.sh", "reset"], cwd=ROOT, capture_output=True, text=True,
+                       timeout=300, env=dict(os.environ, BUILD_DIR="/tmp/ivhil_dev", GAMES="ON"))
+    if r.returncode != 0:
+        bad.append("reset failed: %s" % r.stderr.strip()[-120:])
+    time.sleep(3.0)
+    ensure_unlocked(uart)                                  # waits out the boot screen
+    k_rst, ms2 = console(os.urandom(32))
+    print("after the reset", k_rst.hex()[:16] if k_rst else None, "in", ms2, "ms")
+    if k_rst != k_con:
+        bad.append("the proof key changed over a reset")
+    for x in bad:
+        print("FAIL", x)
+    print("device proof:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def wait_screen(uart, want, timeout=45.0):
     """Keys pressed during a FULL refresh (~21 s) are handled after it: poll until the screen is `want`."""
     t0 = time.time()
@@ -1978,7 +2066,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "kconfirm": check_kconfirm, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "kconfirm": check_kconfirm, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

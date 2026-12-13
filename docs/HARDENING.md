@@ -103,7 +103,8 @@ takes it over can read or modify that stage.
 at which it is used. InkVault's PIN key is made with the DHUK. If a final device introduces a boot stage that
 raises the HDPL before the application runs, the application's DHUK changes and an existing vault no longer
 opens: plan such a change with a backup and a restore. The device fingerprint on the lock and about screens comes
-from the same key and changes with it, so owners would need to note the new one.
+from the same key and changes with it, so owners would need to note the new one; the device proof key
+(link v7) changes as well, so every paired computer would report "device check failed" until it is paired again.
 
 ## 4. Boot configuration and secure boot
 
@@ -138,7 +139,7 @@ What a final device adds:
 - `BOOTADD` at `0x0800 0000` with `BOOT_LOCK`, so BOOT0 can no longer start the ROM bootloader;
 - RDP.
 
-It deliberately does not raise the HDPL: the vault key and the device fingerprint come from the DHUK, which
+It deliberately does not raise the HDPL: the vault key, the device fingerprint and the device proof key come from the DHUK, which
 depends on the HDPL (section 3). A device that adds HDP for the bootloader has to move its vault with a backup
 and a restore.
 

@@ -320,6 +320,15 @@ secret, because no link command returns one (§6.1). The device reports its opti
   someone who has seen the screen can show a copy. It helps the owner notice a swapped device, it does not
   prove that a device is genuine (a paired computer notices a swap anyway: the stored pair key no longer
   resumes the encrypted link).
+- **Device proof** **[done, 1.5]** — a challenge-response that the fingerprint picture cannot give. The kernel
+  derives a P-256 key from the hardware unique key (`app/crypto/devproof.c`); link command DEVICE_PROOF (v7)
+  signs SHA-256("InkVault device proof v1" ‖ a 32-byte challenge) with it, also while the vault is locked.
+  A computer stores the public key when it is paired (after the owner confirmed the code) and checks a fresh
+  challenge at every connect, before the PIN: a look-alike with the same UID and a copied fingerprint cannot
+  answer, so the desktop app warns and blocks it (gate `not_genuine`). The private key never leaves the
+  kernel and signs nothing else; each signature is verified before it is sent. Limits: it protects only a
+  computer that was paired with the genuine device, and the check runs where the app runs (an attacker who
+  controls that computer can hide the warning).
 
 ### 6.8 Smart card (PIV) **[option: CCID]**
 

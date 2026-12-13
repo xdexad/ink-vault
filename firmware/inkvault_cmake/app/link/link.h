@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  6u
+#define LINK_PROTO_VERSION  7u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */
@@ -41,6 +41,7 @@
 #define LINK_CMD_SECURE     0x31u   /* v4: encrypted inner command */
 #define LINK_CMD_PAIR_REVEAL 0x32u  /* v4: host_pub -> SAS on the device, confirmed */
 #define LINK_CMD_PAIR_RESUME 0x33u  /* v5: paired computer's id + nonce -> device nonce (no confirmation) */
+#define LINK_CMD_DEVICE_PROOF 0x34u /* v7: challenge (32) -> proof key + signature (crypto/devproof.h) */
 #define LINK_RSP_BAD_FRAME  0xFFu   /* answer to a frame that failed COBS/CRC */
 
 /* Field tag of PUT outside the entry fields: let the device generate the

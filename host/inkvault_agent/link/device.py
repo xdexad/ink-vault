@@ -1,4 +1,4 @@
-"""InkVault device over the USB link (link protocol v6).
+"""InkVault device over the USB link (link protocol v7).
 
     dev = Device.open()                 # finds the "InkVault Companion" port
     fs = dev.fill_begin(plan)           # blocks until the owner decides; raises Refused
@@ -160,6 +160,7 @@ class Device:
         self.pairs = pairs if pairs is not None else PairStore()
         self.auto_resume = auto_resume   # a refused plain request (17) resumes with the stored pair key
         self._uid = None
+        self._proto = 0               # link protocol of the last GET_INFO
 
     @property
     def paired(self):
@@ -300,6 +301,7 @@ class Device:
         if len(d) < 18:                           # a short answer is a link error, not struct.error
             raise LinkError("short GET_INFO answer (%d bytes)" % len(d))
         proto, major, minor, patch, flags = struct.unpack("<BBBBH", d[:6])
+        self._proto = proto
         uid = struct.unpack("<III", d[6:18])
         return {
             "protocol": proto, "firmware": "%d.%d.%d" % (major, minor, patch),
@@ -365,6 +367,52 @@ class Device:
             raise LinkError(wire.STATUS.get(st, "status %d" % st), st)
         return {"offset_s": offset, "applied": True, "confirmed": confirmed}
 
+    def device_proof(self, challenge=None):
+        """DEVICE_PROOF (link v7; plain, also while the vault is locked): a fresh challenge -> {"key": bytes,
+        "valid": bool}. The signature is checked here; "key" is the device's proof key (crypto/devproof.h)."""
+        import os
+        challenge = os.urandom(32) if challenge is None else bytes(challenge)
+        st, data = self.exchange(wire.CMD_DEVICE_PROOF, challenge)
+        if st != wire.OK:
+            raise LinkError("device proof: %s" % wire.STATUS.get(st, st), st)
+        try:
+            key, ok = wire.verify_device_proof(challenge, data)
+        except ValueError as e:
+            raise LinkError(str(e))
+        return {"key": key, "valid": ok}
+
+    def check_device(self):
+        """Is this the chip this computer paired with? Works while the device is locked (before the PIN).
+        Returns {"state": s, ...}: "verified" (the stored proof key signed a fresh challenge), "different"
+        (another key, or a bad signature: do not type the PIN), "unknown" (no proof key stored: not paired, or
+        paired before firmware 1.5 and not resumed since), "unsupported" (firmware before link v7)."""
+        info = self.info()
+        if info["protocol"] < 7:
+            return {"state": "unsupported", "firmware": info["firmware"]}
+        want = self.pairs.get_proof(info["uid"])
+        try:
+            got = self.device_proof()
+        except LinkError as e:
+            return {"state": "different", "why": "no valid answer (%s)" % e}
+        if want is None:
+            return {"state": "unknown", "key": got["key"].hex() if got["valid"] else None}
+        if not got["valid"]:
+            return {"state": "different", "why": "the signature does not verify"}
+        if got["key"] != want:
+            return {"state": "different", "why": "another device key"}
+        return {"state": "verified"}
+
+    def _learn_proof(self, uid):
+        """After an authenticated pairing or resume: store the proof key if none is stored (v7 firmware)."""
+        try:
+            if self.pairs.get_proof(uid) is not None or self._proto < 7:   # the last GET_INFO tells
+                return
+            got = self.device_proof()
+            if got["valid"]:
+                self.pairs.set_proof(uid, got["key"])
+        except (LinkError, KeyError, ValueError, OSError):
+            pass                                            # stays "unknown"; tried again at the next resume
+
     def uid(self):
         """The device uid (GET_INFO, works plain); cached for this connection."""
         if self._uid is None:
@@ -393,6 +441,7 @@ class Device:
             return st if st != wire.OK else wire.FRAME
         okm = HKDF(hashes.SHA256(), 64, salt=nonce_h + bytes(nonce_d), info=b"InkVault link v5 resume").derive(key)
         self._sec = {"k_hd": okm[:32], "k_dh": okm[32:], "tx": 0, "rx": 0}
+        self._learn_proof(uid)                              # a pairing made before v7: learn the key now
         return wire.OK
 
     def resume(self):
@@ -462,6 +511,7 @@ class Device:
         if remember and info["protocol"] >= 5:               # the device stored the same key on B4
             self._uid = info["uid"]
             self.pairs.put(info["uid"], HKDF(hashes.SHA256(), 32, salt=salt, info=b"InkVault pair key v5").derive(secret))
+            self._learn_proof(info["uid"])                  # the owner just confirmed this device: keep its key
         return True
 
     def fill_begin(self, plan, on_pending=None, flow=None):

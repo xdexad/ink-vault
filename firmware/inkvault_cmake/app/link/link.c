@@ -7,6 +7,7 @@
 
 #include "boot_dfu.h"
 #include "crypto.h"
+#include "devproof.h"
 #include "cobs.h"
 #include "link_fill.h"
 #include "link_secure.h"
@@ -132,6 +133,7 @@ static bool plain_allowed(uint8_t cmd)
     case LINK_CMD_PING: case LINK_CMD_GET_INFO: case LINK_CMD_GET_TIME: case LINK_CMD_LOCK:
     case LINK_CMD_PAIR_COMMIT: case LINK_CMD_PAIR_REVEAL: case LINK_CMD_PAIR_RESUME: case LINK_CMD_SETTINGS_GET:
     case LINK_CMD_HOST_STATUS:                           /* numbers and fixed codes only */
+    case LINK_CMD_DEVICE_PROOF:                          /* public key + a signature, before the PIN */
       return true;
     case LINK_CMD_POLL:
       return link_secure_pairing() || link_secure_pair_poll_due();   /* the pairing's own outcome */
@@ -218,6 +220,12 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
 #endif
     case LINK_CMD_HOST_STATUS:                           /* host status: never touches a fill's POLL */
       return link_vault_host_status(p, plen);
+    case LINK_CMD_DEVICE_PROOF:                          /* works locked: the computer checks the device first */
+      if (plen != DEVPROOF_CHALLENGE) return LINK_ERR_LENGTH;
+      if (max < DEVPROOF_ANSWER) return LINK_ERR_LENGTH;
+      if (!devproof_answer(p, out)) return LINK_ERR_DEVICE;
+      *olen = DEVPROOF_ANSWER;
+      return LINK_OK;
     default:
 #if INKVAULT_SECURE_LINK
       link_vault_set_out_max(max);
