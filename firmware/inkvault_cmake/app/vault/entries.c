@@ -338,6 +338,7 @@ const char *entry_type_name(uint8_t type)
     case ENTRY_KEY:      return "key";
     case ENTRY_IDENTITY: return "identity";
     case ENTRY_CARD:     return "card";
+    case ENTRY_PASSKEY:  return "passkey";
     default:             return "?";
   }
 }

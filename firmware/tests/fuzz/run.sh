@@ -93,5 +93,10 @@ if [ -d "$APP/ccid" ] && [ -f "$HERE/../host/ccid_fake_port.c" ]; then
     echo "FAIL: fuzz_ccid build (see $OUT/ccid_build.log; needs libssl-dev)"; status=1
   fi
 fi
+# FIDO2 authenticator (kernel CTAP2 parser, app/fido/) with in-memory stubs, when the code is there
+if [ -d "$APP/fido" ]; then
+  gcc "${CFLAGS[@]}" -I"$HERE/stub_fido" "$HERE/fuzz_fido.c" "$HERE/driver.c" -o "$OUT/fuzz_fido" \
+    && FUZZ_ITERS="$ITERS" FUZZ_MAXLEN=200 ./fuzz_fido || status=1
+fi
 if [ "$status" -ne 0 ]; then echo "FUZZ: FAILURES (inputs in $OUT)"; else echo "FUZZ: all targets passed"; fi
 exit "$status"

@@ -336,9 +336,9 @@ static uint8_t cmd_put(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
     crypto_wipe(&r, sizeof(r));
     return put_imported(p, len, out, olen);
   }
-  if (r.id) {                       /* a smart-card key record is never changed over the link */
+  if (r.id) {                       /* a smart-card key or a passkey record is never changed over the link */
     uint8_t cur_type = 0;
-    if (vlog_exists(r.id, &cur_type, NULL) && cur_type == ENTRY_KEY) return LINK_ERR_DENIED;
+    if (vlog_exists(r.id, &cur_type, NULL) && (cur_type == ENTRY_KEY || cur_type == ENTRY_PASSKEY)) return LINK_ERR_DENIED;
   }
 
   char title[24], old[24], set[22], del[22], l2[22], l3[22], l4[22];
@@ -691,7 +691,7 @@ static uint8_t cmd_restore(const uint8_t *p, uint16_t len)
   }
   snprintf(l2, sizeof(l2), "%u entries in it", inf.entries);
   snprintf(l3, sizeof(l3), "replaces all %u here", backup_entry_count());
-  const char *lines[5] = { l1, l2, l3, backup_device_has_key() ? "PIV key gets deleted" : "",
+  const char *lines[5] = { l1, l2, l3, backup_device_has_key() ? "device keys deleted" : "",
                            stored ? "" : "then: enter words" };     /* a restore deletes the smart-card key */
   st = start(OP_RESTORE, NULL, 0, "RESTORE ALL?", lines);
   if (st != LINK_PENDING) {

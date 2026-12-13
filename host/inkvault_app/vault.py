@@ -36,7 +36,8 @@ ENTRY_CARD = getattr(wire, "ENTRY_CARD", 6)
 CARD_TAGS = dict({"holder": 44, "number": 45, "expiry": 46, "last4": 47}, **getattr(wire, "CARD_TAGS", {}))
 T_CARD_HOLDER, T_CARD_NUMBER, T_CARD_EXPIRY, T_CARD_LAST4 = (CARD_TAGS[k] for k in ("holder", "number", "expiry", "last4"))
 TYPE_NAMES = {wire.ENTRY_PASSWORD: "password", wire.ENTRY_TOTP: "totp", wire.ENTRY_NOTE: "note",
-              wire.ENTRY_KEY: "key", wire.ENTRY_IDENTITY: "identity", ENTRY_CARD: "card"}
+              wire.ENTRY_KEY: "key", wire.ENTRY_IDENTITY: "identity", ENTRY_CARD: "card",
+              getattr(wire, "ENTRY_PASSKEY", 7): "passkey"}
 TYPE_CODES = {v: k for k, v in TYPE_NAMES.items()}
 IDENTITY_TEXT = ("given_name", "family_name", "full_name", "street", "city", "postal_code", "country",
                  "phone", "email")                       # readable by GET (birth_date / id_number are not)

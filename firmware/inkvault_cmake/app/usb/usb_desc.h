@@ -7,7 +7,7 @@
  *   IF 3     MSC bulk-only (drive)    EP 0x04 OUT / 0x84 IN bulk 64 B
  *   IF 4+5   CDC ACM (debug console)  EP 0x85 IN  interrupt 8 B
  *                                     EP 0x06 OUT / 0x86 IN bulk 64 B
- * Planned: FIDO2 HID (EP 0x07/0x87).
+ *   FIDO2    HID security key (option FIDO, fido_hid.h): EP 0x07 / 0x87 interrupt 64 B (0x05 / 0x85 with CCID)
  * Changing the interface layout: bump USB_BCD_DEVICE so that Windows does
  * not reuse cached driver bindings. */
 #ifndef USB_DESC_H
@@ -27,7 +27,16 @@
 #ifndef INKVAULT_CCID
 #define INKVAULT_CCID 0             /* 1: smart-card reader interface (app/ccid/) */
 #endif
-#if INKVAULT_USB_CONSOLE && INKVAULT_CCID
+#ifndef INKVAULT_FIDO
+#define INKVAULT_FIDO 0             /* 1: FIDO2 security key interface (app/fido/) */
+#endif
+#if INKVAULT_FIDO && INKVAULT_CCID
+#define USB_BCD_DEVICE     0x0057u   /* no console, CCID + FIDO (interfaces 0..5) */
+#elif INKVAULT_FIDO && INKVAULT_USB_CONSOLE
+#define USB_BCD_DEVICE     0x0055u   /* console + FIDO (interfaces 0..6) */
+#elif INKVAULT_FIDO
+#define USB_BCD_DEVICE     0x0056u   /* no console, FIDO (interfaces 0..4) */
+#elif INKVAULT_USB_CONSOLE && INKVAULT_CCID
 #define USB_BCD_DEVICE     0x0053u   /* console + CCID (interfaces 0..6) */
 #elif INKVAULT_CCID
 #define USB_BCD_DEVICE     0x0054u   /* no console, CCID (interfaces 0..4) */
@@ -50,7 +59,8 @@
 #define USB_IF_BASE_COUNT  4u
 #endif
 #define USB_IF_CCID        USB_IF_BASE_COUNT   /* after the last CDC interface */
-#define USB_IF_COUNT       (USB_IF_BASE_COUNT + (INKVAULT_CCID ? 1u : 0u))
+#define USB_IF_FIDO        (USB_IF_BASE_COUNT + (INKVAULT_CCID ? 1u : 0u))   /* after the smart card */
+#define USB_IF_COUNT       (USB_IF_BASE_COUNT + (INKVAULT_CCID ? 1u : 0u) + (INKVAULT_FIDO ? 1u : 0u))
 
 /* Endpoints */
 #define USB_EP_KBD_IN      0x81u
@@ -79,6 +89,7 @@
 #define USB_STR_MSC        6u
 #define USB_STR_CON        7u
 #define USB_STR_CCID       8u
+#define USB_STR_FIDO       9u
 
 const uint8_t *usb_desc_device(uint16_t *len);
 const uint8_t *usb_desc_config(uint16_t *len);

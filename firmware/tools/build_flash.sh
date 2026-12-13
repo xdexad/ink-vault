@@ -18,6 +18,8 @@
 #   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
 #   NEWPW=ON tools/build_flash.sh ...  with the change-password flow (default OFF)
 #   CCID=ON tools/build_flash.sh ...   with the USB smart-card reader (CCID + PIV, default OFF)
+#   FIDO=ON tools/build_flash.sh ...   with the FIDO2 security key (passkeys over USB HID, default OFF;
+#                                      with CCID=ON only in the DEMO=1 build: the console's endpoints)
 #   GAMES=ON tools/build_flash.sh ...  with the games in the main menu (falling blocks, firewall, defrag, worm, packer; default OFF)
 #   DEMO=1 tools/build_flash.sh ... demo build (no USB debug console, no development commands on
 #                                   the UART console) in build/demo_GCC_NUCLEO-C5A3ZG
@@ -61,7 +63,7 @@ IMG="$BUILD/inkvault_full.hex"
 IVFW="$BUILD/inkvault.ivfw"
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
   -DINKVAULT_BOOT_RELEASE="$([ "${BOOT_RELEASE:-0}" = 1 ] && echo ON || echo OFF)" \
-  -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
+  -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_FIDO="${FIDO:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf" "$BUILD/inkvault_boot.elf"
 # Privilege split: application code reaches kernel code only through the SVC gate.

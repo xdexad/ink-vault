@@ -28,7 +28,8 @@ wiring in [HARDWARE.md](HARDWARE.md) and the security model in [SECURITY.md](SEC
   box means the button does nothing there; a filled (inverted) box marks the main action.
 - **USB:** the board has two USB-C sockets. CN1 (ST-LINK) powers the board and carries the debugger and its
   serial console. CN13 is InkVault's own USB device: it is what the computer sees as a keyboard, the link to
-  the desktop app, a small drive and, in builds with `CCID=ON`, a smart-card reader.
+  the desktop app, a small drive and, in builds with `CCID=ON` / `FIDO=ON`, a smart-card reader and a FIDO2
+  security key.
 
 The blue USER button of the Nucleo is not used.
 
@@ -492,6 +493,7 @@ the device is busy, so go back to the entry list and try again.
 | RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
 | CHANGE SETTING? | a device setting changed from the app |
 | UPDATE FIRMWARE? | the app wants to reboot the device into the USB update mode. Allow it only if you are flashing firmware yourself |
+| NEW PASSKEY, REGISTER KEY, SIGN IN, SECURITY KEY | a website asks through the browser (`FIDO=ON` builds, section 10c): create a passkey, register the device as a security key, sign in, or "which key?" when several are plugged in. The site's name is in the kernel band at the bottom |
 | PIV SIGN #n, REPLACE PIV KEY?, NEW CERTIFICATE?, CHANGE PIV PIN?, RESET PIV PIN? | smart-card operations (`CCID=ON` builds). A signature request cannot show what is signed: allow it only right after you started a login yourself |
 
 **Fill requests.** When you press the fill hotkey in the desktop app, the device shows who asks for what:
@@ -602,13 +604,34 @@ python3 -m inkvault_agent.link export-ssh BACKUP.ivbak -o ~/restored-ssh
 
 Identity profiles and payment cards are in `txt` and `json` only. Import the file, then **delete it**.
 
+## 10c. Passkeys and security-key sign-in (`FIDO=ON`)
+
+In a build with `FIDO=ON` the computer also sees InkVault as a **FIDO2 security key**. Websites that offer
+passkeys or security keys (WebAuthn) use it through the browser; no InkVault software is needed. On Linux the
+system gives the logged-in user access to it by itself (systemd recognises FIDO devices).
+
+- **Register:** on the website choose "add a passkey" or "add a security key". The device shows **NEW PASSKEY**
+  (the site keeps nothing on the device but its name) or **REGISTER KEY**, with the site's name in the band.
+  Hold B4 to allow, press B1 to refuse. A passkey becomes an entry of type `passkey` (tag `fido`) in the entry
+  list: site and user name, nothing secret.
+- **Sign in:** the device shows **SIGN IN** and the site; hold B4. If you have several passkeys for one site, the
+  browser asks which one after your hold.
+- **The vault must be unlocked.** The unlocked vault is the "user verification" websites ask for, so the browser
+  never asks for a security-key PIN. While locked, the browser gets a refusal.
+- **Delete** a passkey like any entry (desktop app, entry list); also remove it from the website's account
+  settings. Passkeys are not in backups: after a restore, or on a new device, register it again with each site.
+  A wipe of the vault ends every passkey and security-key registration of this device.
+- The browser's "reset security key" is refused: wiping the vault is the reset.
+- Console `fido` shows whether the security key is connected, the number of passkeys and the last requests
+  (never a key).
+
 ## 11. Restoring a backup
 
 Restoring is started from the desktop app on an unlocked device (after a wipe, create a new vault with SETUP
 first).
 
 1. The device asks **RESTORE ALL?** with the backup's date and entry count, and warns that it replaces all
-   entries here (and, with `CCID=ON`, deletes the smart-card key). Hold B4 to allow.
+   entries here (and deletes the smart-card key and the passkeys of `CCID=ON` / `FIDO=ON` builds). Hold B4 to allow.
 2. If the device does not hold the key for this backup, it asks for the **six backup words**. Each word is
    picked by narrowing the alphabetical word list: the screen splits the current range into four parts, each
    showing its first and last word, and you press the button of the part that holds your word (about seven

@@ -11,6 +11,15 @@
   The desktop app shows "device proof checked" or blocks the device with **Device check failed**; CLI
   `python3 -m inkvault_agent.link verify`; console `fp proof [challenge]`. A pairing made with earlier firmware
   learns the key at its next resume. HIL check `proof`; `secure` checks it while locked.
+- **FIDO2 security key and passkeys** (build option `FIDO=ON`, `docs/SECURITY.md` §6.9, `docs/USER_GUIDE.md`
+  §10c). A USB HID interface (CTAPHID) with a CTAP 2.0 authenticator in the kernel: makeCredential,
+  getAssertion, getNextAssertion, selection; ES256 on the PKA; packed self attestation. User verification is
+  the unlocked vault, user presence a B4 hold seen by the kernel with the site's name in the kernel band
+  ("NEW PASSKEY", "SIGN IN"). Credential keys are derived from the vault key and the hardware unique key and
+  never stored; passkeys (discoverable credentials) are vault entries of a new type `passkey` (site, user,
+  credential id: nothing secret), kept out of backups and never changed over the link. Console `fido`; HIL
+  checks `fido` (python-fido2) and `webauthn` (Firefox against a local WebAuthn test site,
+  `host/e2e/webauthn_site.py`); fuzz target `fuzz_fido`.
 
 ### Changed
 

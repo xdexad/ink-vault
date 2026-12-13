@@ -1652,6 +1652,247 @@ def check_fp(uart):
     return 1 if bad else 0
 
 
+FIDO_PRELUDE = r"""
+import hashlib, json, os, sys
+from fido2.hid import CtapHidDevice, CTAPHID
+from fido2.ctap2 import Ctap2
+from fido2.ctap import CtapError
+from fido2.attestation import PackedAttestation
+dev = next(iter(CtapHidDevice.list_devices()), None)
+if dev is None:
+    print("@@RESULT " + json.dumps({"error": "no FIDO device"}))
+    sys.exit(0)
+c = Ctap2(dev)
+R = {}
+def ka(answer):
+    sent = [False]
+    def cb(status):
+        if status == 2 and not sent[0]:
+            sent[0] = True
+            print("@@PENDING " + answer, flush=True)
+    return cb
+def code(e):
+    return getattr(e.code, "name", str(e.code))
+def cdh():
+    return os.urandom(32)
+ES256 = [{"type": "public-key", "alg": -7}]
+"""
+
+FIDO_UNLOCKED = r"""
+info = c.get_info()
+R["info"] = [info.versions, str(info.aaguid), info.options]
+before = None
+h = cdh()
+a = c.make_credential(h, {"id": "inkvault.test", "name": "InkVault test"}, {"id": b"u-0", "name": "plain"}, ES256,
+                      on_keepalive=ka("yes"))
+PackedAttestation().verify(a.att_stmt, a.auth_data, h)
+cred = a.auth_data.credential_data
+pk = cred.public_key
+R["make"] = [a.fmt, a.auth_data.flags, len(cred.credential_id)]
+h = cdh()
+g = c.get_assertion("inkvault.test", h, [{"type": "public-key", "id": cred.credential_id}], on_keepalive=ka("yes"))
+pk.verify(bytes(g.auth_data) + h, g.signature)
+R["get"] = [g.auth_data.flags, g.credential["id"] == cred.credential_id, g.auth_data.counter]
+keys = {}
+for uid, name in ((b"user-1", "vix"), (b"user-2", "fox")):
+    h = cdh()
+    a = c.make_credential(h, {"id": "passkey.inkvault.test"}, {"id": uid, "name": name, "displayName": name.upper()},
+                          ES256, options={"rk": True}, on_keepalive=ka("yes"))
+    PackedAttestation().verify(a.att_stmt, a.auth_data, h)
+    keys[a.auth_data.credential_data.credential_id] = a.auth_data.credential_data.public_key
+h = cdh()
+g = c.get_assertion("passkey.inkvault.test", h, on_keepalive=ka("yes"))
+got = [g]
+for _ in range(1, g.number_of_credentials or 1):
+    got.append(c.get_next_assertion())
+users, ok = [], True
+for x in got:
+    keys[x.credential["id"]].verify(bytes(x.auth_data) + h, x.signature)
+    users.append(x.user["id"].decode())
+R["discover"] = [g.number_of_credentials, sorted(users), [x.auth_data.flags for x in got]]
+try:
+    c.make_credential(cdh(), {"id": "inkvault.test"}, {"id": b"u-9", "name": "refused"}, ES256, on_keepalive=ka("no"))
+    R["refuse"] = "made"
+except CtapError as e:
+    R["refuse"] = code(e)
+h = cdh()
+g = c.get_assertion("inkvault.test", h, [{"type": "public-key", "id": cred.credential_id}], options={"up": False})
+pk.verify(bytes(g.auth_data) + h, g.signature)
+R["silent"] = g.auth_data.flags
+try:
+    c.make_credential(cdh(), {"id": "inkvault.test"}, {"id": b"u-0", "name": "again"}, ES256,
+                      exclude_list=[{"type": "public-key", "id": cred.credential_id}], on_keepalive=ka("yes"))
+    R["exclude"] = "made"
+except CtapError as e:
+    R["exclude"] = code(e)
+try:
+    c.get_assertion("other.inkvault.test", cdh(), [{"type": "public-key", "id": cred.credential_id}])
+    R["foreign"] = "signed"
+except CtapError as e:
+    R["foreign"] = code(e)
+R["bad_cbor"] = dev.call(CTAPHID.CBOR, b"\x01\xff\x00")[0]
+R["client_pin"] = dev.call(CTAPHID.CBOR, b"\x06\xa1\x01\x01")[0]
+R["ping"] = dev.call(CTAPHID.PING, bytes(range(200))) == bytes(range(200))
+open("/tmp/ivfido_cred.json", "w").write(json.dumps({"id": cred.credential_id.hex()}))
+print("@@RESULT " + json.dumps(R, default=str))
+"""
+
+FIDO_LOCKED = r"""
+cid = bytes.fromhex(json.load(open("/tmp/ivfido_cred.json"))["id"])
+R["info"] = c.get_info().versions
+for k, f in (("make", lambda: c.make_credential(cdh(), {"id": "inkvault.test"}, {"id": b"u-1", "name": "x"}, ES256)),
+             ("get", lambda: c.get_assertion("inkvault.test", cdh(), [{"type": "public-key", "id": cid}]))):
+    try:
+        f()
+        R[k] = "answered"
+    except CtapError as e:
+        R[k] = code(e)
+print("@@RESULT " + json.dumps(R, default=str))
+"""
+
+
+def fido_run(uart, body, timeout=180):
+    """Run a python-fido2 script on the host with the board's USB; "@@PENDING yes|no" -> hold B4 / press B1."""
+    code = FIDO_PRELUDE + body
+    cmd = "cd $HOME/%s/host && python3 -u -c %s" % (PI, shlex.quote(code))
+    p = subprocess.Popen(SSH + [cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines, presses = [], []
+    end = time.time() + timeout
+    for ln in p.stdout:
+        ln = ln.rstrip("\n")
+        if ln.startswith("@@PENDING"):
+            yes = ln.split()[-1] == "yes"
+            time.sleep(1.5)
+            uart.cmd("long 4" if yes else "press 1", 1.6)
+            presses.append(yes)
+        else:
+            lines.append(ln)
+        if time.time() > end:
+            p.kill()
+            break
+    p.wait()
+    res = next((json.loads(x[9:]) for x in reversed(lines) if x.startswith("@@RESULT ")), None)
+    if res is None:
+        print("\n".join(lines[-12:]))
+    return res or {}, presses
+
+
+def check_fido(uart):
+    """FIDO2 security key (build option FIDO): getInfo; a credential made and used with B4 holds (packed self
+    attestation and signatures verified with python-fido2); two passkeys of one site found without a list
+    (getNextAssertion), stored as vault entries; B1 refuses; a silent check has no UP flag; an excluded key
+    and another site's credential are refused; bad CBOR and clientPIN answered with errors; while locked
+    getInfo works and make / get are refused. The passkeys are deleted afterwards."""
+    import re
+    bad = []
+    ensure_unlocked(uart)
+    m = re.search(r"passkeys (\d+)", uart.cmd("fido", 0.8))
+    before = int(m.group(1)) if m else None
+    r, presses = fido_run(uart, FIDO_UNLOCKED)
+    print("unlocked       %s" % json.dumps(r))
+    print("B4 / B1        %s" % presses)
+    want = {
+        "make": lambda v: v == ["packed", 0x45, 50],
+        "get": lambda v: v == [0x05, True, 0],
+        "discover": lambda v: v and v[0] == 2 and v[1] == ["user-1", "user-2"] and v[2] == [0x05, 0x05],
+        "refuse": lambda v: v == "OPERATION_DENIED",
+        "silent": lambda v: v == 0x04,
+        "exclude": lambda v: v == "CREDENTIAL_EXCLUDED",
+        "foreign": lambda v: v == "NO_CREDENTIALS",
+        "bad_cbor": lambda v: v == 0x12,
+        "client_pin": lambda v: v == 0x01,
+        "ping": lambda v: v is True,
+    }
+    if r.get("error"):
+        bad.append(r["error"])
+    for k, ok in want.items():
+        if not ok(r.get(k)):
+            bad.append("%s: %r" % (k, r.get(k)))
+    if not r.get("info") or r["info"][0] != ["FIDO_2_0"]:
+        bad.append("getInfo: %r" % r.get("info"))
+    if presses != [True, True, True, True, True, False, True]:
+        bad.append("owner prompts: %s" % presses)
+    out = uart.cmd("entry list", 1.5)
+    pk = [int(x) for x in re.findall(r"#(\d+)\s+passkey\s+\d+ B\s+passkey\.inkvault\.test", out)]
+    m = re.search(r"passkeys (\d+)", uart.cmd("fido", 0.8))
+    after = int(m.group(1)) if m else None
+    print("passkeys       %s -> %s, entries %s" % (before, after, pk))
+    if len(pk) != 2 or before is None or after != before + 2:
+        bad.append("passkey entries: %s, count %s -> %s" % (pk, before, after))
+    lock(uart)
+    time.sleep(2.0)
+    r, presses = fido_run(uart, FIDO_LOCKED, timeout=60)
+    print("locked         %s" % json.dumps(r))
+    if r.get("info") != ["FIDO_2_0"] or r.get("make") != "OPERATION_DENIED" or r.get("get") != "OPERATION_DENIED" or presses:
+        bad.append("while locked: %s, prompts %s" % (r, presses))
+    unlock(uart)
+    for eid in pk:
+        out = uart.cmd("entry del %d" % eid, 1.5)
+        if "ok" not in out:
+            bad.append("entry del %d: %s" % (eid, out.strip()[-60:]))
+    for x in bad:
+        print("FAIL", x)
+    print("FIDO2 security key:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def check_webauthn(uart):
+    """A real browser: Firefox (test profile, desktop session) opens the local WebAuthn site
+    (host/e2e/webauthn_site.py, python-fido2's Fido2Server on http://localhost), registers a passkey and signs
+    in with it without a credential list; each step waits for the device's prompt and holds B4. The server
+    checks origin, challenge, signatures and flags. The passkey entry ("localhost") is deleted afterwards."""
+    import re
+    bad = []
+    ensure_unlocked(uart)
+    port = 8793
+    srv = subprocess.Popen(SSH + ["cd $HOME/%s && python3 -u host/e2e/webauthn_site.py --port %d --timeout 150"
+                                  % (PI, port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(2.0)
+    desk = ("export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} "
+            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus DISPLAY=${DISPLAY:-:0}; ")
+    prof = board.FF_PROFILE
+    os.makedirs(prof, exist_ok=True)
+    with open(os.path.join(prof, "user.js"), "w", encoding="utf-8") as f:
+        f.write("\n".join(board.FF_PREFS) + "\n")
+    subprocess.run(["pkill", "-f", "--", "--profile " + prof], capture_output=True)
+    time.sleep(1.0)
+    subprocess.Popen(["sh", "-c", desk + "exec firefox --profile %s --new-instance http://localhost:%d/" % (prof, port)],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    presses, t0 = 0, time.time()
+    while srv.poll() is None and time.time() - t0 < 150:
+        st = uart.cmd("fido", 0.5)
+        if "waiting for the owner" in st:
+            time.sleep(1.5)
+            uart.cmd("long 4", 1.6)
+            presses += 1
+            time.sleep(2.0)
+        time.sleep(0.5)
+    out = srv.communicate(timeout=30)[0]
+    res = next((json.loads(x[9:]) for x in reversed(out.splitlines()) if x.startswith("@@RESULT ")), {})
+    print("site           %s" % json.dumps(res))
+    print("B4 holds       %d" % presses)
+    subprocess.run(["pkill", "-f", "--", "--profile " + prof], capture_output=True)
+    reg, login = res.get("register") or {}, res.get("login") or {}
+    if res.get("error"):
+        bad.append("site: %s" % res["error"])
+    if reg.get("flags") != 0x45 or reg.get("cred_len") != 50:      # attestation "none": the browser zeroes the AAGUID
+        bad.append("registration: %s" % reg)
+    if login.get("same_credential") is not True or not login.get("user_handle"):
+        bad.append("login: %s" % login)
+    if presses != 2:
+        bad.append("%d B4 holds, expected 2" % presses)
+    out = uart.cmd("entry list", 1.5)
+    for eid in re.findall(r"#(\d+)\s+passkey\s+\d+ B\s+localhost\s*$", out, re.M):
+        r = uart.cmd("entry del %s" % eid, 1.5)
+        if "ok" not in r:
+            bad.append("entry del %s: %s" % (eid, r.strip()[-60:]))
+    for x in bad:
+        print("FAIL", x)
+    print("WebAuthn in Firefox:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_proof(uart):
     """Device proof (link v7, DEVICE_PROOF): the device signs a challenge with a key derived from its hardware
     unique key. Over the link while the vault is locked (before the PIN) and unlocked: the signature verifies,
@@ -2066,7 +2307,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "kconfirm": check_kconfirm, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

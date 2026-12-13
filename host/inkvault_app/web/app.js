@@ -284,6 +284,7 @@ function cardSupported() {            // payment cards: no caps bit (all 16 used
 function entryTags(e) {
   const t = [];
   if (e.type === "card") t.push("CARD");
+  else if (e.type === "passkey") t.push("passkey");
   else if (e.type === "identity") t.push("profile");
   else if (e.type === "totp") t.push("2FA");
   else {

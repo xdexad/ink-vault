@@ -17,6 +17,7 @@ typedef enum {
   ENTRY_KEY = 4,
   ENTRY_IDENTITY = 5,   /* identity profile (personal / work) for form filling */
   ENTRY_CARD = 6,       /* payment card (holder, number, expiry; never a CVV) */
+  ENTRY_PASSKEY = 7,    /* FIDO2 discoverable credential (fido_auth.c writes it; nothing secret, never in a backup) */
 } entry_type_t;
 
 typedef enum {
@@ -54,6 +55,10 @@ typedef enum {
   FIELD_CARD_NUMBER = 45,  /* 12..19 digits, Luhn-checked on PUT */
   FIELD_CARD_EXPIRY = 46,  /* "MM/YY" */
   FIELD_CARD_LAST4 = 47,   /* virtual: GET answers it (computed), never stored or accepted in PUT */
+  /* passkey (ENTRY_PASSKEY): relying-party id (text), user handle (bytes), credential id (bytes) */
+  FIELD_FIDO_RP = 48,
+  FIELD_FIDO_UID = 49,
+  FIELD_FIDO_CRED = 50,
 } entry_field_t;
 
 #define ENTRY_FIELD_MAX 255u   /* bytes per field in the console helpers */

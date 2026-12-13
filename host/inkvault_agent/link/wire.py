@@ -185,6 +185,7 @@ ALLOWED = {
 # entry types and identity field tags (firmware app/vault/entries.h)
 ENTRY_PASSWORD, ENTRY_TOTP, ENTRY_NOTE, ENTRY_KEY, ENTRY_IDENTITY = 1, 2, 3, 4, 5
 ENTRY_CARD = 6              # payment card
+ENTRY_PASSKEY = 7           # FIDO2 passkey (fw FIDO builds): site, user, credential id; never changed over the link
 CARD_TAGS = {"holder": 44, "number": 45, "expiry": 46, "last4": 47}   # last4: GET only (computed, never PUT)
 TAG_CARD_LAST4 = CARD_TAGS["last4"]
 

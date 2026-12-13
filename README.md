@@ -73,6 +73,9 @@ second to load, then they loop. ↓
   dark theme.
 - 💾 **Encrypted backups**, opened with six words that the device makes and shows only on its own screen.
   A backup restores on any InkVault.
+- 🗝️ **Signs in with passkeys** as a FIDO2 security key (build option): Firefox, Chrome and other WebAuthn
+  clients find it by themselves. Each sign-in waits for a button hold with the site's name on the screen; the keys
+  are derived inside the chip and never leave it.
 - 🎮 **Five small games** for a break, made for its four buttons.
 - 💤 **Sleeps** when idle. The e-paper keeps its picture without power.
 
@@ -279,7 +282,7 @@ old and fills sites with one hotkey; it never sees a stored password.
 | Vault | up to 446 entries, AES-256-GCM per record, key wrapped by the chip's hardware unique key |
 | Unlock | 6-symbol PIN on a shuffled grid; three wrong PINs erase the vault |
 | 2FA | TOTP (RFC 6238; SHA-1, SHA-256, SHA-512) from the device's own clock |
-| USB | keyboard, a small drive while unlocked, the link to the desktop app, optional smart-card reader; firmware update after a confirmation on the device |
+| USB | keyboard, a small drive while unlocked, the link to the desktop app, optional smart-card reader and FIDO2 security key; firmware update after a confirmation on the device |
 | Computer | Linux desktop app and command line, all local, no cloud |
 | Tests | every release runs end-to-end and hardware checks on the board ([results](docs/TEST_RESULTS.md)) |
 

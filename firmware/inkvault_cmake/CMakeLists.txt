@@ -157,6 +157,13 @@ if(INKVAULT_CCID)
     app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_scan.c app/ccid/piv_port_fw.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
 endif()
+# FIDO2 security key (passkeys): CTAPHID interface (EP 7, or EP 5 with CCID and no console) + the kernel's
+# CTAP2 authenticator (app/fido/); off by default.
+option(INKVAULT_FIDO "FIDO2 / CTAP2 security key over USB HID (passkeys, ES256 on the PKA)" OFF)
+if(INKVAULT_FIDO)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE app/fido/fido_auth.c app/fido/cbor.c app/fido/fido_hid.c)
+  target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/fido)
+endif()
 # Games in the unlocked main menu (app/games/), just for fun; off by default.
 option(INKVAULT_GAMES "Games in the main menu: falling blocks, firewall shooter, defrag, worm, packer (nothing stored)" OFF)
 if(INKVAULT_GAMES)
@@ -185,6 +192,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
   INKVAULT_AUDIT=$<IF:$<BOOL:${INKVAULT_AUDIT}>,1,0>
   INKVAULT_NEW_PASSWORD=$<IF:$<BOOL:${INKVAULT_NEW_PASSWORD}>,1,0>
   INKVAULT_CCID=$<IF:$<BOOL:${INKVAULT_CCID}>,1,0>
+  INKVAULT_FIDO=$<IF:$<BOOL:${INKVAULT_FIDO}>,1,0>
   INKVAULT_GAMES=$<IF:$<BOOL:${INKVAULT_GAMES}>,1,0>
 )
 

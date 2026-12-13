@@ -260,22 +260,23 @@ static bool tlv_ok(const uint8_t *p, uint16_t n)
 }
 
 /* Entries that go into a backup: everything except ENTRY_KEY records (a smart-card
- * private key never leaves the device, not even encrypted in a backup). */
+ * private key never leaves the device, not even encrypted in a backup) and passkeys (their keys come
+ * from this chip and this vault: on another device or a new vault they could not sign). */
 static uint16_t next_exportable(uint16_t id)
 {
   for (id = vlog_next(id); id != 0u; id = vlog_next(id)) {
     uint8_t type = 0;
-    if (!vlog_exists(id, &type, NULL) || type != ENTRY_KEY) return id;
+    if (!vlog_exists(id, &type, NULL) || (type != ENTRY_KEY && type != ENTRY_PASSKEY)) return id;
   }
   return 0;
 }
 
-/* A smart-card key record is on the device (a restore deletes it: shown on RESTORE). */
+/* A smart-card key record or a passkey is on the device (a restore deletes them: shown on RESTORE). */
 bool backup_device_has_key(void)
 {
   for (uint16_t id = vlog_next(0); id != 0u; id = vlog_next(id)) {
     uint8_t type = 0;
-    if (vlog_exists(id, &type, NULL) && type == ENTRY_KEY) return true;
+    if (vlog_exists(id, &type, NULL) && (type == ENTRY_KEY || type == ENTRY_PASSKEY)) return true;
   }
   return false;
 }

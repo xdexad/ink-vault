@@ -13,7 +13,8 @@ SLOT=$((0x80000 - 0xA000))      # application slot: 0x0800A000 .. 0x0807FFFF
 SIZE="$(command -v arm-none-eabi-size || true)"
 
 bad=0; i=0
-for opts in "" "SECURE=OFF" "CCID=ON FLOW=ON NEWPW=ON GAMES=ON" "DEMO=1" "DEMO=1 CCID=ON FLOW=ON NEWPW=ON GAMES=ON"; do
+for opts in "" "SECURE=OFF" "CCID=ON FLOW=ON NEWPW=ON GAMES=ON" "FIDO=ON FLOW=ON NEWPW=ON GAMES=ON" "DEMO=1" \
+            "DEMO=1 FIDO=ON" "DEMO=1 CCID=ON FIDO=ON FLOW=ON NEWPW=ON GAMES=ON"; do
   i=$((i + 1))
   dir="$OUT/m$i"
   # shellcheck disable=SC2086

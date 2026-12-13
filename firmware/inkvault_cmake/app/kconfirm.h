@@ -37,6 +37,7 @@ typedef enum {
   KC_OP_RESTORE,      /* arg 0: write the records of a backup */
   KC_OP_PIV,          /* arg 0: smart-card signature, new key, PIN reset */
   KC_OP_SETTINGS,     /* arg: kconfirm_settings_arg() of the new values: a weaker auto-lock or usb lock */
+  KC_OP_FIDO,         /* arg: the security-key request number (fido_auth.h) */
   KC_OP_COUNT
 } kc_op_t;
 

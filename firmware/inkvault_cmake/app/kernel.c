@@ -52,6 +52,9 @@
 #include "tamp.h"
 #include "vault.h"
 #include "vlog.h"
+#if INKVAULT_FIDO
+#include "fido_auth.h"
+#endif
 #if INKVAULT_CCID
 #include "piv.h"
 #include "piv_port.h"

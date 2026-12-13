@@ -1,6 +1,9 @@
 /* The kernel's own words for an armed confirmation (kconfirm.h): two lines of at most 16
  * characters, built from the operation and the value it binds to. Kernel object: it reads the
  * entry title from the vault itself, so the band names the entry the kernel will act on. */
+#if INKVAULT_FIDO
+#include "fido_auth.h"
+#endif
 #include "kconfirm.h"
 
 #include <string.h>
@@ -111,6 +114,15 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
       put(&a, "SMART CARD");
       put(&b, "use the card key");
       break;
+#if INKVAULT_FIDO
+    case KC_OP_FIDO: {                       /* "SIGN IN" / "NEW PASSKEY" + the site, from the kernel's request */
+      char t1[KCONFIRM_LINE + 1u], t2[KCONFIRM_LINE + 1u];
+      fido_band(arg, t1, t2, sizeof(t1));
+      put(&a, t1);
+      put(&b, t2);
+      break;
+    }
+#endif
     case KC_OP_SETTINGS:
       put(&a, "WEAKER SETTINGS");
       put(&b, "lock ");                      /* "lock 10m usb off": both values that will be stored */

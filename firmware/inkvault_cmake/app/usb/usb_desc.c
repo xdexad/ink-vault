@@ -12,6 +12,11 @@
 #else
 #define CCID_DESC_LEN 0
 #endif
+#if INKVAULT_FIDO
+#include "fido_hid.h"
+#else
+#define FIDO_DESC_LEN 0
+#endif
 
 #define LO(x) ((uint8_t)((x) & 0xFFu))
 #define HI(x) ((uint8_t)(((x) >> 8) & 0xFFu))
@@ -69,9 +74,9 @@ static const uint8_t kbd_report_desc[] = {
 
 #define CDC_FUNC_LEN (8 + 9 + 5 + 5 + 4 + 5 + 7 + 9 + 7 + 7)
 #if INKVAULT_USB_CONSOLE
-#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CDC_FUNC_LEN + CCID_DESC_LEN)
+#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CDC_FUNC_LEN + CCID_DESC_LEN + FIDO_DESC_LEN)
 #else
-#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CCID_DESC_LEN)
+#define CONFIG_LEN (9 + (9 + 9 + 7) + CDC_FUNC_LEN + (9 + 7 + 7) + CCID_DESC_LEN + FIDO_DESC_LEN)
 #endif
 
 static const uint8_t config_desc[CONFIG_LEN] = {
@@ -123,6 +128,10 @@ static const uint8_t config_desc[CONFIG_LEN] = {
   /* USB smart-card reader (CCID), PIV card inside */
   CCID_IF_DESC(USB_IF_CCID, USB_STR_CCID),
 #endif
+#if INKVAULT_FIDO
+  /* FIDO2 security key (CTAPHID) */
+  FIDO_IF_DESC(USB_IF_FIDO, USB_STR_FIDO),
+#endif
 };
 
 static const uint8_t kbd_hid_desc[9] = { KBD_HID_DESC };
@@ -134,6 +143,9 @@ const usb_class_t *const usb_classes[] = {
 #endif
 #if INKVAULT_CCID
   &usb_ccid_class,
+#endif
+#if INKVAULT_FIDO
+  &usb_fido_class,
 #endif
 };
 const uint8_t usb_class_count = (uint8_t)(sizeof(usb_classes) / sizeof(usb_classes[0]));
@@ -195,6 +207,7 @@ const uint8_t *usb_desc_string(uint8_t index, uint16_t *len)
     case USB_STR_MSC:      s = "InkVault Drive"; break;
     case USB_STR_CON:      s = "InkVault Console"; break;
     case USB_STR_CCID:     s = "InkVault Smart Card"; break;
+    case USB_STR_FIDO:     s = "InkVault Security Key"; break;
     default:               return NULL;
   }
   size_t n = strlen(s);

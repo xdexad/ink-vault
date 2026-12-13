@@ -219,3 +219,12 @@ KAPI(169, piv_resume,               3, K_W(1, PIV_RSP_MAX), K_W(2, 2))
 KAPI(170, piv_port_present,         0)
 KAPI(171, piv_port_selftest,        0)
 #endif
+
+#if INKVAULT_FIDO
+/* FIDO2 security key (fido_auth.h): CTAP2 requests, the owner's answer checked against the kernel's hold */
+KAPI(183, fido_request,             4, K_RL(0, 1, 0), K_W(2, FIDO_MSG_MAX), K_W(3, 2))
+KAPI(184, fido_resume,              3, K_W(1, FIDO_MSG_MAX), K_W(2, 2))
+KAPI(185, fido_cancel,              0)
+KAPI(186, fido_pending,             1, K_W(0, sizeof(fido_pending_t)))
+KAPI(187, fido_passkeys,            0)
+#endif

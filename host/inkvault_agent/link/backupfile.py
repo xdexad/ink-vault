@@ -15,7 +15,7 @@ import struct
 from . import LinkError, wire
 
 MAGIC, HDR_LEN, AAD_LEN, REC_LAST = b"IVB1", 60, 44, 0x01
-TYPES = {1: "password", 2: "totp", 3: "note", 4: "key", 5: "identity", 6: "card"}
+TYPES = {1: "password", 2: "totp", 3: "note", 4: "key", 5: "identity", 6: "card", 7: "passkey"}
 TEXT = {1: "title", 2: "user", 3: "password", 4: "url", 5: "notes"}
 ALGOS = {0: "SHA1", 1: "SHA256", 2: "SHA512"}
 PROFILES = {1: "personal", 2: "work"}

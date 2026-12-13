@@ -273,6 +273,7 @@ static const char *tag(uint8_t type)
     case ENTRY_KEY:      return "key";
     case ENTRY_IDENTITY: return "id";
     case ENTRY_CARD:     return "card";
+    case ENTRY_PASSKEY:  return "fido";
     default:             return "?";
   }
 }
@@ -490,6 +491,35 @@ static void render_card(void)
   ui_softkeys(k);
 }
 
+/* Passkey (FIDO2, fido_auth.c): site and user; the key itself exists only inside the chip. */
+static void render_passkey(void)
+{
+  char s[64];
+  uint16_t id = v.ids[v.cur];
+  ui_status_bar("~/vault/", "fido", false);
+  snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
+  ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
+  int y = 42;
+  field_str(id, FIELD_USER, s, sizeof(s));
+  if (s[0]) {
+    y = ui_field(y, "user");
+    fit(s);
+    ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+    y += 16;
+  }
+  field_str(id, FIELD_FIDO_RP, s, sizeof(s));
+  y = ui_field(y, "site");
+  fit(s);
+  ui_text(UI_MARGIN, y, s, UF_12, GFX_BLACK);
+  y += 16;
+  y = ui_field(y, "passkey");
+  ui_text(UI_MARGIN, y, "signs on this", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 13, "device only, B4", UF_12, GFX_BLACK);
+  ui_text(UI_MARGIN, y + 26, "hold each time", UF_12, GFX_BLACK);
+  ui_key_t k[5] = { K_NONE, { "BACK", UK_NORMAL, -1 }, K_NONE, K_NONE, K_NONE };
+  ui_softkeys(k);
+}
+
 /* Hold BACK on an entry: pin it to the top of the list, or unpin it. Writes the entry record
  * (field FIELD_PINNED); nothing secret is read. */
 static void toggle_pin(void)
@@ -579,6 +609,10 @@ static void render_entry(void)
   }
   if (v.type[v.cur] == ENTRY_CARD) {
     render_card();
+    return;
+  }
+  if (v.type[v.cur] == ENTRY_PASSKEY) {
+    render_passkey();
     return;
   }
   ui_status_bar("~/vault/", entry_tag(v.cur), false);
@@ -1003,7 +1037,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
         break;
       }
       if (e->type == BTN_EVT_LONG && e->button == 1) { toggle_pin(); break; }   /* hold BACK: pin / unpin */
-      if (v.type[v.cur] == ENTRY_CARD) {               /* card: BACK only */
+      if (v.type[v.cur] == ENTRY_CARD || v.type[v.cur] == ENTRY_PASSKEY) {   /* card, passkey: BACK only */
         if (shortp && e->button == 1) ui_go(entry_back(), false);
         break;
       }

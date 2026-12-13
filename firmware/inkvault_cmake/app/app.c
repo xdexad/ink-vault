@@ -161,6 +161,9 @@ static const console_cmd_t commands[] = {
 #if INKVAULT_CCID
   { "ccid",  "[status|pub|selftest|gen|pinreset|apdu <hex>] smart card", ccid_cmd },
 #endif
+#if INKVAULT_FIDO
+  { "fido",  "FIDO2 security key: status, passkeys", fido_cmd },
+#endif
 #if INKVAULT_GAMES
   { "stack", "[start|state|quit] falling-blocks game (menu)", stack_cmd },
   { "firewall", "[start|state|quit] shooter game (menu)", firewall_cmd },

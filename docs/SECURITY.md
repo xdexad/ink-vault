@@ -56,6 +56,7 @@ What a device enforces therefore depends on how it was built:
 | Sign-in flow grant: one confirmation for several pages (§6.7) | off: one confirmation per page | on | `FLOW=ON` |
 | Change password with a device-generated password (§6.7) | off | on | `NEWPW=ON` |
 | Smart-card reader (USB CCID + PIV, §6.8) | off | on | `CCID=ON` |
+| FIDO2 security key and passkeys (USB HID, §6.9) | off | off | `FIDO=ON` |
 | Fill history on the device (audit log) | on | on | — |
 
 The demo column is the build used for demonstrations (`DEMO=1 FLOW=ON NEWPW=ON CCID=ON GAMES=ON`; the game adds no protection and changes none).
@@ -76,6 +77,7 @@ secret, because no link command returns one (§6.1). The device reports its opti
 | Link session keys | RAM of device and agent | ephemeral, erased on lock and USB reset **[option: SECURE, on]** |
 | Pair keys of paired computers | device: encrypted vault record; computer: a file only its user can read | not in backups; erased with the vault or by "forget" on the device **[option: SECURE, on]** |
 | Smart-card key (PIV slot 9A) | vault record, generated on the device | never exported, not in backups **[option: CCID]** |
+| FIDO2 credential keys | nowhere: derived for each request from the vault key and the hardware unique key | never exported; passkey entries (site, user, credential id) not in backups **[option: FIDO]** |
 | The owner's decision | the device screen and buttons | no link command can press a button or skip a screen (the development console can, §8) |
 
 ## 5. Attackers we consider
@@ -351,6 +353,36 @@ card through standard middleware (OpenSC / PKCS#11).
   or your own VPN CA, not for policies that demand certified tokens; the development board limits of
   §8 apply.
 
+### 6.9 FIDO2 security key and passkeys **[option: FIDO]**
+
+The device is a FIDO2 authenticator (CTAP 2.0 over USB HID), so websites can register it and sign in with
+it through the browser's WebAuthn support, with no InkVault software on the computer.
+
+- **The authenticator runs in the kernel** (`app/fido/fido_auth.c`, CBOR parser `cbor.c`); the HID framing in
+  application code only passes messages through. A sandboxed application cannot read a key or make a
+  signature without the kernel's own B4 check.
+- **User presence** is a B4 hold seen by the kernel (KC_OP_FIDO), bound to one request; the kernel band shows
+  "NEW PASSKEY", "REGISTER KEY" or "SIGN IN" and the site (relying party id). B1 refuses; a request the
+  computer cancels or that times out (30 s) approves nothing. A site may ask for a silent check (`up=false`):
+  it then gets a signature without the UP flag, which proves only that the credential is on this device.
+- **User verification** is built in: it is the vault unlocked with the device PIN. While locked, getInfo
+  answers and every make / get request is refused. No clientPIN: the PIN is never typed on the computer.
+- **Keys are derived, not stored.** A credential id is version ‖ flags ‖ a 32-byte random nonce ‖ a 16-byte
+  HMAC tag; the private key is HMAC(master, "IVkey" ‖ SHA-256(rp id) ‖ nonce), with master = HMAC(vault key,
+  SAES-DHUK of a fixed label). Only this chip with this vault can use a credential, a credential id from
+  another site is rejected (the tag covers the rp id hash), and a vault wipe ends all of them; that is the
+  FIDO reset (authenticatorReset itself is refused).
+- **Passkeys** (discoverable credentials) are vault entries of type `passkey`: site, user name, user handle
+  and credential id, none of them secret. They are shown in the entry list, deleted like any entry, never
+  changed over the link and never put into a backup; a restore deletes them, and the restore screen says so.
+- **Attestation**: packed self attestation, AAGUID `7a1e3c59-0b8d-4f62-9e15-c427d06b83f1`; no device-wide
+  key or certificate, so two registrations cannot be linked. The signature counter is always 0 (nothing is
+  written per sign-in), which WebAuthn allows; a server cannot detect a clone from it, but the keys cannot be
+  cloned without this chip's hardware key.
+- Honest limits: no certification (FIDO Alliance L1, FIPS); CTAP 2.0 only (no CTAP 2.1 credential management,
+  no extensions such as hmac-secret or credProtect), no U2F (CTAP1); the e-paper shows the rp id the browser
+  sends: the browser, not the device, binds it to the page's origin.
+
 ## 7. What InkVault does **not** protect against
 
 We want these to be clear, because a password manager that over-promises is dangerous.
@@ -505,6 +537,7 @@ Findings from our own reviews, fuzzing and board tests:
 | Paired computers **[option: SECURE]** | pair key from the pairing's ECDH secret (HKDF); resume: HKDF over the pair key and two 16-byte nonces | HASH, RNG |
 | Firmware signature (bootloader) | ECDSA P-256 over the manifest (SHA-256 of the image and of every 8 KB page), checked at every start and before an update erases anything | PKA, HASH |
 | Smart-card signatures **[option: CCID]** | ECDSA P-256 in the PKA's protected mode, random nonce, every signature verified before it is returned | PKA, RNG |
+| FIDO2 credentials **[option: FIDO]** | key = HMAC-SHA256 from the vault key, the hardware unique key, the rp id hash and a random nonce; credential id tagged with HMAC-SHA256 (128 bit); ES256 signatures as above | HASH, SAES, PKA, RNG |
 
 Known-answer self-tests for AES-GCM, SHA-256, HMAC, TOTP (RFC test vectors) and the hardware key run
 at every boot; a failure blocks unlocking.
@@ -522,6 +555,10 @@ at every boot; a failure blocks unlocking.
   with a fake crypto platform; the oracle checks that no private-key bytes appear in an answer, that
   every signature, key change or PIN change follows an approval, and that a signature needs a verified
   PIN.
+- **Fuzzing of the FIDO2 authenticator**: the kernel's CTAP2 and CBOR parsers run with stubs of the vault and
+  crypto; valid requests are mutated (bytes, cuts, the owner's answer, locked or not). The oracle checks the
+  answer length, that every OK answer is one well-formed CBOR item, that nothing is signed while locked and that
+  no passkey is stored without the owner's allowed hold.
 - **Fuzzing of the host link library**: frames, the plan → request conversion and the mock device,
   plus a differential test of the host's copy of the device policy against the firmware code.
 - **Encrypted link fuzzing**: the device's pairing and encrypted-channel code runs against a stand-in
