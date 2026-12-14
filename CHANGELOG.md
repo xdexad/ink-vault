@@ -25,6 +25,11 @@
   After a change the drive stays away until the computer has polled "no medium" and had 3 s to unmount it, so
   it never keeps the old volume with stale cached files. Console `msc [eject|insert|files on|off|sector <lba>]`;
   HIL check `vdrive`.
+- **Duress PIN** (`docs/USER_GUIDE.md` §5, `docs/SECURITY.md` §6.5). An optional second PIN (Settings →
+  duress PIN): entered instead of the PIN, it erases the vault and opens a new, empty one with that PIN and the
+  same settings. Checked at every wrong PIN whether set or not, costs no attempt, must differ from the PIN.
+  Console `vault duress <PIN>|off`; HIL check `duress` (`hil.py --wipe`: backs the vault up and restores
+  it, entering the six test words on the word picker with emulated buttons).
 - **FIDO2 security key and passkeys** (build option `FIDO=ON`, `docs/SECURITY.md` §6.9, `docs/USER_GUIDE.md`
   §10c). A USB HID interface (CTAPHID) with a CTAP 2.0 authenticator in the kernel: makeCredential,
   getAssertion, getNextAssertion, selection; ES256 on the PKA; packed self attestation. User verification is

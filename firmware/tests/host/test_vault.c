@@ -197,6 +197,11 @@ bool crypto_gcm_decrypt(const uint8_t key[CRYPTO_KEY256], const uint8_t nonce[CR
   return true;
 }
 
+bool crypto_equal(const void *a, const void *b, size_t len)
+{
+  return memcmp(a, b, len) == 0;
+}
+
 void crypto_wipe(void *p, size_t len)
 {
   volatile uint8_t *v = p;
@@ -416,6 +421,59 @@ int main(void)
   stuck_page = -1;
   CHECK(vault_wipe() == VAULT_OK && bank_erased(), "stuck page released: wipe completes");
   vault_init(true);
+
+  /* Duress PIN: a second PIN that erases the vault and opens an empty one in its place. */
+  {
+    CHECK(vault_create(PIN_OK) == VAULT_OK, "duress: create");
+    if (vault_key()) memcpy(key0, vault_key(), sizeof(key0));
+    settings_t st;
+    settings_defaults(&st);
+    st.autolock = 3u;
+    CHECK(vault_save_settings2(settings_pack(&st), settings_pack_ext(&st)) == VAULT_OK, "duress: settings");
+    uint32_t set0 = vault_settings();
+    CHECK(!vault_duress_on(), "duress: none at first");
+    CHECK(vault_set_duress(PIN_OK) == VAULT_ERR_SAME_PIN, "duress: the PIN itself is refused");
+    CHECK(vault_set_duress("D0D0") == VAULT_ERR_PIN_FORMAT, "duress: format");
+    CHECK(vault_set_duress("d0d0d0") == VAULT_OK && vault_duress_on(), "duress: set");
+    CHECK(vault_change_pin("D0D0D0") == VAULT_ERR_SAME_PIN, "duress: the PIN cannot become the duress PIN");
+    uint8_t blob[32];
+    memset(blob, 0x5A, sizeof(blob));
+    CHECK(nvm_program(10u * NVM_PAGE_SIZE, blob, sizeof(blob)) == NVM_OK, "duress: entries stand-in in page 10");
+    /* many state records: page switches must carry the duress record along */
+    for (unsigned i = 0; i < 200u; i++) {
+      st.autolock = (uint8_t)(1u + i % 4u);
+      (void)vault_save_settings2(settings_pack(&st), settings_pack_ext(&st));
+    }
+    st.autolock = 3u;
+    CHECK(vault_save_settings2(settings_pack(&st), settings_pack_ext(&st)) == VAULT_OK, "duress: settings back");
+    vault_lock();
+    vault_init(true);
+    CHECK(vault_state() == VAULT_LOCKED && vault_duress_on(), "duress: kept over page switches and a reboot");
+    CHECK(vault_unlock(PIN_BAD) == VAULT_ERR_BAD_PIN && vault_attempts_left() == 2, "duress: a wrong PIN still counts");
+    CHECK(vault_unlock(PIN_OK) == VAULT_OK && vault_key() && memcmp(vault_key(), key0, sizeof(key0)) == 0,
+          "duress: the PIN opens the same vault");
+    vault_lock();
+    CHECK(vault_unlock(PIN_BAD) == VAULT_ERR_BAD_PIN, "duress: wrong #1");
+    CHECK(vault_unlock(PIN_BAD) == VAULT_ERR_BAD_PIN && vault_attempts_left() == 1, "duress: wrong #2, 1 left");
+    uint32_t resets = vlog_resets;
+    CHECK(vault_unlock("D0D0D0") == VAULT_OK, "duress PIN at the last attempt: opens");
+    CHECK(vault_state() == VAULT_UNLOCKED && vault_key() && memcmp(vault_key(), key0, sizeof(key0)) != 0,
+          "duress: a new vault key");
+    CHECK(nvm_is_erased(10u * NVM_PAGE_SIZE, NVM_PAGE_SIZE) && vlog_resets > resets, "duress: the entries are gone");
+    CHECK(vault_attempts_left() == 3 && !vault_duress_on(), "duress: fresh vault, 3 attempts, no duress PIN");
+    CHECK(vault_settings() == set0, "duress: the settings look the same");
+    vault_lock();
+    vault_init(true);
+    CHECK(vault_unlock(PIN_OK) == VAULT_ERR_BAD_PIN, "duress: the old PIN no longer opens anything");
+    CHECK(vault_unlock("d0d0d0") == VAULT_OK, "duress: the new vault opens with the duress PIN");
+    CHECK(vault_set_duress("111111") == VAULT_OK && vault_clear_duress() == VAULT_OK && !vault_duress_on(),
+          "duress: set and removed");
+    vault_lock();
+    CHECK(vault_unlock("111111") == VAULT_ERR_BAD_PIN, "duress: a removed duress PIN is a wrong PIN");
+    CHECK(vault_unlock("D0D0D0") == VAULT_OK, "duress: unlock for the end");
+    CHECK(vault_wipe() == VAULT_OK && bank_erased(), "duress: wiped");
+    vault_init(true);
+  }
 
   /* No crypto (self-test failed): nothing is allowed. */
   vault_init(false);

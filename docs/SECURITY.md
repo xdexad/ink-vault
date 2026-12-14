@@ -170,6 +170,11 @@ secret, because no link command returns one (§6.1). The device reports its opti
   never leaves the chip, a copy of the flash cannot be brute-forced on another computer. **[done]**
 - The failed-attempt counter is written to flash *before* each PIN check, so cutting the power does
   not give free guesses; the third wrong PIN erases the vault. **[done]**
+- **Duress PIN** (optional): a second PIN, entered instead of the PIN at any unlock, erases all of bank 2
+  and opens a new, empty vault with that PIN and the same settings. Its verifier is
+  `SHA-256(SAES[DHUK](SHA-256(salt' ‖ PIN' ‖ label)) ‖ "InkVault duress v1")` in its own state record
+  (worthless off the chip, like `K_pin`); it is derived at every wrong PIN whether one is set or not, so the
+  timing does not tell. It costs no attempt; it must differ from the PIN in both directions. **[done]**
 - PIN entry uses a 4×4 grid that is reshuffled by the hardware RNG for every symbol, so watching
   which buttons are pressed does not reveal the PIN. **[done]**
 - Auto-lock after inactivity, lock chord B3+B4, lock from the host; secrets in RAM are wiped on lock.
@@ -439,7 +444,10 @@ We want these to be clear, because a password manager that over-promises is dang
 10. **Side channels and lab attacks** on the chip (power analysis, fault injection, decapping). A
    supply drop below about 2.93 V locks the device (6.5), but a short glitch below the detector's
    reaction time is not caught.
-11. **Supply chain** of the board, the toolchain and the host software.
+11. **A duress PIN against an informed attacker.** It erases; it does not hide. Someone who copied the flash
+    beforehand, watched the vault being used, or sees the settings row "duress PIN" in the real vault knows
+    there was more. The erased vault comes back only from a backup.
+12. **Supply chain** of the board, the toolchain and the host software.
 
 ## 8. Limits of the development board (prototype)
 

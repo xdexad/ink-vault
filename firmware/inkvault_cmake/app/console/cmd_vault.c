@@ -188,11 +188,13 @@ void cmd_vault(int argc, char **argv)
     r = vault_change_pin(argv[2]);
   } else if (strcmp(sub, "wipe") == 0 && argc > 2 && strcmp(argv[2], "yes") == 0) {
     r = vault_wipe();
+  } else if (strcmp(sub, "duress") == 0 && argc > 2) {                  /* duress PIN: set or off */
+    r = strcmp(argv[2], "off") == 0 ? vault_clear_duress() : vault_set_duress(argv[2]);
   } else if (strcmp(sub, "check") == 0) {
     vault_check();
     return;
   } else if (argc > 1) {
-    console_puts("usage: vault [create <PIN> | unlock <PIN> | lock | pin <NEW> | wipe yes | check]  (PIN = 6 hex)\n");
+    console_puts("usage: vault [create <PIN> | unlock <PIN> | lock | pin <NEW> | duress <PIN>|off | wipe yes | check]  (PIN = 6 hex)\n");
     return;
   } else {
     did = false;
@@ -200,8 +202,8 @@ void cmd_vault(int argc, char **argv)
   if (did) {
     console_printf("vault %s: %s (%lu ms)\n", sub, vault_result_name(r), (unsigned long)(HAL_GetTick() - t0));
   }
-  console_printf("vault    %s, attempts left %u, state record seq %lu\n", vault_state_name(vault_state()),
-                 vault_attempts_left(), (unsigned long)vault_state_seq());
+  console_printf("vault    %s, attempts left %u, state record seq %lu, duress PIN %s\n", vault_state_name(vault_state()),
+                 vault_attempts_left(), (unsigned long)vault_state_seq(), vault_duress_on() ? "on" : "off");
   uint8_t h[4];
   if (vault_key_id(h)) {    /* computed by the kernel: the key itself is out of reach here */
     console_printf("key id   %02x%02x%02x%02x\n", h[0], h[1], h[2], h[3]);

@@ -17,6 +17,7 @@
 #define REC_SIZE         96u
 #define RECS_PER_PAGE    (NVM_PAGE_SIZE / REC_SIZE)
 #define REC_MAGIC        0x31535649u              /* "IVS1" little endian */
+#define DUR_MAGIC        0x31445649u              /* "IVD1": duress PIN record (same layout, see below) */
 #define REC_VERSION      1u
 #define VAULT_PAGES      NVM_PAGES                /* wipe erases all of bank 2 */
 
@@ -38,10 +39,17 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(state_rec_t) == REC_SIZE, "state record size");
 
+/* Duress PIN record: the state record layout with magic DUR_MAGIC, its own salt in salt[] and the verifier
+ * SHA-256(K_duress || "InkVault duress v1") in wrapped_key[] (all zero: no duress PIN). K_duress is derived
+ * like K_pin (DHUK), so the verifier is worthless off this chip. Records of both kinds share the state pages
+ * and one sequence number; firmware without duress PINs ignores these records. */
+
 static vault_state_t state = VAULT_NONE;
 static bool crypto_good;
-static state_rec_t cur;            /* latest valid record (no secrets in clear) */
-static uint32_t cur_page, cur_slot;
+static state_rec_t cur;            /* latest valid state record (no secrets in clear) */
+static state_rec_t dur;            /* latest duress record (magic 0: none) */
+static uint32_t last_seq;          /* highest sequence number of either kind */
+static uint32_t cur_page, cur_slot; /* where the last record (either kind) was written */
 static uint8_t vk[VAULT_KEY_LEN] SECRET_RAM;  /* vault key, only while unlocked */
 
 /* ------------------------------------------------------------------ */
@@ -62,6 +70,8 @@ static uint32_t slot_offset(uint32_t page, uint32_t slot)
 static bool scan(void)
 {
   bool found = false;
+  memset(&dur, 0, sizeof(dur));
+  last_seq = 0;
   for (uint32_t page = 0; page < STATE_PAGES; page++) {
     for (uint32_t slot = 0; slot < RECS_PER_PAGE; slot++) {
       uint32_t off = slot_offset(page, slot);
@@ -70,11 +80,16 @@ static bool scan(void)
       }
       state_rec_t r;
       if (nvm_read(off, &r, sizeof(r)) != NVM_OK) continue;   /* ECC: torn write */
-      if (r.magic != REC_MAGIC || r.version != REC_VERSION || rec_crc(&r) != r.crc) continue;
-      if (!found || r.seq > cur.seq) {
-        cur = r;
-        cur_page = page;
+      if ((r.magic != REC_MAGIC && r.magic != DUR_MAGIC) || r.version != REC_VERSION || rec_crc(&r) != r.crc) continue;
+      if (r.seq > last_seq) {
+        last_seq = r.seq;
+        cur_page = page;                          /* the next record goes after the newest one */
         cur_slot = slot;
+      }
+      if (r.magic == DUR_MAGIC) {
+        if (dur.magic == 0u || r.seq > dur.seq) dur = r;
+      } else if (!found || r.seq > cur.seq) {
+        cur = r;
         found = true;
       }
     }
@@ -82,20 +97,21 @@ static bool scan(void)
   return found;
 }
 
-/* Append rec (seq/crc filled in here) after the current one; switches to
- * the other page when full. The record is read back before returning. */
-static bool append(state_rec_t *rec, bool first)
+/* Write rec (magic set by the caller; seq/crc filled in here) after the last record; switches to the other
+ * page when full. The record is read back before returning. */
+static bool append_raw(state_rec_t *rec, bool first, bool *switched)
 {
   uint32_t page = first ? 0u : cur_page;
   uint32_t slot = first ? 0u : cur_slot + 1u;
 
-  rec->magic = REC_MAGIC;
   rec->version = REC_VERSION;
-  rec->seq = first ? 1u : cur.seq + 1u;
+  rec->seq = first ? 1u : last_seq + 1u;
+  *switched = false;
   if (slot >= RECS_PER_PAGE || !nvm_is_erased(slot_offset(page, slot), REC_SIZE)) {
     page = (page + 1u) % STATE_PAGES;             /* other page: holds only older records */
     slot = 0;
     if (nvm_erase_page(page) != NVM_OK) return false;
+    *switched = true;
   }
   rec->crc = rec_crc(rec);
   if (nvm_program(slot_offset(page, slot), rec, REC_SIZE) != NVM_OK) return false;
@@ -105,10 +121,34 @@ static bool append(state_rec_t *rec, bool first)
       memcmp(&back, rec, sizeof(back)) != 0) {
     return false;
   }
-  cur = *rec;
+  last_seq = rec->seq;
   cur_page = page;
   cur_slot = slot;
   return true;
+}
+
+/* Append a record of either kind. After a page switch the newest record of the other kind is written again
+ * on the new page, before the next switch would erase the old one. */
+static bool append_kind(state_rec_t *rec, bool first, uint32_t magic)
+{
+  bool sw = false;
+  rec->magic = magic;
+  if (!append_raw(rec, first, &sw)) return false;
+  if (magic == REC_MAGIC) cur = *rec; else dur = *rec;
+  if (sw && !first) {
+    state_rec_t other = magic == REC_MAGIC ? dur : cur;
+    if (other.magic != 0u) {
+      bool sw2 = false;
+      if (!append_raw(&other, false, &sw2)) return false;
+      if (magic == REC_MAGIC) dur = other; else cur = other;
+    }
+  }
+  return true;
+}
+
+static bool append(state_rec_t *rec, bool first)
+{
+  return append_kind(rec, first, REC_MAGIC);
 }
 
 /* ------------------------------------------------------------------ */
@@ -158,6 +198,73 @@ static bool wrap(state_rec_t *rec, const char pin[VAULT_PIN_LEN], const uint8_t 
   }
   crypto_wipe(kpin, sizeof(kpin));
   return ok;
+}
+
+/* The duress verifier of pin under salt. */
+static bool duress_verifier(const uint8_t salt[16], const char pin[VAULT_PIN_LEN], uint8_t v[32])
+{
+  static const char label[] = "InkVault duress v1";
+  uint8_t k[32 + sizeof(label) - 1u];
+  bool ok = derive_kpin(salt, pin, k);
+  memcpy(k + 32, label, sizeof(label) - 1u);
+  ok = ok && crypto_sha256(k, sizeof(k), v);
+  crypto_wipe(k, sizeof(k));
+  return ok;
+}
+
+static bool duress_set(void)
+{
+  static const uint8_t zero[32];
+  return dur.magic == DUR_MAGIC && !crypto_equal(dur.wrapped_key, zero, sizeof(zero));
+}
+
+/* pin is the duress PIN (constant time; false when none is set). */
+static bool is_duress(const char pin[VAULT_PIN_LEN])
+{
+  uint8_t v[32];
+  bool set = duress_set();                         /* derived either way: a wrong PIN takes as long with or without */
+  bool hit = duress_verifier(dur.salt, pin, v) && crypto_equal(v, dur.wrapped_key, sizeof(v));
+  crypto_wipe(v, sizeof(v));
+  return set && hit;
+}
+
+/* pin opens the vault (the state record's key unwraps); vk is left untouched. */
+static bool is_vault_pin(const char pin[VAULT_PIN_LEN])
+{
+  uint8_t kpin[32], aad[21], k[VAULT_KEY_LEN];
+  bool ok = derive_kpin(cur.salt, pin, kpin);
+  if (ok) {
+    make_aad(&cur, aad);
+    ok = crypto_gcm_decrypt(kpin, cur.nonce, aad, sizeof(aad), cur.wrapped_key, k, VAULT_KEY_LEN, cur.tag);
+  }
+  crypto_wipe(kpin, sizeof(kpin));
+  crypto_wipe(k, sizeof(k));
+  return ok;
+}
+
+/* The duress PIN was entered: everything in bank 2 is erased, and a new, empty vault with that PIN and the
+ * same settings is opened, as if the device had been reset and set up again with it. */
+static vault_result_t duress(const char pin[VAULT_PIN_LEN])
+{
+  uint32_t settings = cur.settings;
+  uint8_t ext = cur.settings_ext, ext2 = cur.settings_ext2;
+  if (vault_wipe() != VAULT_OK) return VAULT_ERR_FLASH;
+  state_rec_t rec;
+  memset(&rec, 0, sizeof(rec));
+  rec.settings = settings;
+  rec.settings_ext = ext;
+  rec.settings_ext2 = ext2;
+  if (!crypto_random(vk, sizeof(vk)) || !wrap(&rec, pin, vk)) {
+    crypto_wipe(vk, sizeof(vk));
+    return VAULT_ERR_CRYPTO;
+  }
+  if (!append(&rec, true)) {
+    crypto_wipe(vk, sizeof(vk));
+    return VAULT_ERR_FLASH;
+  }
+  vlog_reset();
+  state = VAULT_UNLOCKED;
+  return VAULT_OK;
 }
 
 /* ------------------------------------------------------------------ */
@@ -211,6 +318,8 @@ vault_result_t vault_wipe(void)
   crypto_wipe(vk, sizeof(vk));
   vlog_reset();
   memset(&cur, 0, sizeof(cur));
+  memset(&dur, 0, sizeof(dur));
+  last_seq = 0;
   state = VAULT_NONE;
   /* page by page, and on to the next page if one fails: a page that cannot be erased (flash error,
    * or write / hide protection placed there by mistake) must not leave the pages after it intact */
@@ -265,12 +374,18 @@ vault_result_t vault_unlock(const char *pin)
   /* 2. Derive K_pin and try to unwrap the vault key (the GCM tag is the check). */
   uint8_t kpin[32], aad[21];
   bool ok = derive_kpin(cur.salt, p, kpin);
-  crypto_wipe(p, sizeof(p));
   if (ok) {
     make_aad(&cur, aad);
     ok = crypto_gcm_decrypt(kpin, cur.nonce, aad, sizeof(aad), cur.wrapped_key, vk, VAULT_KEY_LEN, cur.tag);
   }
   crypto_wipe(kpin, sizeof(kpin));
+  /* 2a. Not the PIN: the duress PIN wipes the vault and opens an empty one in its place. */
+  if (!ok && is_duress(p)) {
+    vault_result_t r = duress(p);
+    crypto_wipe(p, sizeof(p));
+    return r;
+  }
+  crypto_wipe(p, sizeof(p));
 
   if (ok) {
     /* 3. Success: reset the counter. */
@@ -307,6 +422,10 @@ vault_result_t vault_change_pin(const char *new_pin)
   char p[VAULT_PIN_LEN];
   if (state != VAULT_UNLOCKED) return VAULT_ERR_STATE;
   if (!pin_normalise(new_pin, p)) return VAULT_ERR_PIN_FORMAT;
+  if (is_duress(p)) {
+    crypto_wipe(p, sizeof(p));
+    return VAULT_ERR_SAME_PIN;                    /* the PIN and the duress PIN must differ */
+  }
   state_rec_t rec;
   memset(&rec, 0, sizeof(rec));
   rec.settings = cur.settings;
@@ -315,6 +434,40 @@ vault_result_t vault_change_pin(const char *new_pin)
   vault_result_t res = wrap(&rec, p, vk) ? (append(&rec, false) ? VAULT_OK : VAULT_ERR_FLASH) : VAULT_ERR_CRYPTO;
   crypto_wipe(p, sizeof(p));
   return res;
+}
+
+vault_result_t vault_set_duress(const char *pin)
+{
+  char p[VAULT_PIN_LEN];
+  if (state != VAULT_UNLOCKED) return VAULT_ERR_STATE;
+  if (!pin_normalise(pin, p)) return VAULT_ERR_PIN_FORMAT;
+  vault_result_t res = VAULT_OK;
+  state_rec_t rec;
+  memset(&rec, 0, sizeof(rec));
+  if (is_vault_pin(p)) {
+    res = VAULT_ERR_SAME_PIN;
+  } else if (!crypto_random(rec.salt, sizeof(rec.salt)) || !duress_verifier(rec.salt, p, rec.wrapped_key)) {
+    res = VAULT_ERR_CRYPTO;
+  } else if (!append_kind(&rec, false, DUR_MAGIC)) {
+    res = VAULT_ERR_FLASH;
+  }
+  crypto_wipe(p, sizeof(p));
+  crypto_wipe(&rec, sizeof(rec));
+  return res;
+}
+
+vault_result_t vault_clear_duress(void)
+{
+  if (state != VAULT_UNLOCKED) return VAULT_ERR_STATE;
+  if (!duress_set()) return VAULT_OK;
+  state_rec_t rec;
+  memset(&rec, 0, sizeof(rec));                   /* verifier all zero: no duress PIN */
+  return append_kind(&rec, false, DUR_MAGIC) ? VAULT_OK : VAULT_ERR_FLASH;
+}
+
+bool vault_duress_on(void)
+{
+  return state != VAULT_NONE && duress_set();
 }
 
 uint32_t vault_settings(void)
@@ -354,8 +507,9 @@ vault_result_t vault_save_settings(uint32_t settings)
 const char *vault_result_name(vault_result_t r)
 {
   static const char *const n[] = { "ok", "6 hex symbols needed", "wrong PIN", "wrong PIN: wiped",
-                                   "not allowed now", "flash error", "crypto error", "needs a B4 hold" };
-  return (r <= VAULT_ERR_HOLD) ? n[r] : "?";
+                                   "not allowed now", "flash error", "crypto error", "needs a B4 hold",
+                                   "same as the other PIN" };
+  return (r <= VAULT_ERR_SAME_PIN) ? n[r] : "?";
 }
 
 const char *vault_state_name(vault_state_t s)

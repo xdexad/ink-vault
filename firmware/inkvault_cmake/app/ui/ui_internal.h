@@ -50,6 +50,7 @@ typedef enum {
   PIN_UNLOCK, PIN_CREATE1, PIN_CREATE2,
   PIN_CHANGE_OLD, PIN_CHANGE1, PIN_CHANGE2,   /* change PIN from the settings */
   PIN_UPDATE,                                 /* settings -> firmware update: the current PIN first */
+  PIN_DURESS1, PIN_DURESS2,                   /* settings -> duress PIN, entered twice */
 } ui_pin_mode_t;
 
 /* Button positions as quadrant indices (reading order of the 2x2 block). */

@@ -108,6 +108,8 @@ def main():
     ap.add_argument("--demo", action="store_true", help="also flash and check the DEMO=1 build")
     ap.add_argument("--desk", action="store_true", help="also the checks that use the uConsole desktop (enroll)")
     ap.add_argument("--idle", action="store_true", help="also the 10-minute USB idle watch")
+    ap.add_argument("--wipe", action="store_true", help="also the duress PIN check (erases the vault, restores it "
+                                                        "from a backup)")
     ap.add_argument("--only", help="comma-separated step names (flash, e2e, hw:<name>, demo)")
     ap.add_argument("--report", help="write the summary as Markdown here")
     ap.add_argument("--logs", help="directory for the full output of every step (default /tmp/ivhil_logs/<time>)")
@@ -135,6 +137,8 @@ def main():
         names += ["enroll", "webauthn"]
     if a.idle:
         names.append("idle")
+    if a.wipe:
+        names.append("duress")
     for n in names:
         steps.append(("hw:" + n, (lambda n=n: hw([sys.executable, "host/e2e/hw_checks.py", n], 900,
                                                  usb=n not in UART_ONLY))))

@@ -150,8 +150,9 @@ dev._await = _await
 '''
 
 
-def remote_py(body, uart, approve=True, timeout=120, desk=False):
-    """Run PRELUDE + body in ~/inkvault/host on the uConsole; "@@PENDING" -> B4 (or B1)."""
+def remote_py(body, uart, approve=True, timeout=120, desk=False, after_hold=None):
+    """Run PRELUDE + body in ~/inkvault/host on the uConsole; "@@PENDING" -> B4 (or B1); after_hold(n) runs
+    after the n-th hold (1, 2, ...)."""
     code = PRELUDE + body + "\ndev.close()\n"
     env = (DESK + "; ") if desk else ""
     cmd = "%scd $HOME/%s/host && python3 -u -c %s" % (env, PI, shlex.quote(code))
@@ -170,6 +171,8 @@ def remote_py(body, uart, approve=True, timeout=120, desk=False):
                     time.sleep(0.3)
             uart.cmd("long 4" if approve else "press 1", 1.6)
             presses += 1
+            if after_hold:
+                after_hold(presses)
         else:
             lines.append(ln)
         if time.time() > end:
@@ -514,6 +517,33 @@ for x in mine.values():
 r["count"] = [before, len(dev.entries())]
 print("@@RESULT " + json.dumps(r), flush=True)
 """
+
+
+WORD_COUNT = 7776                      # the EFF large list
+QUAD_BUTTON = {0: 1, 1: 4, 2: 2, 3: 3}  # ui_words.c: part q of the range is on this button
+
+
+def word_presses(index):
+    """The buttons that pick word `index` on the device's word picker (ui_words.c): each press keeps one of
+    four alphabetical parts of the range until one word is left."""
+    lo, hi, out = 0, WORD_COUNT, []
+    while True:
+        n = hi - lo
+        for q in range(4):
+            a, b = lo + n * q // 4, lo + n * (q + 1) // 4
+            if a <= index < b:
+                break
+        out.append(QUAD_BUTTON[q])
+        if b - a == 1:
+            return out
+        lo, hi = a, b
+
+
+def enter_words(uart, numbers, gap=1.1):
+    """Enter backup words (by list number) on the device's word picker with emulated buttons."""
+    for n in numbers:
+        for btn in word_presses(n):
+            uart.cmd("press %d" % btn, gap)
 
 
 def eff_words(numbers):
@@ -1718,6 +1748,107 @@ def check_vdrive(uart):
     return 1 if bad else 0
 
 
+DURESS_BACKUP = r"""
+import base64
+from inkvault_app.vault import link as vlink
+dev.session()
+ents = dev.entries()
+n = sum(1 for e in ents if e[1] not in (4, 7))      # smart-card keys and passkeys never go into a backup
+hdr, recs = vlink.backup(dev)
+open("/tmp/iv_duress_backup.json", "w").write(json.dumps({"hdr": base64.b64encode(hdr).decode(),
+                                                         "recs": [base64.b64encode(r).decode() for r in recs]}))
+print("@@RESULT " + json.dumps({"entries": n, "device_keys": len(ents) - n, "records": len(recs)}))
+"""
+
+DURESS_RESTORE = r"""
+import base64
+from inkvault_app.vault import link as vlink
+b = json.load(open("/tmp/iv_duress_backup.json"))
+dev.session()
+before = len(dev.entries())
+vlink.restore(dev, base64.b64decode(b["hdr"]), [base64.b64decode(r) for r in b["recs"]])
+print("@@RESULT " + json.dumps({"before": before, "entries": len(dev.entries())}))
+"""
+
+
+def check_duress(uart):
+    """Duress PIN (vault.c), DESTRUCTIVE: the board's vault is backed up first (test backup key), a duress PIN
+    is set (the PIN itself refused, the PIN cannot become it), the PIN still opens the same vault, then the
+    duress PIN opens an empty vault with a new key and the duress PIN gone; the PIN is set back to IV_PIN and
+    the backup restored: the new vault has no backup key, so the six test words are entered on the word picker
+    with emulated buttons (entry count compared; smart-card keys and passkeys are never in a backup). Runs only
+    with hil.py --wipe."""
+    import re
+    nums = [1234, 2345, 3456, 4567, 5678, 6789]
+    pin, dpin = os.environ["IV_PIN"], "D0D0D1" if os.environ["IV_PIN"].upper() != "D0D0D1" else "E1E1E2"
+    ensure_unlocked(uart)
+    bad = []
+
+    def key_id():
+        m = re.search(r"key id +([0-9a-f]{8})", uart.cmd("vault", 1.0))
+        return m.group(1) if m else None
+
+    out = uart.cmd("backup testkey " + " ".join(map(str, nums)), 8.0)
+    if "stored" not in out:
+        print("FAIL backup testkey: %s" % out.strip()[-120:])
+        return 1
+    res, presses, lines = remote_py(DURESS_BACKUP, uart, timeout=600)
+    if not res:
+        print("\n".join(lines[-10:]))
+        return 1
+    print("backup         %d entries (+%d device keys, not in a backup), %d records (holds %d)"
+          % (res["entries"], res["device_keys"], res["records"], presses))
+    n0, k0 = res["entries"], key_id()
+    out = uart.cmd("vault duress %s" % pin, 2.0)
+    if "same as the other PIN" not in out:
+        bad.append("the PIN itself accepted as duress PIN: %s" % out.strip()[-80:])
+    out = uart.cmd("vault duress %s" % dpin, 2.0)
+    if "duress PIN on" not in out:
+        print("FAIL duress PIN not set: %s" % out.strip()[-120:])
+        return 1
+    if "same as the other PIN" not in uart.cmd("vault pin %s" % dpin, 2.0):
+        bad.append("the PIN could become the duress PIN")
+    uart.cmd("vault lock", 1.0)
+    out = uart.cmd("vault unlock %s" % pin, 3.0)
+    print("PIN            %s, key %s" % ("opens" if "vault unlock: ok" in out else out.strip()[-60:], key_id()))
+    if "vault unlock: ok" not in out or key_id() != k0:
+        bad.append("the PIN does not open the same vault with a duress PIN set")
+    uart.cmd("vault lock", 1.0)
+    out = uart.cmd("vault unlock %s" % dpin, 15.0)
+    k1 = key_id()
+    st = uart.cmd("vault", 1.0)
+    count = uart.cmd("entry stats", 2.0)
+    print("duress PIN     %s, key %s, %s" % ("opens" if "vault unlock: ok" in out else out.strip()[-60:], k1,
+                                             "duress off" if "duress PIN off" in st else "duress still on"))
+    if "vault unlock: ok" not in out or k1 in (None, k0) or "duress PIN off" not in st:
+        bad.append("the duress PIN did not open a new, empty vault")
+    m = re.search(r"log +(\d+) records", count)
+    if m and int(m.group(1)) != 0:
+        bad.append("the new vault is not empty: %s" % m.group(0))
+    # back to the test vault: the PIN first (the board must always open with IV_PIN), then the backup
+    out = uart.cmd("vault pin %s" % pin, 3.0)
+    if "vault pin: ok" not in out:
+        print("FAIL PIN not set back (the vault opens with %s now): %s" % (dpin, out.strip()[-80:]))
+        return 1
+    uart.cmd("ui refresh", 1.0)
+
+    def words(n):                      # the new vault has no backup key: the restore asks for the six words
+        if n == 2:
+            time.sleep(4.0)
+            enter_words(uart, nums)
+
+    res, presses, lines = remote_py(DURESS_RESTORE, uart, timeout=900, after_hold=words)
+    print("restore        %s (holds %d)" % (json.dumps(res), presses))
+    if not res or res.get("entries") != n0:
+        bad.append("restore: %s entries, expected %d (backup kept in /tmp/iv_duress_backup.json)" %
+                   ((res or {}).get("entries"), n0))
+        print("\n".join(lines[-10:]))
+    for x in bad:
+        print("FAIL", x)
+    print("duress PIN:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_kconfirm(uart):
     """Approvals seen by the kernel: the button pins' configuration is locked, and the application alone
     (the console runs in it) can neither delete nor change an entry, move the clock by a day nor enter the
@@ -2569,7 +2700,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "listbuild": check_listbuild, "vdrive": check_vdrive, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "listbuild": check_listbuild, "vdrive": check_vdrive, "duress": check_duress, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

@@ -74,7 +74,7 @@ void ui_pin_start(ui_pin_mode_t mode, ui_screen_t after_unlock)
   wipe();
   p.mode = mode;
   p.after = after_unlock;
-  if (mode == PIN_CREATE1 || mode == PIN_CHANGE_OLD || mode == PIN_UPDATE) p.mismatch = false;
+  if (mode == PIN_CREATE1 || mode == PIN_CHANGE_OLD || mode == PIN_UPDATE || mode == PIN_DURESS1) p.mismatch = false;
   shuffle();
   ui_go(UI_PIN, false);
 }
@@ -164,6 +164,31 @@ static void finish(void)
     ui_update_start();
     return;
   }
+  if (p.mode == PIN_DURESS1) {
+    memcpy(p.first, p.pin, sizeof(p.first));
+    crypto_wipe(p.pin, sizeof(p.pin));
+    p.n = 0;
+    p.mode = PIN_DURESS2;
+    shuffle();
+    ui_redraw();
+    return;
+  }
+  if (p.mode == PIN_DURESS2) {
+    bool same = crypto_equal(p.first, p.pin, PIN_LEN);
+    vault_result_t r = same ? vault_set_duress(p.pin) : VAULT_ERR_PIN_FORMAT;
+    wipe();
+    if (!same) {
+      p.mismatch = true;
+      p.mode = PIN_DURESS1;
+      shuffle();
+      ui_redraw();
+    } else if (r == VAULT_OK) {
+      ui_message("duress PIN", "duress PIN set", "it erases the vault,", "opens an empty one", UI_SETTINGS, 4000);
+    } else {
+      ui_message("duress PIN", "not set", vault_result_name(r), "", UI_SETTINGS, 0);
+    }
+    return;
+  }
   if (p.mode >= PIN_CHANGE_OLD) {
     finish_change();
     return;
@@ -247,14 +272,14 @@ void ui_pin_render(bool full)
 {
   char s[24];
   static const char *const titles[] = { "unlock", "new PIN", "repeat PIN", "current PIN", "new PIN", "repeat PIN",
-                                        "update: PIN" };
+                                        "update: PIN", "duress PIN", "repeat duress" };
   const char *title = titles[p.mode];
   if (p.mode == PIN_UNLOCK || p.mode == PIN_CHANGE_OLD || p.mode == PIN_UPDATE) {
     s[0] = 't'; s[1] = 'r'; s[2] = 'i'; s[3] = 'e'; s[4] = 's'; s[5] = ' ';
     s[6] = (char)('0' + vault_attempts_left());
     s[7] = '\0';
   } else {
-    strcpy(s, (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1) ? "1/2" : "2/2");
+    strcpy(s, (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1 || p.mode == PIN_DURESS1) ? "1/2" : "2/2");
   }
   ui_status_bar(title, s, false);
 
@@ -269,7 +294,7 @@ void ui_pin_render(bool full)
     }
     if (i == p.n) gfx_hline(x, y + 13, 11, GFX_BLACK);
   }
-  if (p.mismatch && (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1)) {
+  if (p.mismatch && (p.mode == PIN_CREATE1 || p.mode == PIN_CHANGE1 || p.mode == PIN_DURESS1)) {
     ui_text(UI_MARGIN, 40, "PINs differ, retry", UF_12, GFX_BLACK);
   } else {
     ui_text(UI_MARGIN, 40, p.row < 0 ? "pick ROW of symbol" : "pick COLUMN", UF_12, GFX_BLACK);

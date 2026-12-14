@@ -124,6 +124,14 @@ so switching the board off does not give extra guesses; a correct PIN resets it.
 
 Anyone holding the device can therefore erase it on purpose. That is by design: keep a current backup.
 
+**Duress PIN** (optional, Settings → duress PIN → SET, entered twice). A second PIN for the moment someone
+forces you to unlock: entered instead of your PIN, it erases the whole vault area at once (as above) and opens
+a **new, empty vault** whose PIN is the duress PIN, with your settings unchanged. The device then looks like
+one that was reset and set up again, and works normally. It costs no attempt, also with one try left. It must
+differ from your PIN (the device refuses the same one either way round); hold OFF (B4) on the row removes it.
+Nothing comes back without your backup, so keep one current, and remember: erasing is all it does. Anyone
+who copied the flash before, or knows what the vault held, is not fooled.
+
 ## 6. Locking, idle screen and sleep
 
 The vault locks:
@@ -458,6 +466,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | list order | added, A-Z | the entry list in the order the entries were added, or A-Z by title (case ignored; equal titles in the order they were added). Console: `ui order az\|added` |
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
+| duress PIN | `off` / `on` | SET (B4) asks for the duress PIN twice (section 5); hold OFF (B4) removes it. It must differ from the PIN. Console: `vault duress <PIN>\|off` |
 | screen clean | `flash` (`running` while it runs) | START (B4) cleans a ghosted panel: full refreshes in black, red, white and patterns, about 21 s each, until any button is pressed (that press does nothing else), at most 10 hours. A panel stored for years can show an old image faintly; leave it running for half an hour or more. The vault still locks on time; the device does not sleep while it runs; a request from the computer stops it. Console: `epd restore [minutes] [all\|solid\|pattern]`, `epd restore stop` |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
 | update | `over USB` | hold UPDATE (B4) to put the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |

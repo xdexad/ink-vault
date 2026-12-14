@@ -5,7 +5,8 @@
  *   state = AES-256-GCM(K_pin, VK), AAD = "IVS1" || version || salt
  *
  * The PIN is 6 hex symbols (0-9, A-F; case-insensitive on input). After
- * VAULT_MAX_ATTEMPTS consecutive wrong PINs the whole bank 2 is erased.
+ * VAULT_MAX_ATTEMPTS consecutive wrong PINs the whole bank 2 is erased. An optional duress PIN erases it at
+ * once and opens an empty vault (vault_set_duress).
  * The failure counter is written to flash BEFORE a PIN is checked. */
 #ifndef VAULT_H
 #define VAULT_H
@@ -32,6 +33,7 @@ typedef enum {
   VAULT_ERR_FLASH,
   VAULT_ERR_CRYPTO,       /* RNG/SAES/AES failure or self-test failed */
   VAULT_ERR_HOLD,         /* weaker settings without the owner's B4 hold (kconfirm.h) */
+  VAULT_ERR_SAME_PIN,     /* the PIN and the duress PIN would be the same */
 } vault_result_t;
 
 /* Scan the state pages; call once at boot (after the crypto self-test). */
@@ -48,6 +50,13 @@ void vault_lock(void);
 vault_result_t vault_wipe(void);
 /* Re-wrap the vault key under a new PIN (vault must be unlocked). */
 vault_result_t vault_change_pin(const char *new_pin);
+/* Duress PIN (a second PIN for coercion): entered at an unlock instead of the PIN, it erases the whole vault
+ * and opens a new, empty vault with that PIN and the same settings, which then looks like a device that was
+ * reset and set up again. It counts as no wrong attempt. Set / replace (unlocked; it must differ from the PIN),
+ * remove, and whether one is set (no PIN is ever readable). vault_change_pin() refuses the duress PIN. */
+vault_result_t vault_set_duress(const char *pin);
+vault_result_t vault_clear_duress(void);
+bool vault_duress_on(void);
 /* Vault key while unlocked, else NULL. Kernel memory: unprivileged code may only test
  * it against NULL (kernel.h). */
 const uint8_t *vault_key(void);

@@ -32,6 +32,7 @@ enum {
   ROW_THEME,
   ROW_CLOCK,
   ROW_PIN,
+  ROW_DURESS,            /* duress PIN: set (twice) / remove (hold) */
   ROW_CLEAN,             /* panel cleaning against ghosting */
   ROW_VERSION,
   ROW_UPDATE,            /* last row (the update check and the user guide count on it) */
@@ -90,6 +91,7 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
     case ROW_ORDER:    *key = "list order"; snprintf(val, max, "%s", s->sort_az ? "A-Z" : "added"); break;
     case ROW_THEME:    *key = "theme";      snprintf(val, max, "%s", s->dark ? "dark" : "light"); break;
     case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
+    case ROW_DURESS:   *key = "duress PIN"; snprintf(val, max, "%s", vault_duress_on() ? "on" : "off"); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
     case ROW_CLEAN:    *key = "screen clean"; snprintf(val, max, "%s", display_restoring() ? "running" : "flash"); break;
     case ROW_UPDATE:   *key = "update";     snprintf(val, max, "%s", INKVAULT_DFU_ENTRY && boot_dfu_possible() ? "over USB" : "off"); break;
@@ -114,6 +116,7 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_ORDER]    = { "entry list: A-Z by", "title, or in the", "order of adding" },
     [ROW_THEME]    = { "light: black on", "white; dark: white", "on black" },
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
+    [ROW_DURESS]   = { "a 2nd PIN: erases", "the vault, opens an", "empty one (hold: off)" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
     [ROW_UPDATE]   = { "hold UPDATE (B4),", "then the PIN; locks", "and waits for USB" },
     [ROW_CLEAN]    = { "flashes black, red,", "white and patterns", "till a button (10 h)" },
@@ -123,7 +126,7 @@ static void row_help(uint8_t row, const char *l[3])
 
 static bool row_changeable(uint8_t row)
 {
-  return row <= ROW_THEME || row == ROW_PIN || row == ROW_VERSION || row == ROW_CLEAN ||
+  return row <= ROW_THEME || row == ROW_PIN || row == ROW_DURESS || row == ROW_VERSION || row == ROW_CLEAN ||
          (row == ROW_UPDATE && INKVAULT_DFU_ENTRY);
 }
 
@@ -214,6 +217,8 @@ void ui_settings_render(bool full)
     k[4].label = "UPDATE";
   } else if (st.sel == ROW_CLEAN) {
     k[4].label = "START";
+  } else if (st.sel == ROW_DURESS) {
+    k[4].label = vault_duress_on() ? "hold: OFF" : "SET";
   }
   /* Update mode needs a B4 hold the kernel sees itself (kconfirm.h): armed while this row is shown. */
   uint32_t ks = kconfirm_status();
@@ -299,6 +304,11 @@ void ui_settings_event(const button_evt_t *e)
       st.save_failed = !ui_settings_commit(true);   /* nothing pending across the PIN flow */
       ui_pin_start(PIN_CHANGE_OLD, UI_SETTINGS);
       return;
+    } else if (st.sel == ROW_DURESS) {
+      if (vault_duress_on()) return;                /* removing it takes a hold */
+      st.save_failed = !ui_settings_commit(true);
+      ui_pin_start(PIN_DURESS1, UI_SETTINGS);
+      return;
     } else if (st.sel == ROW_VERSION) {
       ui_about_open(UI_SETTINGS);
       return;
@@ -312,6 +322,12 @@ void ui_settings_event(const button_evt_t *e)
       change(st.sel);
     }
     ui_redraw();
+  }
+  if (e->type == BTN_EVT_LONG && e->button == 4 && st.sel == ROW_DURESS && vault_duress_on()) {
+    vault_result_t r = vault_clear_duress();
+    ui_message("duress PIN", r == VAULT_OK ? "duress PIN off" : "not changed", r == VAULT_OK ? "" : vault_result_name(r),
+               "", UI_SETTINGS, 2500u);
+    return;
   }
   if (e->type == BTN_EVT_LONG && e->button == 4 && st.sel == ROW_UPDATE && row_changeable(ROW_UPDATE)) {
     if ((kconfirm_status() & 2u) == 0u) {                          /* the kernel did not see it (armed too long ago): again */
