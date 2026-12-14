@@ -463,7 +463,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 
 | Row | Values (default first where it applies) | Meaning |
 |---|---|---|
-| mode | strict, geek | strict: plain screens; geek: Vix the fox and small jokes. Display only |
+| mode | strict, geek | strict: plain screens; geek: Vix the fox and small jokes (on the idle screen she now and then peeks in from a side of the screen or hangs from its top edge and says a word; console `ui peek [right\|left\|top]`). Display only |
 | auto-lock | 2 min; off, 30 s, 1, 5, 10 min | lock after no button was pressed for this long |
 | time zone | +00:00; −12:00 … +14:00 | local time = UTC + offset. CHANGE opens an editor: B1 +15 min, B2 −15 min (hold to repeat), OK (B4), CANCEL (B3). The clock itself is kept in UTC; 2FA codes do not depend on this setting |
 | leds | on, off | the blue status LED; the red typing warning always blinks |

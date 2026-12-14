@@ -21,6 +21,9 @@
   device's RAM; when the writes stop the device shows its name and size, and a hold of B4 keeps it as a vault
   file (B3 drops it). The drive is then re-inserted; a lock forgets anything not kept. Console: `msc`,
   `msc save|drop`.
+- **Vix at the screen's edges** (geek mode): on the idle screen the fox now and then peeks in from the right or
+  the left edge, or hangs upside down from the top edge over the clock, says a word to whoever is looking and
+  leaves (seven partial refreshes, first after about 3 minutes, then every 12 to 18). Console: `ui peek`.
 - Settings: **clean time** (30 min, 1 h, 3 h, 10 h): how long the screen clean runs (it was always up to 10 h).
   Console: `ui cleantime <minutes>`.
 

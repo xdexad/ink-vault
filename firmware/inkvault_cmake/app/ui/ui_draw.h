@@ -68,5 +68,9 @@ void ui_asset(ivg_asset_id_t id, unsigned frame, int x, int y, bool full, bool i
 /* InkVault ink drop (IVG_LOGO_DROP*): red kept on a FULL refresh, drawn black on PARTIAL (never dithered). */
 void ui_logo(ivg_asset_id_t id, int x, int y, bool full);
 void ui_asset_size(ivg_asset_id_t id, int *w, int *h);
+/* An asset mirrored in its box at (x, y), without red (partial refresh); parts off the screen are clipped. */
+#define UI_FLIP_X 1u
+#define UI_FLIP_Y 2u
+void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip);
 
 #endif /* UI_DRAW_H */

@@ -48,6 +48,9 @@ uint16_t ui_clean_time(void);
 #include "host_page.h"
 void ui_host_page(const host_page_t *p);
 void ui_host_page_clear(void);
+/* Vix at the screen's edges on the idle screen (ui_peek.c): kind 0 right, 1 left, 2 top, -1 any. */
+bool ui_peek_now(int kind);
+void ui_peek_info(char *out, unsigned max);
 bool ui_host_page_active(void);           /* the idle screen shows it now (fresh, unlocked, both settings on) */
 void ui_host_page_info(bool *have, uint8_t *gauges, uint32_t *age_ms, bool *note, uint8_t *page, uint8_t *pages);
 void ui_set_sort_az(bool on);             /* entry list in A-Z title order */

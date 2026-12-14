@@ -184,6 +184,8 @@ void ui_drive_open(ui_screen_t back);
 void ui_drive_render(bool full);
 void ui_drive_event(const button_evt_t *e);
 void ui_drive_tick(void);
+void ui_peek_tick(uint32_t now);
+void ui_peek_render(void);
 
 /* ui_gen.c */
 void ui_gen_open(void);

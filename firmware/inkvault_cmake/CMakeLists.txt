@@ -82,6 +82,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui_about.c
   app/ui/ui_drive.c
   app/ui/ui_hostpage.c
+  app/ui/ui_peek.c
   app/ui/ui_anim.c
   app/ui/ui_draw.c
   app/ui/ui_gen.c

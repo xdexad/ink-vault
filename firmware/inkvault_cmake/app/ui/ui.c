@@ -573,6 +573,7 @@ static void render_idle(bool full)
   ui_text_center(228, "other keys: continue", UF_12, GFX_BLACK);
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
   ui_softkeys(k);
+  ui_peek_render();                             /* the fox at the screen's edge, now and then (geek theme) */
 }
 
 /* Fresh numbers for a screen: idle / list 30 s; lock screen 2 min and only while USB is up. */
@@ -1070,6 +1071,7 @@ void ui_tick(void)
   host_idle_tick(now);
   ui_host_page_tick(now);
   ui_drive_tick();
+  ui_peek_tick(now);
   ui_qr_tick();
 #if INKVAULT_GAMES
   games_tick();

@@ -231,6 +231,32 @@ void ui_asset(ivg_asset_id_t id, unsigned frame, int x, int y, bool full, bool i
   }
 }
 
+/* Mirrored drawing: the asset's own pixels are placed into its box at (x, y), flipped left-right and/or
+ * upside down. */
+static struct {
+  int x, y, w, h;
+  uint8_t flip;
+} tf;
+
+static void put_pixel_tf(void *ctx, int x, int y, ivg_colour_t c)
+{
+  int px = (tf.flip & UI_FLIP_X) ? tf.w - 1 - x : x, py = (tf.flip & UI_FLIP_Y) ? tf.h - 1 - y : y;
+  put_pixel(ctx, tf.x + px, tf.y + py, c);
+}
+
+void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip)
+{
+  if (id >= IVG_ASSET_COUNT) return;
+  ui_asset_size(id, &tf.w, &tf.h);
+  tf.x = x;
+  tf.y = y;
+  tf.flip = flip;
+  const ivg_asset_t *a = &ivg_assets[id];
+  ivg_target_t t = { put_pixel_tf, NULL, IVG_RED_DITHER25, scratch, sizeof(scratch) };
+  if (a->kind == IVG_KIND_IMAGE) (void)ivg_image_draw(&t, a->data, a->size, 0, 0);
+  else (void)ivg_anim_draw(&t, a->data, a->size, frame, 0, 0);
+}
+
 void ui_logo(ivg_asset_id_t id, int x, int y, bool full)
 {
   if (id >= IVG_ASSET_COUNT) return;

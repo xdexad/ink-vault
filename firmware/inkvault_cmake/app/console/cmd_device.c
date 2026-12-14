@@ -883,6 +883,16 @@ void cmd_ui(int argc, char **argv)
                    ui_host_page_active() ? "yes" : "no");
     return;
   }
+  else if (strcmp(sub, "peek") == 0) {                 /* Vix at the edge of the idle screen */
+    if (argc > 2) {
+      int k = strcmp(argv[2], "right") == 0 ? 0 : strcmp(argv[2], "left") == 0 ? 1 : strcmp(argv[2], "top") == 0 ? 2 : -1;
+      if (!ui_peek_now(k)) console_puts("peek: only on the idle screen with the geek theme\n");
+    }
+    char pi[48];
+    ui_peek_info(pi, sizeof(pi));
+    console_printf("peek     %s\n", pi);
+    return;
+  }
   else if (strcmp(sub, "idle") == 0 && argc > 2) {
     if (strcmp(argv[2], "now") == 0) ui_idle_now(); else ui_set_idle((uint16_t)atoi(argv[2]));
   }
@@ -934,7 +944,7 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | hosttext on|off | cleantime <min> | drive [open] | page [demo [note]] | order az|added | theme light|dark | update show | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | hosttext on|off | cleantime <min> | drive [open] | page [demo [note]] | peek [right|left|top] | order az|added | theme light|dark | update show | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "
