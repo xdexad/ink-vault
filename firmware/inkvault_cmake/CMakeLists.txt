@@ -60,6 +60,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/kconfirm.c
   app/kconfirm_text.c
   app/kband.c
+  app/kio.c
+  app/bootupd.c
   app/pvd.c
   app/tamp.c
   app/console/cmd_device.c

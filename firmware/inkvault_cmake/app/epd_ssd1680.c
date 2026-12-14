@@ -9,14 +9,20 @@
 #include "mx_spi1.h"
 #include "kband.h"
 
-#define PIN_CS_PORT    HAL_GPIOB
-#define PIN_CS         HAL_GPIO_PIN_5
-#define PIN_DC_PORT    HAL_GPIOC
-#define PIN_DC         HAL_GPIO_PIN_6
-#define PIN_RES_PORT   HAL_GPIOA
-#define PIN_RES        HAL_GPIO_PIN_9
-#define PIN_BUSY_PORT  HAL_GPIOA
-#define PIN_BUSY       HAL_GPIO_PIN_8
+/* Control pins, set through the registers: the HAL GPIO driver is application code (kernel.h). */
+#define PIN_CS_PORT    GPIOB
+#define PIN_CS         5u
+#define PIN_DC_PORT    GPIOC
+#define PIN_DC         6u
+#define PIN_RES_PORT   GPIOA
+#define PIN_RES        9u
+#define PIN_BUSY_PORT  GPIOA
+#define PIN_BUSY       8u
+
+static inline void pin_set(GPIO_TypeDef *g, uint32_t n, bool high)
+{
+  g->BSRR = high ? (1u << n) : (1u << (n + 16u));
+}
 
 #define BUSY_TIMEOUT_MS  45000u   /* FULL refresh takes ~21 s at room temperature */
 
@@ -160,20 +166,20 @@ static bool dma_checked;
 
 static inline void cs(bool level)
 {
-  HAL_GPIO_WritePin(PIN_CS_PORT, PIN_CS, level ? HAL_GPIO_PIN_SET : HAL_GPIO_PIN_RESET);
+  pin_set(PIN_CS_PORT, PIN_CS, level);
 }
 
 static inline void dc(bool data)
 {
-  HAL_GPIO_WritePin(PIN_DC_PORT, PIN_DC, data ? HAL_GPIO_PIN_SET : HAL_GPIO_PIN_RESET);
+  pin_set(PIN_DC_PORT, PIN_DC, data);
 }
 
 bool epd_busy_pin(void)
 {
-  return HAL_GPIO_ReadPin(PIN_BUSY_PORT, PIN_BUSY) == HAL_GPIO_PIN_SET;
+  return (PIN_BUSY_PORT->IDR & (1u << PIN_BUSY)) != 0u;
 }
 
-/* Blocking transfers go through the kernel (kband.h), which adds its confirmation band to the panel. */
+/* Blocking transfers pass kband_tx() (kband.h), which adds the kernel's confirmation band to the panel. */
 static epd_status_t spi_tx(const uint8_t *data, uint32_t len)
 {
   while (len > 0u) {
@@ -400,7 +406,7 @@ static void start_reinit(void)
   partial_lut_loaded = false;
   cs(true);
   dc(true);
-  HAL_GPIO_WritePin(PIN_RES_PORT, PIN_RES, HAL_GPIO_PIN_RESET);
+  pin_set(PIN_RES_PORT, PIN_RES, false);
   set_state(ST_RESET_LOW);
 }
 
@@ -415,7 +421,7 @@ static void epd_poll(void)
       break;
     case ST_RESET_LOW:
       if (elapsed >= RESET_PULSE_MS) {
-        HAL_GPIO_WritePin(PIN_RES_PORT, PIN_RES, HAL_GPIO_PIN_SET);
+        pin_set(PIN_RES_PORT, PIN_RES, true);
         set_state(ST_RESET_HIGH);
       }
       break;

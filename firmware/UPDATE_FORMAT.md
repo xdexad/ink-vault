@@ -162,6 +162,45 @@ If the device runs its firmware, the update command first asks it for update mod
 shows **UPDATE FIRMWARE?** and waits for the owner to hold B4. Before sending, the computer checks the file's
 hashes and whether the bootloader trusts its key.
 
+## Bootloader self-update (`.ivbl`, firmware 1.5)
+
+The running firmware can replace the bootloader itself, so a device in the field gets a new bootloader without
+the ST-LINK (`app/bootupd.c`, a kernel object). Nothing here touches option bytes; on a device whose bootloader
+pages are write-protected (WRP group 0, `docs/HARDENING.md` §4) the update is refused.
+
+**File.** `firmware/tools/fw_sign.py sign-boot --boot inkvault_boot.elf --out DIR [--key KEY.pem]` writes
+`inkvault_boot.ivbl` (`build_flash.sh` makes it next to the `.ivfw`): the 2048-byte manifest of the `.ivfw`
+format with
+
+| Field | Value |
+|---|---|
+| `load_addr` | `0x0800 0000` |
+| `flags` | bit 1 = bootloader image (bit 0: development bootloader) |
+| `version` | the bootloader's own version (`BOOT_VERSION` in `boot.h`), `version_str` "boot N" |
+| `image_size` | 1024 … 16384 bytes, a multiple of 16 (pages 0 and 1: write-protection group 0) |
+
+followed by the image. The image must start with the bootloader's vector table and carry its information block
+(magic `VBOT` at offset `0x200`) with the same version as the manifest.
+
+**Steps** (link command BOOT_UPDATE, `firmware/LINK_PROTOCOL.md`; CLI
+`python3 -m inkvault_agent.link boot-update inkvault_boot.ivbl`):
+
+1. The computer opens a session and sends the file. The kernel programs it into the last three pages of the
+   application slot (`0x0807 A000` – `0x0807 FFFF`), which must lie after the installed firmware. The application
+   cannot change flash, so what the kernel checks is what it copies.
+2. The kernel checks the staged file against the **installed** bootloader:
+   - the key: a release bootloader trusts only the release key and refuses a development bootloader image;
+   - the signature, the image and page hashes, the vectors and the information block;
+   - the version: a release bootloader takes only a newer one.
+3. The device shows **NEW BOOTLOADER?** with the old and new version, the key and the first bytes of the image
+   hash; the kernel's band repeats the versions. Only after the B4 hold that the kernel itself saw does it check
+   again and copy the image to pages 0 and 1. It refuses while the supply monitor reports low voltage.
+4. The new bootloader runs from the next start. `dfu` on the console shows the installed version and anything
+   staged.
+
+The copy takes about 0.2 s. A power cut in that window leaves no bootloader: the device then needs the ST-LINK
+or ST's ROM bootloader (the vault in bank 2 is never touched). The release version floor (page 3) is kept.
+
 ## What it does and does not protect
 
 - **Protects:**

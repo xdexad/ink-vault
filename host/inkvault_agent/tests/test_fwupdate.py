@@ -113,6 +113,25 @@ class Manifest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def test_bootloader_file(self):
+        img = bytearray(b"\xa5" * 15190)                   # padded to 15200
+        img[fw_sign.BOOT_INFO_OFS:fw_sign.BOOT_INFO_OFS + 8] = (fw_sign.BOOT_INFO_MAGIC.to_bytes(4, "little") +
+                                                                 (4).to_bytes(4, "little"))
+        man, img = fw_sign.make_boot_manifest(bytes(img), fw_sign.dev_key(), 4, git="abc1234", flags=fw_sign.FLAG_DEV)
+        self.assertEqual(len(img), 15200)
+        blob = man + img
+        bad, m = fw_sign.check_file(blob, fw_sign.known_keys())
+        self.assertEqual(bad, [])
+        self.assertEqual((m["version_str"], m["load_addr"], m["flags"]), ("boot 4", fw_sign.BOOT_BASE,
+                                                                          fw_sign.FLAG_BOOT | fw_sign.FLAG_DEV))
+        with self.assertRaisesRegex(fwupdate.UpdateError, "boot-update"):
+            fwupdate.parse(blob)                            # never sent to the bootloader's update mode
+        with self.assertRaises(ValueError):
+            fw_sign.make_boot_manifest(b"\0" * (fw_sign.BOOT_IMAGE_MAX + 16), fw_sign.dev_key(), 4)
+        broken = bytearray(blob)
+        broken[fw_sign.MAN_SIZE + 100] ^= 1
+        self.assertTrue(fw_sign.check_file(bytes(broken), fw_sign.known_keys())[0])
+
     def test_file_checks(self):
         img = image()
         blob = fw_sign.make_manifest(img, fw_sign.dev_key(), "1.3.0", git="abc1234", flags=fw_sign.FLAG_DEV) + img

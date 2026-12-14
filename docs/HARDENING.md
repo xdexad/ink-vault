@@ -173,6 +173,12 @@ ST's ROM bootloader is no longer reachable from the firmware of a release build:
   cannot be swapped;
 - or builds with `INKVAULT_DFU_ENTRY=0` and is never updated in the field.
 
+**Bootloader update.** Since 1.5 the firmware can replace the bootloader itself (link command behind **NEW
+BOOTLOADER?**, a B4 hold seen by the kernel; [UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md)). The installed
+bootloader's trust rules apply to its successor: a release bootloader takes only a newer release bootloader
+signed with the release key. Once WRP protects group 0 the update is refused, as it should be: on a final device
+the bootloader is fixed for life, and its keys with it.
+
 The vault in bank 2 survives an application update, as it does today.
 
 ## 6. Tamper detection and an enclosure switch
@@ -255,17 +261,20 @@ partitioning RM0522 §3.2.2 describes:
 
 - **privileged (kernel):** the vault (`app/vault/`), the crypto driver (`app/crypto/`), flash access
   (`app/storage/`), backup, TOTP secrets, the link session and pairing keys, the smart-card key store and PIV
-  applet, the clock, tamper, fault, supply and power handling, the MPU, the sandbox, the display's DMA channel
-  and every interrupt handler;
+  applet, the clock, tamper, fault, supply and power handling, the MPU, the sandbox, the e-paper driver with its
+  SPI, DMA channel and control pins, the button and LED pins, and every interrupt handler;
 - **unprivileged (application):** the main loop with the USB stack (its interrupt is only acknowledged by the
-  kernel and handled in the loop), the link protocol, the console, the user interface and the display driver;
+  kernel and handled in the loop), the link protocol, the console, the user interface, which draws the frames, and
+  the refresh policy;
 - **inside the application, the sandbox:** the parsers of computer data (`app/sandbox.c`: every link frame,
   the field list of an entry change in `app/link/put_scan.c`, the BER-TLV data of the smart-card commands in
   `app/ccid/piv_scan.c`) run in a 4 KB arena that is the only RAM they can reach.
 
 The MPU (`app/mpu.c`, all 8 regions) gives unprivileged code the firmware image, the OTP area read-only, its
-own RAM and the display, console, USB and button peripherals; the kernel's RAM in SRAM1 and SRAM2, the vault
-flash, the crypto engines, the flash, DMA, RCC, PWR and TAMP registers stay privileged-only. The application
+own RAM and two peripheral windows: APB1 with TIM1 (the cycle counter and the console UART) and APB2 from
+0x40013400 (USB). SPI1 (0x40013000, the e-paper) and all GPIO ports are outside both windows; the kernel's RAM in
+SRAM1 and SRAM2, the vault flash, the crypto engines, the flash, DMA, RCC, PWR and TAMP registers stay
+privileged-only. The application reads the buttons and sets the two LEDs through kernel calls (`app/kio.h`). The application
 calls the kernel through the numbered list in `app/kapi.h`; the kernel checks every pointer argument with the
 TT instruction and the entry ids, and a failed check ends in the crash wipe. `firmware/tools/check_kapi.py`
 runs after every build and fails it if application code uses a kernel symbol outside that list.
@@ -291,27 +300,29 @@ refuse an application call without that grant:
 | `vault_save_settings2` | storing settings that protect less: a later auto-lock or none, the USB-loss lock off (the values shown) |
 
 `kc test` (development console) runs these calls from the application without a hold and checks that each is
-refused, and that the button pins cannot be reconfigured; `host/e2e/hw_checks.py kconfirm` runs it on the board,
+refused; `host/e2e/hw_checks.py kconfirm` runs it on the board,
 `firmware/tests/host/test_kconfirm.c` tests the logic on the PC. The development console's emulated buttons and
 a debugger (`firmware/tools/swd_buttons.py`) count as presses: both already control the device.
 
-**The kernel's own words on the panel** (`app/kband.c`, `app/kconfirm_text.c`). Every byte the application sends
-to the e-paper goes through the kernel: commands one at a time through a kernel call, the two RAM planes by DMA
-only while D/C selects data. Just before the panel's Master Activation command the kernel checks whether a
-confirmation is armed. If one is, it writes its own band into the top 34 rows of the panel RAM: white text on black,
+**The kernel's own words on the panel** (`app/kband.c`, `app/kconfirm_text.c`). The e-paper driver
+(`app/epd_ssd1680.c`) is part of the kernel: the application hands it two frame planes (checked to lie in
+application RAM), the refresh kind and one of the driver's two fixed partial waveforms, and nothing else; it can
+reach neither SPI1 nor the D/C, CS, RES and BUSY pins. Just before the panel's Master Activation command the kernel
+checks whether a confirmation is armed. If one is, it writes its own band into the top 34 rows of the panel RAM: white text on black,
 two lines it builds itself from the operation and the value it binds to (DELETE + the entry title read from the
 vault, SET CLOCK + the date and time, WEAKER SETTINGS + the auto-lock and USB-lock values, UPDATE FIRMWARE, ...).
 Every refresh while it stays armed carries the band; the next refresh after it ends takes it away again (in display
 mode 2 the band is written as the old image, so the changed pixels are driven back). The kernel counts a B4 hold
 only once the refresh that carried the band has finished (the panel's BUSY line low again), so the owner has seen
 the kernel's text before the hold starts. `hw_checks.py band` checks this on the board, including the settings
-confirmation; `test_kconfirm.c` the timing rule.
+confirmation; `test_kconfirm.c` the timing rule. The band is written after the application's planes, so even
+hostile application code cannot hide or change it while a confirmation is armed (it can draw a band-like picture
+when nothing is armed, which allows nothing). `hw_checks.py isolation` checks on the board that a write to SPI1 or
+to the D/C pin from the application ends in the fault trap, and that a refresh with a frame in kernel RAM is a
+rejected kernel call.
 
 What is left for a final device:
 
-- a hostile application, not only a buggy one, can still hide the band: it can load its own waveform table, or
-  flip D/C while a DMA plane is running. The band closes the confusing-screen case (one request shown, another
-  armed) for application bugs; against hostile code the display would have to be driven by the kernel alone;
 - while the vault is unlocked the application reads entries by design (it shows, types and sends them);
 - the application decides when to ask for USB firmware-update mode (section 5 removes that mode or signs it).
 

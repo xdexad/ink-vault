@@ -8,7 +8,9 @@
 
 #include "boot_image.h"
 
+#ifndef BOOT_VERSION          /* a test build may set another (cmake -DINKVAULT_BOOT_VERSION=n) */
 #define BOOT_VERSION  3u     /* 3: the update commands parsed without libc (1.5.0) */
+#endif
 
 /* boot_flash.c: bank 1 from the manifest page on; the bootloader's own pages and bank 2 are refused. */
 bool bf_erase(uint32_t addr);

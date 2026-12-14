@@ -17,6 +17,7 @@
 #include "autotype.h"
 #include "backup.h"
 #include "boot_dfu.h"
+#include "bootupd.h"
 #include "buttons.h"
 #include "console.h"
 #include "crypto.h"
@@ -439,13 +440,9 @@ void cmd_kc(int argc, char **argv)
   }
   kconfirm_cancel();
   unsigned refused = 0, total = 0;
-  /* 1. the application turns B4's input into a pull-down: the locked configuration stays */
-  uint32_t pupdr = GPIOA->PUPDR;
-  GPIOA->PUPDR = (pupdr & ~3u) | 2u;
-  bool kept = GPIOA->PUPDR == pupdr;
-  GPIOA->PUPDR = pupdr;
-  total++; refused += kept;
-  console_printf("kc test: PA0 pull-down from the application: %s\n", kept ? "refused (locked)" : "CHANGED");
+  /* 1. B4's pin: the application has no GPIO access at all (mpu.h; `mpu test gpio` shows the fault), and the
+   *    kernel locked the pin's configuration (kconfirm.c) */
+  console_puts("kc test: PA0 from the application: no GPIO access (MPU), configuration locked\n");
   /* 2. delete an entry without a hold (a new test entry, removed afterwards with the console's grant) */
   static char title[] = "kc test";
   entry_field_desc_t f = { FIELD_TITLE, (uint16_t)strlen(title), title };
@@ -556,6 +553,28 @@ void cmd_mpu(int argc, char **argv)
       console_printf("returned: %08lX, not blocked\n", (unsigned long)FLASH->SR);
       return;
     }
+    /* The display belongs to the kernel (epd_ssd1680.h): its SPI and every GPIO pin are out of reach. */
+    if (strcmp(argv[2], "spi") == 0) {
+      console_puts("writing the display SPI (expect MemManage) ...\n");
+      console_flush();
+      SPI1->CR1 = SPI1->CR1;
+      console_puts("returned: not blocked\n");
+      return;
+    }
+    if (strcmp(argv[2], "gpio") == 0) {
+      console_puts("setting the display's D/C pin (expect MemManage) ...\n");
+      console_flush();
+      GPIOC->BSRR = 1u << 6;
+      console_puts("returned: not blocked\n");
+      return;
+    }
+    if (strcmp(argv[2], "fbkernel") == 0) {
+      console_puts("display refresh from a frame in kernel RAM (expect a rejected call, vector 11) ...\n");
+      console_flush();
+      (void)epd_set_shown((const uint8_t *)mpu_kernel_ram_addr());
+      console_puts("returned: not blocked\n");
+      return;
+    }
     if (strcmp(argv[2], "badptr") == 0) {
       console_puts("kernel call with an output buffer in kernel RAM (expect a rejected call, vector 11) ...\n");
       console_flush();
@@ -570,7 +589,7 @@ void cmd_mpu(int argc, char **argv)
       console_puts("returned: not blocked\n");
       return;
     }
-    console_puts("usage: mpu [test ramexec|nullwrite|kernelram|secret|flashreg|badptr|badrange|"
+    console_puts("usage: mpu [test ramexec|nullwrite|kernelram|secret|flashreg|spi|gpio|fbkernel|badptr|badrange|"
                  "sandbox [secret|appram|periph|svc]]\n");
     return;
   }
@@ -601,6 +620,17 @@ void cmd_dfu(int argc, char **argv)
                    si.checked ? "signature checked by the bootloader at this start" : "NOT checked at this start");
   } else {
     console_puts("boot     no InkVault bootloader: started without signature check (debugger)\n");
+  }
+  /* bootloader self-update (link BOOT_UPDATE, bootupd.h): what is staged since this start */
+  bootupd_info_t bu;
+  bootupd_status_t br = bootupd_check(&bu);
+  if (br == BU_OK) {
+    console_printf("bootupd  staged: bootloader %lu (installed %lu), %lu bytes, %s key, image %02x%02x%02x%02x; "
+                   "install from the computer (boot-update), B4 hold\n", (unsigned long)bu.version,
+                   (unsigned long)bu.current, (unsigned long)bu.size, bu.key_index == 0u ? "release" : "development",
+                   bu.sha8[0], bu.sha8[1], bu.sha8[2], bu.sha8[3]);
+  } else {
+    console_printf("bootupd  %s\n", bootupd_status_name(br));   /* the flash registers are the kernel's */
   }
   console_printf("rom      BOOT_SEL %s, BOOT0 bit %u, RDP code 0x%02X, EMPTY %u -> ST ROM DFU %s\n",
                  b.boot_sel_pin ? "pin" : "option bit", b.boot0_bit, b.rdp_level, b.empty,

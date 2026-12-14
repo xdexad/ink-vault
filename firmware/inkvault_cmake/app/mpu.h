@@ -17,11 +17,14 @@
  *                                                  read/write for both, never executed
  *   5  kernel secrets      SRAM2 tail: vault key, decrypted records, link session
  *                          keys, smart-card key   read/write privileged, never executed
- *   6  APB1 + APB2 peripherals 0x40000000..0x4001FFFF (timers, USART2, SPI1, USB)
+ *   6  APB1 + TIM1         0x40000000..0x40012FFF (TIM2 cycle counter, USART2 console)
  *                                                  read/write for both, device memory
- *   7  GPIO A..H           0x42020000..0x42021FFF  read/write for both, device memory
- * Everything else (flash controller, RCC, PWR, TAMP / RTC, DMA, crypto engines,
- * the system control space) keeps the default map for privileged code only; an
+ *   7  APB2 after SPI1     0x40013400..0x4001FFFF (USB and its packet memory)
+ *                                                  read/write for both, device memory
+ * Everything else (SPI1 and the GPIO ports: the e-paper belongs to the kernel, epd_ssd1680.h, and
+ * the application reads the buttons and sets the LEDs through kio.h; flash controller, RCC, PWR,
+ * TAMP / RTC, DMA, crypto engines, the system control space) keeps the default map for privileged
+ * code only; an
  * unprivileged access is a MemManage or BusFault: the fault trap wipes SRAM and
  * resets (fault.h).
  *
@@ -38,6 +41,9 @@
 
 void mpu_init(void);
 bool mpu_enabled(void);
+/* Kernel only (bootloader self-update, bootupd.c): region 0 off, so privileged code may program bank 1
+ * (unprivileged code does not run meanwhile: it is inside a kernel call); off again with false. */
+void mpu_bank1_writable(bool on);
 /* Region 4 = the arena only, peripherals off (sandbox entry) / the normal map again. */
 void mpu_sandbox_enter(uintptr_t base, uint32_t size);
 void mpu_sandbox_exit(void);

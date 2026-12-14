@@ -25,7 +25,11 @@
  * or an error), sends the frame and waits for BUSY with a timeout.
  * The frame buffers passed in must stay unchanged while epd_is_busy().
  * Errors (BUSY timeout, SPI) are reported once by epd_take_error(); the next
- * refresh then re-initialises the controller automatically. */
+ * refresh then re-initialises the controller automatically.
+ *
+ * Kernel object: the application calls these functions through the kernel gate (kapi.h) and reaches
+ * neither SPI1 nor the control pins (mpu.h). The frame planes it passes are checked to lie in
+ * application memory; the kernel adds its band (kband.h) after them. */
 #ifndef EPD_SSD1680_H
 #define EPD_SSD1680_H
 

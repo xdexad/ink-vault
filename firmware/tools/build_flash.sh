@@ -11,8 +11,10 @@
 #                                   ROM DFU already: BOOT0, or `dfu rom` on a development build); dfu-util or
 #                                   STM32_Programmer_CLI
 # Every build also writes, next to inkvault.elf: inkvault_boot.elf (bootloader), inkvault.ivfw (signed update
-# file), inkvault_full.hex / _full.bin (bootloader + manifest + application). Signing: SIGN_KEY=<pem> (default:
-# the public development key, firmware/tools/fw_sign.py); BOOT_RELEASE=1 builds the release bootloader.
+# file), inkvault_full.hex / _full.bin (bootloader + manifest + application), inkvault_boot.ivbl (the bootloader
+# alone, signed, for the firmware's bootloader self-update). Signing: SIGN_KEY=<pem> (default:
+# the public development key, firmware/tools/fw_sign.py); BOOT_RELEASE=1 builds the release bootloader;
+# BOOT_VERSION=n (tests only) gives the bootloader another version number.
 #   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
 #   SECURE=OFF tools/build_flash.sh ... without the encrypted link (default ON)
 #   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
@@ -62,7 +64,7 @@ else
 IMG="$BUILD/inkvault_full.hex"
 IVFW="$BUILD/inkvault.ivfw"
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
-  -DINKVAULT_BOOT_RELEASE="$([ "${BOOT_RELEASE:-0}" = 1 ] && echo ON || echo OFF)" \
+  -DINKVAULT_BOOT_RELEASE="$([ "${BOOT_RELEASE:-0}" = 1 ] && echo ON || echo OFF)" -DINKVAULT_BOOT_VERSION="${BOOT_VERSION:-}" \
   -DINKVAULT_SECURE_LINK="${SECURE:-ON}" -DINKVAULT_FLOW_GRANT="${FLOW:-OFF}" -DINKVAULT_NEW_PASSWORD="${NEWPW:-OFF}" -DINKVAULT_CCID="${CCID:-OFF}" -DINKVAULT_FIDO="${FIDO:-OFF}" -DINKVAULT_GAMES="${GAMES:-OFF}" >/dev/null
 ninja -C "$BUILD"
 arm-none-eabi-size "$BUILD/inkvault.elf" "$BUILD/inkvault_boot.elf"
@@ -71,6 +73,8 @@ python3 "$(dirname "$0")/check_kapi.py" "$BUILD"
 # Signed update file and the full image (bootloader + manifest + application).
 python3 "$HERE/fw_sign.py" sign --app "$BUILD/inkvault.elf" --boot "$BUILD/inkvault_boot.elf" --out "$BUILD" \
   ${SIGN_KEY:+--key "$SIGN_KEY"} $([ "$DEMO_OPT" = OFF ] && echo --dev-image)
+# The bootloader alone, signed for the firmware's self-update (inkvault_boot.ivbl, app/bootupd.h).
+python3 "$HERE/fw_sign.py" sign-boot --boot "$BUILD/inkvault_boot.elf" --out "$BUILD" ${SIGN_KEY:+--key "$SIGN_KEY"}
 fi
 
 MODE="${1:-}"

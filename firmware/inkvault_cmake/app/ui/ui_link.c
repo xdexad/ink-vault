@@ -17,6 +17,7 @@
 #include "backup.h"
 #include "crypto.h"
 #include "fill_policy.h"
+#include "kconfirm.h"
 #include "link_fill.h"
 #include "main.h"
 #include "ui.h"
@@ -86,6 +87,7 @@ static struct {
   uint32_t t0;              /* request shown / done shown */
   uint8_t seg_drawn;        /* countdown segment last drawn */
   bool holding;             /* B4 is held */
+  bool unseen;              /* the last hold ended before the kernel counted it (its band was not up yet) */
   bool armed;               /* B4 went down while THIS screen was up (a hold may approve it) */
   uint32_t arm_after;       /* B4 DOWN before this tick does not arm (screen took over from the game) */
 } l;
@@ -132,6 +134,7 @@ static bool show(link_mode_t m)
   l.mode = m;
   l.stop = false;
   l.holding = false;
+  l.unseen = false;
   l.armed = false;          /* a hold that began before this request cannot approve it */
   /* A player hammering B4 must read the request first: 1 s before a press counts */
   l.arm_after = (ui_current() == UI_GAME || l.back == UI_GAME) ? HAL_GetTick() + 1000u : HAL_GetTick();
@@ -459,7 +462,7 @@ static void countdown(const char *what)
     ui_progress(UI_MARGIN, y, UI_W - 2 * UI_MARGIN, 8, 10, 6);
     return;
   }
-  snprintf(s, sizeof(s), "hold B4: %s", what);
+  snprintf(s, sizeof(s), l.unseen ? "hold B4 again: %s" : "hold B4: %s", what);
   ui_text(UI_MARGIN, y - 12, s, UF_12, GFX_BLACK);
   snprintf(s, sizeof(s), "%lus", (unsigned long)left);
   ui_text_right(UI_W - UI_MARGIN, y - 12, s, UF_12, GFX_BLACK);
@@ -924,6 +927,13 @@ void ui_link_event(const button_evt_t *e)
     ui_go(l.back, false);
     l.active = false;
   } else if (e->type == BTN_EVT_LONG && e->button == 4) {
+    uint32_t ks = kconfirm_status();
+    if ((ks & 1u) != 0u && (ks & 2u) == 0u) {            /* the kernel did not count this hold yet: one more */
+      l.unseen = true;
+      l.holding = false;
+      ui_redraw();
+      return;
+    }
     l.answer = 1;            /* the link executes it and calls ui_link_done() / ui_link_fill() */
   }
 }

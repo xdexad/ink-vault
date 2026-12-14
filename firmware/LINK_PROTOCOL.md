@@ -1,14 +1,15 @@
-# InkVault companion link protocol — version 7
+# InkVault companion link protocol — version 8
 
 Binary request/response protocol between the host tool (companion app) and the device.
 Firmware: `firmware/inkvault_cmake/app/link/`. Reference host client: `firmware/tools/inkvault_link.py`.
-Status: **v7**. v1 had the device commands only; v2 adds
+Status: **v8**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
 link, the audit log, payment cards and the host status line; v5 adds paired computers (PAIR_RESUME: a paired
 computer reopens the encrypted link after an unlock without a new code); v6 adds APPEND (long notes); v7 adds
-DEVICE_PROOF (the device proves which chip it is, also while locked). Each version is a superset of the previous one;
+DEVICE_PROOF (the device proves which chip it is, also while locked); v8 adds BOOT_UPDATE (the firmware replaces
+the bootloader). Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -101,6 +102,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x31 | SECURE | `counter u32`, ciphertext, tag 16 B | the same, device → host (v4, option SECURE) |
 | 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
 | 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B; works locked and plain (v7, see "Device proof") |
+| 0x35 | BOOT_UPDATE | `sub u8` + data, see "Bootloader self-update" | `status u8` (+ check data); install: 7 → POLL → `status u8` (v8; needs a session) |
 
 `GET_INFO.flags`: bit 0 RTC set, bit 1 vault present, bit 2 unlocked, bit 3 USB drive medium
 present, bit 4 USB drive writable, bit 5 companion session open (v2), bit 6 a fill is active,
@@ -537,6 +539,26 @@ Commit-then-reveal, so an active man in the middle cannot grind keys until the 6
     the vault (gate state `not_genuine`) with a warning not to type the PIN when the answer is `different`.
 13. The proof key is public; it identifies the chip to anyone who asks over USB, like the UID in GET_INFO
     and the fingerprint on the lock screen.
+
+## Bootloader self-update (v8, firmware 1.5)
+
+**BOOT_UPDATE (0x35)** replaces the bootloader with a signed `.ivbl` file (format and checks:
+`firmware/UPDATE_FORMAT.md` "Bootloader self-update"). Vault command: needs the vault unlocked and a session.
+The first payload byte is the sub-command:
+
+| sub | Payload after it | Answer |
+|---|---|---|
+| 0 begin | — | `status u8`: the staging area is erased |
+| 1 write | `offset u32` + file bytes (a multiple of 16, in order, each byte once) | `status u8` |
+| 2 check | — | `status u8`, `version u32`, `installed u32`, `size u32`, `key u8` (0 release, 1 development), `dev u8` (a development bootloader), first 8 bytes of the image SHA-256 |
+| 3 install | — | 7: **NEW BOOTLOADER?** on the device, hold B4 → POLL → `status u8` (0 installed) |
+
+`status`: 0 ok, 1 nothing staged, 2 bad offset, 3 flash error, 4 the firmware reaches into the staging area,
+5 not a bootloader file, 6 key not trusted by the installed bootloader, 7 bad signature, 8 hash differs, 9 not a
+bootloader image, 10 not newer (release bootloader), 11 development bootloader for a release bootloader, 12 not
+confirmed, 13 supply low, 14 bootloader pages write-protected. The kernel binds the owner's hold to the staged
+image (first bytes of its hash), so the file cannot be swapped after the question. Host:
+`Device.boot_update(blob)`, CLI `python3 -m inkvault_agent.link boot-update FILE.ivbl`; HIL check `bootupd`.
 
 ## Capabilities in GET_INFO (v4, build options)
 

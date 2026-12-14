@@ -11,6 +11,13 @@
   The desktop app shows "device proof checked" or blocks the device with **Device check failed**; CLI
   `python3 -m inkvault_agent.link verify`; console `fp proof [challenge]`. A pairing made with earlier firmware
   learns the key at its next resume. HIL check `proof`; `secure` checks it while locked.
+- **Bootloader self-update** (link protocol v8, `firmware/UPDATE_FORMAT.md` "Bootloader self-update"). The
+  firmware replaces the bootloader with a signed `.ivbl` file (`build_flash.sh` makes `inkvault_boot.ivbl`,
+  `fw_sign.py sign-boot`): the kernel stages it in flash, checks it against the installed bootloader's keys and
+  version rule, and copies it to pages 0 and 1 after a B4 hold it saw itself (**NEW BOOTLOADER?**). No ST-LINK
+  needed; refused once the bootloader pages are write-protected. CLI
+  `python3 -m inkvault_agent.link boot-update FILE.ivbl`; console `dfu` shows what is staged; HIL check
+  `bootupd` (installs a test bootloader 9 and the normal one again).
 - **FIDO2 security key and passkeys** (build option `FIDO=ON`, `docs/SECURITY.md` §6.9, `docs/USER_GUIDE.md`
   §10c). A USB HID interface (CTAPHID) with a CTAP 2.0 authenticator in the kernel: makeCredential,
   getAssertion, getNextAssertion, selection; ES256 on the PKA; packed self attestation. User verification is
@@ -23,6 +30,15 @@
 
 ### Changed
 
+- **The e-paper driver is part of the kernel.** The application hands it the two frame planes, the refresh kind
+  and one of its fixed waveforms through kernel calls (`app/epd_ssd1680.h`); SPI1 and every GPIO port are out of
+  the application's reach (MPU regions 6 and 7 now cover APB1 + TIM1 and APB2 after SPI1, USB included). The
+  kernel's confirmation band is written after the application's frame, so a hostile application can no longer
+  hide it. Buttons and LEDs go through two kernel calls (`app/kio.h`). Console `mpu test spi|gpio|fbkernel`;
+  HIL check `isolation`.
+- A request on the device screen that the kernel also confirms takes the B4 hold only once the kernel has
+  counted it (its band was up); a hold that came too early asks for one more ("hold B4 again"), instead of
+  being refused by the kernel afterwards.
 - ECDSA P-256 signing and verification moved into the kernel's `crypto/ecc_p256.c` (shared by the smart card
   and the device proof).
 - **Bootloader 3**: the update commands are parsed without the C library (no `strcmp` / `strtoul`): 1.2 KB

@@ -25,6 +25,7 @@
 
 #include "backup.h"
 #include "crypto.h"
+#include "bootupd.h"
 #include "fill_policy.h"
 #include "entries.h"
 #include "main.h"
@@ -58,7 +59,7 @@
 #define LIST_TITLE_MAX      48u
 
 typedef enum { OP_NONE = 0, OP_SESSION, OP_PUT, OP_DELETE, OP_TIME, OP_BACKUP, OP_RESTORE, OP_DFU, OP_PAIR, OP_SETTING,
-               OP_IMPORT } op_t;
+               OP_IMPORT, OP_BOOT } op_t;
 typedef enum { RS_CONFIRM = 0, RS_WORDS, RS_KDF } restore_phase_t;
 typedef enum { ST_IDLE = 0, ST_WAITING, ST_DONE } op_state_t;
 
@@ -92,6 +93,7 @@ static struct {
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
 
 static bool rng(void *buf, size_t len) { return crypto_random(buf, len); }
 
@@ -173,6 +175,7 @@ static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, 
     case OP_RESTORE: kconfirm_arm(KC_OP_RESTORE, 0u); break;
     case OP_DFU:     kconfirm_arm(KC_OP_DFU, 0u); break;
     case OP_SETTING: kconfirm_arm(KC_OP_SETTINGS, setting_arg(p, len)); break;
+    case OP_BOOT:    kconfirm_arm(KC_OP_BOOTUPD, bootupd_arg()); break;
     default:         break;
   }
   s.op = op;
@@ -501,6 +504,68 @@ static uint8_t cmd_append(const uint8_t *p, uint16_t len)
   if (st != LINK_OK) s.fresh = 0u;
   if (s.imp.on) s.imp.last_ms = HAL_GetTick();      /* an import with long notes is still busy */
   return st;
+}
+
+/* BOOT_UPDATE (v8): sub-command u8, then
+ *   0 begin                      erase the staging area
+ *   1 write  off u32, bytes      program the .ivbl file (16-byte multiples, in order)
+ *   2 check                      -> status u8, version u32, installed u32, size u32, key u8, dev u8, sha8
+ *   3 install                    "NEW BOOTLOADER?" on the device; POLL -> status u8
+ * Answers of 0..2 carry the bootupd_status_t (0 = ok) as their first byte. */
+static uint8_t cmd_boot_update(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
+{
+  if (len < 1u) return LINK_ERR_LENGTH;
+  if (s.state == ST_WAITING) return LINK_ERR_BUSY;
+  bootupd_status_t r;
+  bootupd_info_t info;
+  memset(&info, 0, sizeof(info));
+  switch (p[0]) {
+    case 0:
+      if (len != 1u) return LINK_ERR_LENGTH;
+      r = bootupd_begin();
+      break;
+    case 1:
+      if (len < 6u) return LINK_ERR_LENGTH;
+      r = bootupd_write((uint32_t)p[1] | (uint32_t)p[2] << 8 | (uint32_t)p[3] << 16 | (uint32_t)p[4] << 24, p + 5,
+                        (uint32_t)(len - 5u));
+      break;
+    case 2:
+      if (len != 1u) return LINK_ERR_LENGTH;
+      r = bootupd_check(&info);
+      out[0] = (uint8_t)r;
+      put32(out + 1, info.version);
+      put32(out + 5, info.current);
+      put32(out + 9, info.size);
+      out[13] = info.key_index;
+      out[14] = info.dev_boot ? 1u : 0u;
+      memcpy(out + 15, info.sha8, 8u);
+      *olen = 23u;
+      return LINK_OK;
+    case 3: {
+      if (len != 1u) return LINK_ERR_LENGTH;
+      r = bootupd_check(&info);
+      if (r != BU_OK) break;
+      static char l1[24], l2[24];
+      snprintf(l1, sizeof(l1), "bootloader v%lu -> v%lu", (unsigned long)info.current, (unsigned long)info.version);
+      snprintf(l2, sizeof(l2), "%s key, %02x%02x%02x%02x", info.key_index == 0u ? "release" : "dev", info.sha8[0],
+               info.sha8[1], info.sha8[2], info.sha8[3]);
+      const char *const lines[5] = { l1, l2, "keep the power on", "(about 0.2 s).", "not you? DENY." };
+      return start(OP_BOOT, NULL, 0, "NEW BOOTLOADER?", lines);
+    }
+    default:
+      return LINK_ERR_VALUE;
+  }
+  out[0] = (uint8_t)r;
+  *olen = 1u;
+  return LINK_OK;
+}
+
+static void exec_boot(void)
+{
+  bootupd_status_t r = bootupd_install();
+  uint8_t code = (uint8_t)r;
+  finish_data(LINK_OK, &code, 1u);
+  ui_link_done(r == BU_OK ? "bootloader" : "not installed", r == BU_OK ? "installed" : bootupd_status_name(r), false);
 }
 
 static uint8_t cmd_delete(const uint8_t *p, uint16_t len)
@@ -1047,6 +1112,7 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
     case LINK_CMD_IMPORT: return cmd_import(p, len);
     case LINK_CMD_APPEND: return cmd_append(p, len);
     case LINK_CMD_DELETE: return cmd_delete(p, len);
+    case LINK_CMD_BOOT_UPDATE: return cmd_boot_update(p, len, out, olen);
     case LINK_CMD_BACKUP: return cmd_backup(len);
     case LINK_CMD_BACKUP_READ: return cmd_backup_read(p, len, out, olen);
     case LINK_CMD_RESTORE: return cmd_restore(p, len);
@@ -1119,6 +1185,9 @@ void link_vault_poll(void)
       break;
     case OP_SETTING:
       exec_setting();
+      break;
+    case OP_BOOT:
+      exec_boot();
       break;
     case OP_IMPORT:
       s.imp.on = true;

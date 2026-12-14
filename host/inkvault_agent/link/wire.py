@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 7
+PROTO = 8
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -114,6 +114,12 @@ def decode_settings(d):
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24
 CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32, 0x33
 CMD_DEVICE_PROOF = 0x34          # v7: challenge (32) -> proof key (65) + r (32) + s (32); works locked
+CMD_BOOT_UPDATE = 0x35           # v8: bootloader self-update: sub 0 begin, 1 write (off u32, bytes), 2 check, 3 install
+BOOT_UPDATE_STATUS = ("ok", "nothing staged", "bad offset", "flash error", "firmware too large to stage",
+                      "not a bootloader file", "signed with a key the installed bootloader does not trust",
+                      "bad signature", "hash differs", "not a bootloader image",
+                      "not newer than the installed bootloader", "development bootloader for a release device",
+                      "not confirmed on the device", "supply voltage low", "bootloader pages write-protected")
 PROOF_DOMAIN = b"InkVault device proof v1"
 
 

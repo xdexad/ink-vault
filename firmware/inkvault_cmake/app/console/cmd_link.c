@@ -26,7 +26,6 @@
 #include "main.h"
 #include "mx_icache.h"
 #include "nvm.h"
-#include "ramdisk.h"
 #include "rtc_clock.h"
 #include "base32.h"
 #include "entries.h"

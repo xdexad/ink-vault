@@ -40,6 +40,8 @@ def parse(blob):
          "version_str": blob[32:48].rstrip(b"\0").decode("ascii", "replace"),
          "key_id": blob[48:56].hex(), "git": blob[56:64].rstrip(b"\0").decode("ascii", "replace"),
          "dev": bool(f[7] & 1)}
+    if f[7] & 2:
+        raise UpdateError("a bootloader file (.ivbl): install it with boot-update, not update")
     image = blob[MAN_SIZE:]
     if m["image_size"] != len(image) or len(image) > APP_MAX:
         raise UpdateError("damaged file: image of %d bytes, manifest says %d" % (len(image), m["image_size"]))

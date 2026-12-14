@@ -42,6 +42,10 @@ MAN_FORMAT = 1
 MAN_SIZE = 2048
 MAN_SIGNED = 1984
 FLAG_DEV = 1
+FLAG_BOOT = 2                      # a bootloader image (.ivbl, self-update by the firmware: app/bootupd.h)
+BOOT_IMAGE_MAX = 0x4000            # pages 0 and 1 (write-protection group 0)
+BOOT_INFO_OFS = 0x200
+BOOT_INFO_MAGIC = 0x544F4256
 DEV_SEED = b"InkVault development signing key - public, anyone can sign with it"
 
 # -- P-256 --------------------------------------------------------------------------------------
@@ -264,6 +268,23 @@ def make_manifest(image, d, version, git="", flags=0, build_time=None):
     return body + r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
+def make_boot_manifest(image, d, version, git="", flags=0, build_time=None):
+    """Manifest of a bootloader image (.ivbl): load address 0x08000000, FLAG_BOOT, version = BOOT_VERSION."""
+    if len(image) % 16:
+        image += b"\xff" * (16 - len(image) % 16)
+    if not 1024 <= len(image) <= BOOT_IMAGE_MAX:
+        raise ValueError("bootloader image of %d bytes: 1024 .. %d" % (len(image), BOOT_IMAGE_MAX))
+    pt = pub_of(d)
+    pages = [hashlib.sha256(image[i:i + PAGE]).digest() for i in range(0, len(image), PAGE)]
+    head = struct.pack("<IHHIIIIII", MAN_MAGIC, MAN_FORMAT, MAN_SIZE, version, BOOT_BASE, len(image), PAGE,
+                       flags | FLAG_BOOT, int(time.time()) if build_time is None else build_time)
+    head += ("boot %d" % version).encode()[:16].ljust(16, b"\0") + key_id(pt) + git.encode()[:8].ljust(8, b"\0")
+    head += hashlib.sha256(image).digest()
+    body = head + b"".join(pages).ljust(PAGES_MAX * 32, b"\0")
+    r, s = sign(d, hashlib.sha256(body).digest())
+    return body + r.to_bytes(32, "big") + s.to_bytes(32, "big"), image
+
+
 def parse_manifest(man):
     if len(man) < MAN_SIZE:
         raise ValueError("short manifest")
@@ -288,9 +309,10 @@ def check_file(blob, keys):
     if m["magic"] != MAN_MAGIC or m["format"] != MAN_FORMAT or m["size"] != MAN_SIZE:
         bad.append("not an InkVault firmware file")
         return bad, m
-    if m["load_addr"] != APP_ADDR or m["page_size"] != PAGE:
+    boot = bool(m["flags"] & FLAG_BOOT)
+    if m["load_addr"] != (BOOT_BASE if boot else APP_ADDR) or m["page_size"] != PAGE:
         bad.append("made for another flash layout")
-    if m["image_size"] != len(image) or len(image) > APP_MAX:
+    if m["image_size"] != len(image) or len(image) > (BOOT_IMAGE_MAX if boot else APP_MAX):
         bad.append("image size %d, file holds %d" % (m["image_size"], len(image)))
     name = next((n for n, pt in keys.items() if key_id(pt) == m["key_id"]), None)
     if name is None:
@@ -365,11 +387,35 @@ def cmd_sign(a):
         " (development key)" if not a.key else "") + (", development image" if a.dev_image else ""))
 
 
+def cmd_sign_boot(a):
+    lo, image = elf_image(a.boot)
+    if lo != BOOT_BASE:
+        raise SystemExit("fw_sign: %s starts at 0x%08X, not at 0x%08X" % (a.boot, lo, BOOT_BASE))
+    magic, version, bflags = struct.unpack_from("<III", image, BOOT_INFO_OFS)
+    if magic != BOOT_INFO_MAGIC:
+        raise SystemExit("fw_sign: %s has no bootloader information block" % a.boot)
+    if a.key:
+        kind, d = load_key(a.key)
+        if kind != "priv":
+            raise SystemExit("fw_sign: %s holds no private key" % a.key)
+    else:
+        d = dev_key()
+    man, image = make_boot_manifest(image, d, version, git=a.git or git_rev(os.path.dirname(os.path.abspath(__file__))),
+                                    flags=FLAG_DEV if bflags & 1 else 0)
+    os.makedirs(a.out, exist_ok=True)
+    path = os.path.join(a.out, (a.name or "inkvault_boot") + ".ivbl")
+    with open(path, "wb") as f:
+        f.write(man + image)
+    print("signed bootloader %d (%s): %d bytes, key %s%s" % (version, "development" if bflags & 1 else "release",
+                                                              len(image), key_id(pub_of(d)).hex(),
+                                                              " (development key)" if not a.key else ""))
+
+
 def cmd_check(a):
     blob = open(a.file, "rb").read()
     bad, m = check_file(blob, known_keys(a.key or []))
-    print("InkVault firmware %s (git %s), %d bytes, signed %s with %s key %s%s" % (
-        m.get("version_str"), m.get("git") or "-", m.get("image_size", 0),
+    print("InkVault %s %s (git %s), %d bytes, signed %s with %s key %s%s" % (
+        "bootloader" if m.get("flags", 0) & FLAG_BOOT else "firmware", m.get("version_str"), m.get("git") or "-", m.get("image_size", 0),
         time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(m.get("build_time", 0))),
         m.get("key_name") or "an unknown", m["key_id"].hex(), ", development image" if m.get("flags", 0) & FLAG_DEV else ""))
     for b in bad:
@@ -437,12 +483,18 @@ def main(argv=None):
     g.add_argument("file")
     p = sub.add_parser("pubkey")
     p.add_argument("file", nargs="?")
+    b = sub.add_parser("sign-boot", help="bootloader image -> .ivbl (self-update by the firmware)")
+    b.add_argument("--boot", required=True)
+    b.add_argument("--out", required=True)
+    b.add_argument("--key")
+    b.add_argument("--git")
+    b.add_argument("--name")
     k = sub.add_parser("keys-header")
     k.add_argument("out")
     k.add_argument("--release", required=True)
     a = ap.parse_args(argv)
     return {"sign": cmd_sign, "check": cmd_check, "genkey": cmd_genkey, "pubkey": cmd_pubkey,
-            "keys-header": cmd_keys_header}[a.cmd](a) or 0
+            "keys-header": cmd_keys_header, "sign-boot": cmd_sign_boot}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

@@ -5,19 +5,12 @@
 #include <string.h>
 
 #include "main.h"
+#include "kio.h"
 
 #define FLASH_ON_MS   60u
 #define FLASH_OFF_MS  120u
 
-typedef struct {
-  hal_gpio_t port;
-  uint32_t pin;
-} led_pin_t;
-
-static const led_pin_t led_pins[LED_COUNT] = {
-  { HAL_GPIOG, HAL_GPIO_PIN_1 },   /* LD2 red */
-  { HAL_GPIOG, HAL_GPIO_PIN_2 },   /* LD3 blue */
-};
+/* LD2 red PG1, LD3 blue PG2 (active low), written by the kernel (kio.h). */
 
 /* Pattern = up to 4 segments, alternating on/off, starting with on. */
 typedef struct {
@@ -45,7 +38,7 @@ static struct {
 static void write_led(led_id_t id, bool on)
 {
   leds[id].on = on;
-  HAL_GPIO_WritePin(led_pins[id].port, led_pins[id].pin, on ? HAL_GPIO_PIN_RESET : HAL_GPIO_PIN_SET);
+  kio_led((uint32_t)id, on);                           /* GPIO belongs to the kernel (kio.h) */
 }
 
 void leds_init(void)

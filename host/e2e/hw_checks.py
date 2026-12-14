@@ -162,6 +162,12 @@ def remote_py(body, uart, approve=True, timeout=120, desk=False):
         ln = ln.rstrip("\n")
         if ln.startswith("@@PENDING"):
             time.sleep(1.5)
+            if approve:                  # a kernel-checked request: hold only once the kernel's band is up
+                for _ in range(20):
+                    k = uart.cmd("kc", 0.4)
+                    if "not armed" in k or "band shown" in k:
+                        break
+                    time.sleep(0.3)
             uart.cmd("long 4" if approve else "press 1", 1.6)
             presses += 1
         else:
@@ -1456,6 +1462,129 @@ def check_notes(uart):
     return 1 if bad else 0
 
 
+def check_isolation(uart):
+    """The display belongs to the kernel (app/epd_ssd1680.h, app/mpu.h): from the unprivileged main loop a write
+    to the display SPI and a write to its D/C pin end in the fault trap (MemManage at the register), and a
+    refresh call with a frame in kernel RAM is a rejected kernel call. Each test resets the device (the vault
+    locks); the recorded fault is read back after the restart. The screen and the buttons keep working
+    through the kernel (`btn`, the band check)."""
+    bad = []
+    want = {"spi": ("MemManage", "addr 0x40013000"), "gpio": ("MemManage", "addr 0x42020818"),
+            "fbkernel": ("rejected kernel call", "")}
+    for t, (kind, addr) in want.items():
+        uart.cmd("mpu test %s" % t, 1.0)
+        time.sleep(5.0)
+        rec = ""
+        for _ in range(10):
+            out = uart.cmd("fault", 0.8)
+            rec = " ".join(ln.strip() for ln in out.splitlines() if "last reset" in ln or "CFSR" in ln)
+            if rec:
+                break
+            time.sleep(1.0)
+        ok = kind in rec and addr in rec
+        print("%-9s %s  %s" % (t, "ok  " if ok else "FAIL", rec[:110]))
+        if not ok:
+            bad.append("%s: %s" % (t, rec[:110] or "no fault record"))
+    uart.cmd("fault clear", 0.8)
+    ensure_unlocked(uart)
+    out = uart.cmd("btn", 0.8)
+    if "BTN4" not in out:
+        bad.append("buttons after the tests: %s" % out.strip()[-80:])
+    for x in bad:
+        print("FAIL", x)
+    print("display isolation:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+BOOTUPD_BODY = r"""
+from inkvault_agent.link import LinkError
+blob = open(FILE, "rb").read()
+def attempt(b):
+    try:
+        r = dev.boot_update(b)
+        return "installed %d" % r["version"]
+    except LinkError as e:
+        return str(e).replace("bootloader update: ", "")
+res = {}
+if MODE == "negative":
+    t = bytearray(blob); t[2048 + 3000] ^= 0x01; res["image"] = attempt(bytes(t))
+    t = bytearray(blob); t[40] ^= 0x01; res["manifest"] = attempt(bytes(t))
+    res["firmware"] = attempt(open(IVFW, "rb").read()[:6144])
+else:
+    res["install"] = attempt(blob)
+print("@@RESULT " + json.dumps(res))
+"""
+
+
+def _bootloader_build(version, build):
+    """Build (or reuse) a development build whose bootloader carries `version`; returns its .ivbl path."""
+    env = dict(os.environ, BUILD_DIR=build, **({"BOOT_VERSION": str(version)} if version else {}))
+    p = subprocess.run([os.path.join(ROOT, "firmware", "tools", "build_flash.sh")], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=900)
+    if p.returncode != 0:
+        sys.exit("bootloader build failed:\n" + (p.stdout + p.stderr)[-800:])
+    return os.path.join(build, "inkvault_boot.ivbl"), os.path.join(build, "inkvault.ivfw")
+
+
+def _boot_version(uart):
+    import re
+    out = uart.cmd("dfu", 1.0)
+    m = re.search(r"InkVault bootloader (\d+)", out)
+    return (int(m.group(1)) if m else None), ("signature checked by the bootloader" in out)
+
+
+def check_bootupd(uart):
+    """Bootloader self-update (app/bootupd.h, link v8 BOOT_UPDATE): a signed .ivbl with a damaged image, a
+    damaged manifest and a firmware file are refused before anything is written; B1 refuses a good one;
+    a development bootloader with version 9 is installed after a B4 hold and starts the firmware (checked
+    signature) after a reset; then the normal bootloader is installed back the same way. Needs the dev
+    bootloader on the board (it trusts the development key). Builds the two bootloaders itself."""
+    if board.LOCAL:
+        new, ivfw = _bootloader_build(9, "/tmp/ivbootupd_v9")
+        back, _ = _bootloader_build(None, "/tmp/ivbootupd_v3")
+    else:
+        sys.exit("bootupd runs on the computer with the board (PI_HOST=local)")
+    bad = []
+    ensure_unlocked(uart)
+    v0, ok0 = _boot_version(uart)
+    print("installed      bootloader %s (signature checked: %s)" % (v0, ok0))
+
+    def run(path, mode, approve=True):
+        body = "FILE = %r\nIVFW = %r\nMODE = %r\n" % (path, ivfw, mode) + BOOTUPD_BODY
+        res, presses, lines = remote_py(body, uart, approve=approve, timeout=240)
+        if res is None:
+            print("\n".join(lines[-8:]))
+        return res or {}, presses
+
+    r, presses = run(new, "negative")
+    print("refused        %s (prompts %d)" % (json.dumps(r), presses))
+    if (r.get("image") != "hash differs" or r.get("manifest") != "bad signature" or
+            not str(r.get("firmware", "")).startswith("not a bootloader") or presses > 1):   # 1: ALLOW HOST?
+        bad.append("damaged files: %s, prompts %d" % (r, presses))
+    r, presses = run(new, "install", approve=False)
+    print("B1             %s (prompts %d)" % (json.dumps(r), presses))
+    if "install" not in r or r["install"].startswith("installed") or presses != 1:
+        bad.append("refused with B1: %s" % r)
+    for path, want in ((new, 9), (back, 3)):
+        ensure_unlocked(uart)
+        r, presses = run(path, "install")
+        print("install v%d     %s (prompts %d)" % (want, json.dumps(r), presses))
+        if r.get("install") != "installed %d" % want or presses not in (1, 2):           # (+ ALLOW HOST?)
+            bad.append("install %d: %s" % (want, r))
+            break
+        uart.cmd("reset", 1.0)
+        time.sleep(4.0)
+        v, ok = _boot_version(uart)
+        print("after reset    bootloader %s, firmware signature checked: %s" % (v, ok))
+        if v != want or not ok:
+            bad.append("after reset: bootloader %s, checked %s" % (v, ok))
+            break
+    for x in bad:
+        print("FAIL", x)
+    print("bootloader self-update:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_kconfirm(uart):
     """Approvals seen by the kernel: the button pins' configuration is locked, and the application alone
     (the console runs in it) can neither delete nor change an entry, move the clock by a day nor enter the
@@ -2307,7 +2436,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

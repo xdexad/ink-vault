@@ -10,6 +10,7 @@
     python3 -m inkvault_agent.link export BACKUP.ivb --format browser|bitwarden|keepassxc|txt|json -o OUT
     python3 -m inkvault_agent.link export-ssh BACKUP.ivb -o DIR
     python3 -m inkvault_agent.link update FIRMWARE.ivfw
+    python3 -m inkvault_agent.link boot-update BOOTLOADER.ivbl
 
 `import-csv` adds the logins of a browser or password manager CSV export (Chrome, Edge, Firefox, Safari,
 Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one confirmation on the device per 250 entries; entries whose title is already
@@ -24,6 +25,10 @@ secrets (mode 0600): delete them when done. `--words-stdin` reads the words from
 `update` installs a signed firmware file: the running firmware is asked for update mode (hold B4 on the
 device), then the device's bootloader checks the signature and takes the file over USB; the vault stays.
 A device that does not start any more: hold B1 and B4 while plugging it in (update mode without firmware).
+
+`boot-update` replaces the bootloader itself (firmware 1.5 and later): the signed .ivbl file goes to the device,
+which checks it against the keys of its installed bootloader and asks "NEW BOOTLOADER?" (hold B4). Keep the
+device powered: the copy takes about 0.2 s, and a power cut in that time leaves no bootloader (ST-LINK needed).
 
 `fill` sends the plan, waits for the owner's decision on the device and then types every
 non-"other" field in plan order, waiting --delay seconds before each one (time to focus the
@@ -40,7 +45,7 @@ from . import Device, LinkError, MockDevice, Refused, wire
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m inkvault_agent.link")
     ap.add_argument("cmd", choices=["info", "fill", "load-vault", "import-csv", "import-ssh", "backup-info", "export",
-                                    "export-ssh", "update", "verify"])
+                                    "export-ssh", "update", "verify", "boot-update"])
     ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file / "
                                             "import-ssh: the key directory / export: the backup file")
     ap.add_argument("-o", "--output", help="export: the file to write / export-ssh: the directory")
@@ -98,6 +103,18 @@ def main(argv=None):
                    "unsupported": "not checked: firmware %s has no device proof (1.5 and later)" % r.get("firmware")}
             print(msg.get(r["state"], r["state"]))
             return {"verified": 0, "different": 3}.get(r["state"], 2)
+        if a.cmd == "boot-update":
+            if not a.plan or a.mock:
+                ap.error("boot-update needs a .ivbl file and the device")
+            blob = open(a.plan, "rb").read()
+            try:
+                r = dev.boot_update(blob, on_pending=lambda: print("  confirm on the device: hold B4", flush=True))
+            except LinkError as e:
+                print("not installed: %s" % e)
+                return 1
+            print("bootloader %d installed (was %d, %s key%s); it runs from the next restart" % (
+                r["version"], r["current"], r["key"], ", development bootloader" if r["dev_boot"] else ""))
+            return 0
         if a.cmd == "info":
             for k, v in dev.info().items():
                 print("%-14s %s" % (k, v))

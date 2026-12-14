@@ -381,6 +381,41 @@ class Device:
             raise LinkError(str(e))
         return {"key": key, "valid": ok}
 
+    def boot_update(self, blob, on_pending=None, progress=None):
+        """Bootloader self-update (link v8, firmware app/bootupd.h): stage the signed .ivbl file in the device's
+        flash, let the device check it, then ask the owner ("NEW BOOTLOADER?", hold B4). Returns the check
+        result {"version", "current", "size", "key", "dev_boot"}; raises LinkError with the device's reason."""
+        import struct as _st
+        if len(blob) < 2048 + 1024 or len(blob) % 16:
+            raise LinkError("not a bootloader file (.ivbl)")
+
+        def call(sub, payload=b""):
+            d = self._request(wire.CMD_BOOT_UPDATE, bytes([sub]) + payload)
+            if not d:
+                raise LinkError("short answer")
+            if d[0] != 0:
+                raise LinkError("bootloader update: %s" % wire.BOOT_UPDATE_STATUS[d[0]]
+                                if d[0] < len(wire.BOOT_UPDATE_STATUS) else "status %d" % d[0])
+            return d
+
+        self.session(on_pending=on_pending)
+        call(0)
+        chunk = 224
+        for off in range(0, len(blob), chunk):
+            call(1, _st.pack("<I", off) + blob[off:off + chunk])
+            if progress:
+                progress(min(off + chunk, len(blob)), len(blob))
+        d = call(2)
+        version, current, size = _st.unpack_from("<III", d, 1)
+        info = {"version": version, "current": current, "size": size, "key": "release" if d[13] == 0 else
+                "development", "dev_boot": bool(d[14]), "sha256": d[15:23].hex()}
+        d = self._confirmed(wire.CMD_BOOT_UPDATE, b"\x03", on_pending=on_pending)
+        if not d or d[0] != 0:
+            code = d[0] if d else 255
+            raise LinkError("bootloader update: %s" % (wire.BOOT_UPDATE_STATUS[code] if code < len(
+                wire.BOOT_UPDATE_STATUS) else "status %d" % code))
+        return info
+
     def check_device(self):
         """Is this the chip this computer paired with? Works while the device is locked (before the PIN).
         Returns {"state": s, ...}: "verified" (the stored proof key signed a fresh challenge), "different"

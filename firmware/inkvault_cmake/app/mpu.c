@@ -18,13 +18,14 @@
 
 #define R_APP_RAM   4u      /* region numbers that change around a sandbox call */
 #define R_APB       6u
-#define R_GPIO      7u
+#define R_APB2      7u
 
 #define SRAM_LAST   (SRAM2_BASE + 0x20000u - 1u)
+/* APB1 + APB2 without SPI1 (0x40013000..0x400133FF, the display: kernel only, epd_ssd1680.h) */
 #define APB_FIRST   0x40000000u
-#define APB_LAST    0x4001FFFFu
-#define GPIO_FIRST  0x42020000u
-#define GPIO_LAST   0x42021FFFu
+#define APB_LAST    0x40012FFFu
+#define APB2_FIRST  0x40013400u
+#define APB2_LAST   0x4001FFFFu
 
 typedef struct {
   uint32_t base, limit;     /* limit = last byte */
@@ -73,7 +74,7 @@ void mpu_init(void)
     { app0,             app1 - 1u,                       AP_RW_ANY,  1u, ATTR_SRAM },
     { app1,             SRAM_LAST,                       AP_RW_PRIV, 1u, ATTR_SRAM },
     { APB_FIRST,        APB_LAST,                        AP_RW_ANY,  1u, ATTR_DEV },
-    { GPIO_FIRST,       GPIO_LAST,                       AP_RW_ANY,  1u, ATTR_DEV },
+    { APB2_FIRST,       APB2_LAST,                       AP_RW_ANY,  1u, ATTR_DEV },
   };
   for (uint32_t n = 0; n < MPU_REGIONS_USED; n++) regions[n] = def[n];
   __DMB();
@@ -82,6 +83,16 @@ void mpu_init(void)
                (0x04u << (8u * ATTR_DEV));
   for (uint32_t n = 0; n < MPU_REGIONS_USED; n++) program(n);
   MPU->CTRL = MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_ENABLE_Msk;
+  __DSB();
+  __ISB();
+}
+
+void mpu_bank1_writable(bool on)
+{
+  __DMB();
+  MPU->RNR = 0u;
+  if (on) MPU->RLAR = 0u;                          /* privileged default map: flash writable */
+  else program(0u);
   __DSB();
   __ISB();
 }
@@ -96,7 +107,7 @@ void mpu_sandbox_enter(uintptr_t base, uint32_t size)
               MPU_RLAR_EN_Msk;
   MPU->RNR = R_APB;
   MPU->RLAR = 0u;
-  MPU->RNR = R_GPIO;
+  MPU->RNR = R_APB2;
   MPU->RLAR = 0u;
   __DSB();
   __ISB();
@@ -109,7 +120,7 @@ void mpu_sandbox_exit(void)
   MPU->RLAR = 0u;
   program(R_APP_RAM);
   program(R_APB);
-  program(R_GPIO);
+  program(R_APB2);
   __DSB();
   __ISB();
 }

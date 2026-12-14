@@ -493,6 +493,7 @@ the device is busy, so go back to the entry list and try again.
 | RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
 | CHANGE SETTING? | a device setting changed from the app |
 | UPDATE FIRMWARE? | the app wants to reboot the device into the USB update mode. Allow it only if you are flashing firmware yourself |
+| NEW BOOTLOADER? | the computer sent a new bootloader, already checked by the device (old → new version, key). Allow it only if you are installing one yourself; keep the device powered |
 | NEW PASSKEY, REGISTER KEY, SIGN IN, SECURITY KEY | a website asks through the browser (`FIDO=ON` builds, section 10c): create a passkey, register the device as a security key, sign in, or "which key?" when several are plugged in. The site's name is in the kernel band at the bottom |
 | PIV SIGN #n, REPLACE PIV KEY?, NEW CERTIFICATE?, CHANGE PIV PIN?, RESET PIV PIN? | smart-card operations (`CCID=ON` builds). A signature request cannot show what is signed: allow it only right after you started a login yourself |
 
@@ -690,6 +691,18 @@ mode waits for 5 minutes without anything written, the device starts the firmwar
 Upgrading from 1.2.0 or earlier needs the ST-LINK once, because older devices have no InkVault bootloader yet
 (`FLASHING.txt` in the release package, or [BUILD.md](BUILD.md)). The details of the file and the checks are in
 [firmware/UPDATE_FORMAT.md](../firmware/UPDATE_FORMAT.md).
+
+**A new bootloader** (firmware 1.5 and later) comes as an `.ivbl` file and is installed by the running firmware,
+with the vault unlocked:
+
+```bash
+python3 -m inkvault_agent.link boot-update inkvault_boot-N.ivbl
+```
+
+Allow the computer if asked, then the device shows **NEW BOOTLOADER?** with the old and the new version: hold
+B4. The device accepts only a bootloader signed with a key its current bootloader trusts (a release device: a
+newer release bootloader only). The copy takes a fraction of a second; do not unplug the device during the
+command. The new bootloader runs from the next start (`dfu` on the console shows its version).
 
 ## 14. What the screen shows and never shows
 

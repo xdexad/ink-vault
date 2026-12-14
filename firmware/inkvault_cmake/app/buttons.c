@@ -4,6 +4,7 @@
 #include "kconfirm.h"
 
 #include "main.h"
+#include "kio.h"
 
 #define DEBOUNCE_MS      25u
 #define QUEUE_SIZE       32u   /* power of two */
@@ -14,18 +15,8 @@
 #define EMU_GAP_MS       120u  /* between the two clicks of a double */
 #define EMU_CHORD_LAG_MS 40u   /* second button of a chord */
 
-typedef struct {
-  hal_gpio_t port;
-  uint32_t pin;
-} gpio_pin_t;
-
-/* Input side of each button; drive pins are set LOW by mx_gpio_default_init(). */
-static const gpio_pin_t btn_in[BUTTON_COUNT] = {
-  { HAL_GPIOH, HAL_GPIO_PIN_5 },   /* BTN1 */
-  { HAL_GPIOA, HAL_GPIO_PIN_4 },   /* BTN2 */
-  { HAL_GPIOB, HAL_GPIO_PIN_3 },   /* BTN3 */
-  { HAL_GPIOA, HAL_GPIO_PIN_0 },   /* BTN4 */
-};
+/* Inputs: B1 PH5, B2 PA4, B3 PB3, B4 PA0, read by the kernel (kio.h); drive pins are set LOW by
+ * mx_gpio_default_init(). */
 
 typedef enum {
   G_IDLE = 0,
@@ -91,8 +82,7 @@ bool buttons_raw_pressed(uint8_t button)
   if (button < 1u || button > BUTTON_COUNT) {
     return false;
   }
-  const gpio_pin_t *p = &btn_in[button - 1u];
-  return HAL_GPIO_ReadPin(p->port, p->pin) == HAL_GPIO_PIN_RESET;
+  return ((kio_buttons() >> (button - 1u)) & 1u) != 0u;     /* GPIO belongs to the kernel (kio.h) */
 }
 
 void buttons_init(void)
@@ -229,8 +219,9 @@ void buttons_poll(void)
 {
   uint32_t now = HAL_GetTick();
 
+  uint32_t levels = kio_buttons();             /* one kernel call for all four */
   for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-    bool raw = buttons_raw_pressed(i + 1u);
+    bool raw = ((levels >> i) & 1u) != 0u;
     if (raw != last_raw[i]) {
       last_raw[i] = raw;
       last_change_ms[i] = now;

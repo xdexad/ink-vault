@@ -172,11 +172,6 @@ int kband_tx(const uint8_t *data, uint32_t len)
   return tx(data, len) ? 0 : 1;
 }
 
-bool kband_dma_ok(void)
-{
-  return !dc_command();
-}
-
 uint32_t kband_copy(uint8_t *out, uint32_t len)
 {
   if (len > sizeof(shown)) len = sizeof(shown);

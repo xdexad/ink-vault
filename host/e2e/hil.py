@@ -6,7 +6,7 @@ Runs on the development host that has the board (ST-LINK + CN13), from the repos
     IV_LOCK_OWNER=qa IV_PIN=... PI_HOST=local python3 host/e2e/hil.py [options]
 
 Steps (each one PASS / FAIL / SKIP with its time and last lines):
-  flash     dev build with GAMES=ON (skipped with --no-flash), wait for the boot screen, set the clock
+  flash     dev build with GAMES=ON FIDO=ON (skipped with --no-flash), wait for the boot screen, set the clock
   e2e       host/e2e/run.py --backend board (the fill cases on the real device)
   hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
             order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers),
@@ -30,11 +30,13 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "settings",
-          "gate", "secure", "kconfirm", "band", "migrate", "clean", "signed", "update"]
-SLOW = {"lockcycle", "usbloss", "secure", "migrate", "signed", "update"}
+CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings",
+          "gate", "secure", "kconfirm", "isolation", "band", "bootupd", "migrate", "clean",
+          "signed", "update"]
+SLOW = {"lockcycle", "usbloss", "secure", "bootupd", "migrate", "signed", "update"}
+BUILD_PREFIX = os.environ.get("IV_HIL_BUILD", "/tmp/ivhil")   # build directories <prefix>_dev / <prefix>_demo
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
-UART_ONLY = {"games", "order", "fp", "kconfirm", "band", "clean"}          # these talk to the board over the ST-LINK UART only
+UART_ONLY = {"games", "order", "fp", "kconfirm", "isolation", "band", "clean"}          # these talk to the board over the ST-LINK UART only
 
 
 def on_usb(wait=25.0):
@@ -87,7 +89,7 @@ def wait_boot(limit=60):
 
 def flash(opts, timeout=900):
     kind = "demo" if opts.get("DEMO") else "dev"
-    env = dict(opts, BUILD_DIR="/tmp/ivhil_%s" % kind)
+    env = dict(opts, BUILD_DIR="%s_%s" % (BUILD_PREFIX, kind))
     if ELF[kind]:
         env["FLASH_ELF"] = ELF[kind]
     rc, out, dt = run(["firmware/tools/build_flash.sh", "flash"], timeout, env)
@@ -124,13 +126,13 @@ def main():
 
     steps = []
     if not a.no_flash:
-        steps.append(("flash", lambda: flash({"GAMES": "ON"})))
+        steps.append(("flash", lambda: flash({"GAMES": "ON", "FIDO": "ON"})))
     if not a.quick:
         steps.append(("e2e", lambda: hw([sys.executable, "host/e2e/run.py", "--backend", "board"], 1500,
                                         ok_text="E2E (board): 0 failed")))
     names = [c for c in CHECKS if not (a.quick and c in SLOW)]
     if a.desk:
-        names.append("enroll")
+        names += ["enroll", "webauthn"]
     if a.idle:
         names.append("idle")
     for n in names:
@@ -189,7 +191,7 @@ def unlocked():
     """Wake the board from Standby, wait out the boot screen, unlock with IV_PIN when locked."""
     if screen() in ("sleep", "?"):                       # Standby: a reset wakes it
         run(["firmware/tools/build_flash.sh", "reset"], 300,
-            dict({"BUILD_DIR": "/tmp/ivhil_dev", "GAMES": "ON"}, **({"FLASH_ELF": ELF["dev"]} if ELF["dev"] else {})))
+            dict({"BUILD_DIR": BUILD_PREFIX + "_dev", "GAMES": "ON", "FIDO": "ON"}, **({"FLASH_ELF": ELF["dev"]} if ELF["dev"] else {})))
     wait_boot()                                          # a reset (or a fault) shows the boot screen ~20 s
     if screen() in ("lock", "idle"):
         uart("press 4")
@@ -224,7 +226,7 @@ def demo():
             rc, out, _ = run([sys.executable, "host/tests/security/check_demo_build.py", part], 600)
             outs.append(out)
             ok = ok and rc == 0
-    back, d2, _ = flash({"GAMES": "ON"})
+    back, d2, _ = flash({"GAMES": "ON", "FIDO": "ON"})
     outs.append("dev build back: " + ("ok" if back else d2))
     return ok and back, "\n".join(outs), time.time() - t0
 

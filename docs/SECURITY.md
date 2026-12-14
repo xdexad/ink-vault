@@ -219,14 +219,15 @@ secret, because no link command returns one (§6.1). The device reports its opti
   secret|periph|svc` in development builds; `host/e2e/hw_checks.py put` sends malformed and valid entry
   changes through the sandboxed parser). **[done]**
 - **Privilege split (kernel and application)**: after start-up the main loop runs unprivileged on its own
-  stack: buttons, console, user interface, display drawing, LEDs, the USB device stack and the link
-  protocol. A small privileged kernel keeps the vault (PIN, key, record log, entries, audit), flash
-  programming, the crypto engines, backup, TOTP secrets, the link session and pairing keys, the
+  stack: button gestures, console, user interface and frame drawing, LED patterns, the USB device stack
+  and the link protocol. A small privileged kernel keeps the vault (PIN, key, record log, entries, audit),
+  flash programming, the crypto engines, backup, TOTP secrets, the link session and pairing keys, the
   smart-card key store, the clock, tamper, fault, power and supply handling, the MPU, the sandbox, the
-  display's DMA channel and every interrupt handler (the USB interrupt is only acknowledged there and
-  handled by the main loop). Its data sits in RAM that the MPU gives to privileged code only, in SRAM1 and
-  at the end of SRAM2 (the vault key); the crypto engines, the flash controller, the DMA controller, RCC,
-  PWR and TAMP are privileged-only as well. The application reaches the kernel only through about 150
+  e-paper driver with its SPI, DMA channel and control pins, the button and LED pins, and every interrupt
+  handler (the USB interrupt is only acknowledged there and handled by the main loop). Its data sits in
+  RAM that the MPU gives to privileged code only, in SRAM1 and at the end of SRAM2 (the vault key); the
+  crypto engines, the flash controller, the DMA controller, SPI1, the GPIO ports, RCC, PWR and TAMP are
+  privileged-only as well. The application reaches the kernel only through about 150
   numbered kernel calls (`app/kapi.h`), one supervisor call each. Before a call the kernel checks every
   pointer with the TT instruction (the whole range must be readable or writable by unprivileged code, so
   the kernel never reads or writes its own memory on the application's behalf), bounds strings, accepts
@@ -238,15 +239,18 @@ secret, because no link command returns one (§6.1). The device reports its opti
   access, record transactions) and therefore do not give this isolation; the demo build has none of them.
   A bug in the USB, link or UI code can therefore no longer read the vault key, a decrypted record in
   kernel RAM, the pairing keys or the flash. Tested on the board (`mpu test
-  kernelram|secret|flashreg|badptr|badrange|nullwrite` in development builds, the full board e2e suite on
-  this build). **[done]** What the split does not change: while the vault is unlocked the application
-  reads entries, because it shows, types and sends them; and the approval screens are drawn by
+  kernelram|secret|flashreg|spi|gpio|fbkernel|badptr|badrange|nullwrite` in development builds, the full
+  board e2e suite on this build). **[done]** What the split does not change: while the vault is unlocked the
+  application reads entries, because it shows, types and sends them; and the approval screens are drawn by
   application code. The approvals themselves are not: the kernel watches B4 itself (its pin
   configuration locked until reset) and lets a lasting change through only after a hold that started
   on that change's screen: USB firmware-update mode, a large clock change, a new paired computer,
-  deleting or changing an entry, a restore, smart-card operations (`docs/HARDENING.md`, section 10;
-  `kc test` on the board). **[done]** A broken application could still show one request and arm
-  another. It can also still stop the device (the millisecond tick, the watchdogs and the
+  deleting or changing an entry, a restore, smart-card and FIDO2 operations (`docs/HARDENING.md`, section 10;
+  `kc test` on the board). **[done]** While a change is armed, the kernel's driver writes its own two-line
+  band (the operation and its value, from the kernel's own data) over the top of every refresh, after the
+  application's frame: a broken or hostile application can still show one request on its part of the
+  screen and arm another, but the band then names the armed one, and the hold counts only after the band
+  was on the panel. **[done]** The application can also still stop the device (the millisecond tick, the watchdogs and the
   console UART are application-reachable), which costs availability, not secrets. Kernel console output
   uses the C library's formatter, whose state pointer lives in application RAM.
 - **Tamper detection (TAMP)**: the chip's tamper block watches the HSE clock (clock security system),

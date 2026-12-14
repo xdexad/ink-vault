@@ -8,6 +8,8 @@
 
 #include <string.h>
 
+#include "bootupd.h"
+#include "../../bootloader/boot_image.h"
 #include "entries.h"
 #include "rtc_clock.h"
 
@@ -86,6 +88,17 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
       put(&a, "UPDATE FIRMWARE");
       put(&b, "signed file only");
       break;
+    case KC_OP_BOOTUPD: {                    /* the staged file's version, read from flash by the kernel */
+      const iv_manifest_t *m = (const iv_manifest_t *)BOOTUPD_STAGE;
+      const iv_boot_info_t *cur = (const iv_boot_info_t *)(IV_BOOT_BASE + IV_BOOT_INFO_OFS);
+      put(&a, "NEW BOOTLOADER");
+      put(&b, "v");
+      put_num(&b, cur->magic == IV_BOOT_INFO_MAGIC ? cur->version : 0u, 1u);
+      put(&b, " -> v");
+      put_num(&b, m->version, 1u);
+      put(&b, arg == bootupd_arg() ? "" : " ?");
+      break;
+    }
     case KC_OP_TIME: {
       rtc_datetime_t dt;
       rtc_unix_to_datetime(arg, &dt);
