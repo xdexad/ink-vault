@@ -160,6 +160,11 @@ void ui_set_agent(uint8_t level)
   }
 }
 
+ui_screen_t ui_message_next(void)
+{
+  return u.msg_next == UI_MESSAGE ? UI_LIST : u.msg_next;
+}
+
 void ui_message(const char *title, const char *l1, const char *l2, const char *l3, ui_screen_t next,
                 uint32_t ms)
 {
@@ -174,7 +179,7 @@ void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, con
   snprintf(u.msg[0], sizeof(u.msg[0]), "%s", l1 ? l1 : "");
   snprintf(u.msg[1], sizeof(u.msg[1]), "%s", l2 ? l2 : "");
   snprintf(u.msg[2], sizeof(u.msg[2]), "%s", l3 ? l3 : "");
-  u.msg_next = next;
+  u.msg_next = next == UI_MESSAGE ? ui_message_next() : next;   /* never back to itself */
   u.msg_ms = ms;
   ui_go(UI_MESSAGE, false);
 }

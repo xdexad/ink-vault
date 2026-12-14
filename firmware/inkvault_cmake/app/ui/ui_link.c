@@ -124,7 +124,9 @@ static bool show(link_mode_t m)
   ui_screen_t cur = ui_current();
   if (!may_show(cur)) return false;
   if (cur != UI_LINK) {
-    l.back = (cur == UI_IDLE) ? UI_LIST : cur;   /* after the request: the list, not the idle screen again */
+    /* after the request: the list, not the idle screen again; over a message, where the message would go (a message
+     * as "back" would lead to itself for ever) */
+    l.back = (cur == UI_IDLE) ? UI_LIST : (cur == UI_MESSAGE) ? ui_message_next() : cur;
     /* a password may have been shown on the entry screen: clear its ghost */
     l.back_full = (cur == UI_ENTRY);
   }

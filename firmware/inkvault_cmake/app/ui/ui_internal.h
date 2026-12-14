@@ -65,6 +65,7 @@ void ui_go(ui_screen_t s, bool full);
 void ui_go_clean(ui_screen_t s);   /* fast B/W ghost cleanup instead of a FULL */
 void ui_redraw(void);
 ui_screen_t ui_current(void);
+ui_screen_t ui_message_next(void);       /* where the message screen goes next */
 uint32_t ui_now_unix(bool *valid);   /* RTC, UTC */
 bool ui_is_geek(void);
 
