@@ -40,6 +40,16 @@ void ui_set_usb_lock(bool on);            /* lock when the USB host goes away */
 bool ui_usb_lock(void);
 void ui_set_host_info(bool on);           /* host status on the idle screen */
 bool ui_host_info(void);
+void ui_set_host_text(bool on);           /* computer text: the paired computer's status page (weaker: hold) */
+bool ui_host_text(void);
+bool ui_set_clean_time(uint16_t minutes);   /* SCREEN CLEAN run time: one of settings_clean_min[] */
+uint16_t ui_clean_time(void);
+/* HOST_PAGE accepted by link_vault.c (ui_hostpage.c); dropped on lock. */
+#include "host_page.h"
+void ui_host_page(const host_page_t *p);
+void ui_host_page_clear(void);
+bool ui_host_page_active(void);           /* the idle screen shows it now (fresh, unlocked, both settings on) */
+void ui_host_page_info(bool *have, uint8_t *gauges, uint32_t *age_ms, bool *note, uint8_t *page, uint8_t *pages);
 void ui_set_sort_az(bool on);             /* entry list in A-Z title order */
 bool ui_sort_az(void);
 void ui_set_dark(bool on);                /* dark theme (white on black) */
@@ -68,6 +78,9 @@ const char *ui_screen_name(void);
 void ui_print_draw_times(void);
 /* Open an entry by id (unlocked only; FULL refresh). */
 bool ui_open_entry(uint16_t id);
+/* Menu "drive files" (the file manager, ui_drive.c): open it; its state for the console. */
+bool ui_open_drive(void);
+void ui_drive_state(char *out, unsigned max);
 /* Re-read the entry list (after console changes). */
 void ui_refresh_entries(void);
 /* Open the backup words setup (unlocked only). */

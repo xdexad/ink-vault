@@ -28,6 +28,8 @@ typedef struct {
   bool host_info;        /* show host status / notifications on the idle screen (bit 6 = off) */
   bool sort_az;          /* entry list in A-Z title order (bit 7 = on); off = the order the entries were added */
   bool dark;             /* dark theme: white on black (third settings byte, bit 0) */
+  bool host_text;        /* computer text: a paired computer's status page with its own words (third byte, bit 1) */
+  uint8_t clean;         /* index into settings_clean_min[]: how long SCREEN CLEAN runs (third byte, bits 2-3) */
 } settings_t;
 
 /* Full (flashing, ~21 s) refreshes that clean up ghosting: rare is the default
@@ -40,6 +42,9 @@ typedef struct {
 #define SETTINGS_AUTOLOCK_COUNT 6u
 #define SETTINGS_SLEEP_COUNT    5u
 #define SETTINGS_IDLE_COUNT     5u
+#define SETTINGS_CLEAN_COUNT    4u
+/* Screen clean (the flashing panel cleanup): minutes it runs unless a button stops it; [0] = 10 h, the default. */
+extern const uint16_t settings_clean_min[SETTINGS_CLEAN_COUNT];
 extern const uint16_t settings_autolock_s[SETTINGS_AUTOLOCK_COUNT];   /* 0 = off */
 extern const uint16_t settings_sleep_s[SETTINGS_SLEEP_COUNT];         /* 0 = off */
 /* Idle screen: after this long without a button (or a new screen) the unlocked device shows a
@@ -58,16 +63,21 @@ bool settings_unpack(uint32_t w, settings_t *s);
  * the order the entries were added). */
 uint8_t settings_pack_ext(const settings_t *s);
 void settings_unpack_ext(uint8_t b, settings_t *s);
-/* The third settings byte: bit 0 dark theme; 0 in older records (light). */
+/* The third settings byte: bit 0 dark theme, bit 1 computer text on, bits 2-3 screen-clean time; 0 in older records
+ * (light, off, 10 h). */
 uint8_t settings_pack_ext2(const settings_t *s);
 void settings_unpack_ext2(uint8_t b, settings_t *s);
 const char *settings_full_str(uint8_t mode);
 
 /* The protective settings stored in (w, ext): auto-lock seconds (0 = off) and the USB-loss lock. */
 void settings_guard(uint32_t w, uint16_t ext, uint16_t *autolock_s, bool *usb_lock);
-/* The new values protect less: the device locks later or never, or the USB-loss lock goes off.
- * Saving such a change needs the owner's hold seen by the kernel (vault_save_settings2). */
+/* Computer text stored in ext (third byte, bit 1). */
+bool settings_host_text(uint16_t ext);
+/* The new values protect less: the device locks later or never, the USB-loss lock goes off or computer text
+ * goes on. Saving such a change needs the owner's hold seen by the kernel (vault_save_settings2). */
 bool settings_weaker(uint32_t old_w, uint16_t old_ext, uint32_t new_w, uint16_t new_ext);
+/* The value the owner's hold binds to (kconfirm.h KC_OP_SETTINGS): auto-lock seconds, usb lock, computer text. */
+uint32_t settings_guard_arg(uint32_t w, uint16_t ext);
 
 /* "2 min", "off", "+01:00" ... */
 void settings_seconds_str(uint16_t s, char *out, unsigned max);

@@ -15,6 +15,8 @@ uint8_t link_vault_cmd(uint8_t cmd, const uint8_t *p, uint16_t len, uint8_t *out
 bool link_vault_time_check(uint32_t unix_s, uint8_t *status);
 /* HOST_STATUS: ver 1, cpu u8, ram u8 (0..100, 255 unknown), n u8 (0..4), n x {code u8 1..5, arg u16}. */
 uint8_t link_vault_host_status(const uint8_t *p, uint16_t len);
+/* HOST_PAGE: secure = it came inside SECURE (never accepted plain). */
+uint8_t link_vault_host_page(const uint8_t *p, uint16_t len, bool secure);
 /* Main loop (from link_poll): confirmation answers, timeouts, session end. */
 void link_vault_poll(void);
 bool link_vault_session(void);

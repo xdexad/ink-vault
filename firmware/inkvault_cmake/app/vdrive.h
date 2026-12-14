@@ -11,6 +11,12 @@
  *   <name>       one file per vault file, only after the owner allowed it on the device (menu -> drive files,
  *                hold B4) and until the vault locks or the owner hides them again
  *
+ * The computer may write: written sectors stay in the secret RAM (OVL_SLOTS sectors, wiped on every eject) and
+ * reads return them. When the writes stop, a new file in the root directory of at most ENTRY_NOTES_MAX bytes is
+ * offered to the owner (vdrive_incoming); saving it makes a vault file (a note bound to file:<name>). Either way
+ * the medium is then re-inserted, so the computer sees the vault's view again. Nothing written reaches the
+ * vault without the owner.
+ *
  * A vault file is a note entry whose binding (URL field) is "file:<name>": its notes are the file's content
  * (up to ENTRY_NOTES_MAX bytes), <name> its long file name (letters, digits, ". _ - +", at most VDRIVE_NAME_MAX
  * characters). A VPN profile stored as a note with the binding "file:office.ovpn" appears as office.ovpn.
@@ -26,6 +32,7 @@
 #include <stdint.h>
 
 #include "usb_msc.h"
+#include "vlog.h"
 
 #define VDRIVE_BLOCKS   2048u   /* 1 MB volume */
 #define VDRIVE_FILES    20u     /* vault files listed at most */
@@ -41,6 +48,16 @@ void vdrive_files_hide(void);
 bool vdrive_files_shown(void);
 /* Vault files found by the last scan (-1 while scanning). */
 int vdrive_file_count(void);
+/* The i-th of them (0-based): entry id, content size and file name. false past the end or while scanning. */
+bool vdrive_file(uint8_t i, uint16_t *id, uint16_t *size, char name[VDRIVE_NAME_MAX + 1u]);
+/* A file the computer wrote and the owner has not decided on: name (cleaned to the vault's rules), size;
+ * too_big when it cannot be a vault file. */
+bool vdrive_incoming(char name[VDRIVE_NAME_MAX + 1], uint16_t *size, bool *too_big);
+/* Save it as a vault file (a note bound to file:<name>), or drop it; both re-insert the medium. */
+vlog_result_t vdrive_incoming_save(uint16_t *id);
+void vdrive_incoming_drop(void);
+/* Console: sectors written, writes refused (overlay full, locked), overlay slots in use. */
+void vdrive_write_stats(uint32_t *writes, uint32_t *refused, uint32_t *slots);
 /* Console (development builds): eject until the next unlock; insert only while unlocked. */
 void vdrive_hide(void);
 bool vdrive_show(void);

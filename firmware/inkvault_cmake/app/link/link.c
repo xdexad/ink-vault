@@ -153,6 +153,14 @@ __attribute__((weak)) uint8_t link_vault_host_status(const uint8_t *p, uint16_t 
   return LINK_ERR_UNKNOWN;
 }
 
+__attribute__((weak)) uint8_t link_vault_host_page(const uint8_t *p, uint16_t len, bool secure)
+{
+  (void)p; (void)len; (void)secure;
+  return LINK_ERR_UNKNOWN;
+}
+
+static bool in_secure;             /* the request being executed came inside SECURE */
+
 /* One request -> status + response data (out, at most max bytes). Used for plain
  * requests and for the inner request of a SECURE frame. */
 static uint8_t last_cmd;           /* innermost command of the frame being handled (timing) */
@@ -220,6 +228,8 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
 #endif
     case LINK_CMD_HOST_STATUS:                           /* host status: never touches a fill's POLL */
       return link_vault_host_status(p, plen);
+    case LINK_CMD_HOST_PAGE:                             /* the computer's words: only inside SECURE */
+      return link_vault_host_page(p, plen, in_secure);
     case LINK_CMD_DEVICE_PROOF:                          /* works locked: the computer checks the device first */
       if (plen != DEVPROOF_CHALLENGE) return LINK_ERR_LENGTH;
       if (max < DEVPROOF_ANSWER) return LINK_ERR_LENGTH;
@@ -269,8 +279,11 @@ static void dispatch(const uint8_t *f, uint16_t plen)
     }
     /* inner response: status + data, sealed into counter + ciphertext + tag */
     uint16_t max = (uint16_t)(LINK_MAX_PAYLOAD - LINK_SECURE_OVERHEAD);
+    if (icmd != LINK_CMD_HOST_STATUS && icmd != LINK_CMD_HOST_PAGE) power_note_activity();   /* status is not activity */
+    in_secure = true;
     st = (icmd == LINK_CMD_PAIR_COMMIT || icmd == LINK_CMD_PAIR_REVEAL || icmd == LINK_CMD_PAIR_RESUME) ? LINK_ERR_UNKNOWN
                                                                          : execute(icmd, inner, ilen, out, &olen, max);
+    in_secure = false;
     if (olen > max) { olen = 0; st = LINK_ERR_LENGTH; }
     if (link_secure_seal(seq, ctr, st, out, olen, sealed, &slen)) {
       respond(rcmd, seq, LINK_OK, sealed, slen);
@@ -345,7 +358,8 @@ static void handle_frame(void)
     return;
   }
   stats.frames_ok++;
-  if (frame[0] != LINK_CMD_HOST_STATUS) power_note_activity();   /* a host status packet is not activity */
+  /* a host status packet is not activity; a SECURE frame counts by its inner command (dispatch) */
+  if (frame[0] != LINK_CMD_HOST_STATUS && frame[0] != LINK_CMD_SECURE) power_note_activity();
   last_cmd = frame[0];
   uint32_t t0 = HAL_GetTick();
   dispatch(frame, plen);

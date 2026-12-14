@@ -137,7 +137,7 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
     }
 #endif
     case KC_OP_SETTINGS:
-      put(&a, "WEAKER SETTINGS");
+      put(&a, (arg >> 17) & 1u ? "WEAKER +PC TEXT" : "WEAKER SETTINGS");
       put(&b, "lock ");                      /* "lock 10m usb off": both values that will be stored */
       put_period(&b, arg & 0xFFFFu);
       put(&b, (arg >> 16) & 1u ? " usb on" : " usb off");

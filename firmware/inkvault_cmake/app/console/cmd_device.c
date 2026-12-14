@@ -786,7 +786,7 @@ void cmd_rng(int argc, char **argv)
 static void settings_console_grant(uint16_t autolock_s, bool usb_lock)
 {
 #if INKVAULT_DEV_COMMANDS
-  kconfirm_grant_dev(KC_OP_SETTINGS, kconfirm_settings_arg(autolock_s, usb_lock));
+  kconfirm_grant_dev(KC_OP_SETTINGS, kconfirm_settings_arg(autolock_s, usb_lock) | (ui_host_text() ? 1u << 17 : 0u));
 #else
   (void)autolock_s;
   (void)usb_lock;
@@ -819,6 +819,30 @@ void cmd_ui(int argc, char **argv)
     kconfirm_cancel();
   }
   else if (strcmp(sub, "hostinfo") == 0 && argc > 2) ui_set_host_info(strcmp(argv[2], "off") != 0);
+  else if (strcmp(sub, "drive") == 0) {                /* the file manager (menu > drive files) */
+    if (argc > 2 && strcmp(argv[2], "open") == 0 && !ui_open_drive()) console_puts("vault is locked\n");
+    char st[80];
+    ui_drive_state(st, sizeof(st));
+    console_printf("drive    %s\n", st);
+    int n = vdrive_file_count();
+    for (int i = 0; i < n; i++) {
+      uint16_t id, size;
+      char name[VDRIVE_NAME_MAX + 1u];
+      if (vdrive_file((uint8_t)i, &id, &size, name)) console_printf("  %2d #%-3u %5u B %s\n", i + 1, id, size, name);
+    }
+    return;
+  }
+  else if (strcmp(sub, "cleantime") == 0 && argc > 2) {
+    if (!ui_set_clean_time((uint16_t)atoi(argv[2]))) console_puts("ui cleantime 30|60|180|600 (minutes)\n");
+  }
+  else if (strcmp(sub, "hosttext") == 0 && argc > 2) {
+    bool on = strcmp(argv[2], "off") != 0;
+#if INKVAULT_DEV_COMMANDS
+    if (on) kconfirm_grant_dev(KC_OP_SETTINGS, kconfirm_settings_arg(ui_autolock(), ui_usb_lock()) | 1u << 17);
+#endif
+    ui_set_host_text(on);
+    kconfirm_cancel();
+  }
   else if (strcmp(sub, "theme") == 0 && argc > 2 && (strcmp(argv[2], "dark") == 0 || strcmp(argv[2], "light") == 0)) {
     ui_set_dark(strcmp(argv[2], "dark") == 0);
   }
@@ -830,6 +854,34 @@ void cmd_ui(int argc, char **argv)
   }
   else if (strcmp(sub, "host") == 0 && argc > 3) {     /* host status emulation: ui host <cpu> <ram> [code] */
     ui_host_status((uint8_t)atoi(argv[2]), (uint8_t)atoi(argv[3]), argc > 4 ? (uint8_t)atoi(argv[4]) : 0u);
+  }
+  else if (strcmp(sub, "page") == 0) {                 /* the computer's status page (HOST_PAGE) */
+#if INKVAULT_DEV_COMMANDS
+    if (argc > 2 && strcmp(argv[2], "demo") == 0) {   /* emulation: a page as a paired computer sends it */
+      static host_page_t pg;
+      memset(&pg, 0, sizeof(pg));
+      static const char *const lab[4] = { "cpu", "ram", "5h", "week" }, *const txt[4] = { "17%", "6.1G", "2h10", "Mon" };
+      static const uint8_t pct[4] = { 17, 41, 63, 28 };
+      pg.n = 4;
+      for (int i = 0; i < 4; i++) {
+        pg.g[i].pct = pct[i];
+        snprintf(pg.g[i].label, sizeof(pg.g[i].label), "%s", lab[i]);
+        snprintf(pg.g[i].text, sizeof(pg.g[i].text), "%s", txt[i]);
+      }
+      pg.flags = HOST_PAGE_F_NOTE;
+      snprintf(pg.note, sizeof(pg.note), "%s", argc > 3 ? argv[3]
+               : "Build finished: 0 warnings. The test run is still going, 31 of 40 checks done so far.");
+      ui_host_page(&pg);
+    }
+#endif
+    bool have, note;
+    uint8_t n, page, pages;
+    uint32_t age;
+    ui_host_page_info(&have, &n, &age, &note, &page, &pages);
+    console_printf("page     %s, %u gauges, %lu ms old, note %s (page %u/%u), shown %s\n", have ? "received" : "none", n,
+                   (unsigned long)age, note ? "yes" : "no", page + 1u, pages ? pages : 1u,
+                   ui_host_page_active() ? "yes" : "no");
+    return;
   }
   else if (strcmp(sub, "idle") == 0 && argc > 2) {
     if (strcmp(argv[2], "now") == 0) ui_idle_now(); else ui_set_idle((uint16_t)atoi(argv[2]));
@@ -882,14 +934,15 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (argc > 1) {
-    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | order az|added | theme light|dark | update show | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
+    console_puts("usage: ui [geek|strict | tz <minutes> | autolock <s, 0 = off> | leds on|off | sleep <s, 0 = off> | idle <s, 0 = off>|now | usblock on|off | hostinfo on|off | hosttext on|off | cleantime <min> | drive [open] | page [demo [note]] | order az|added | theme light|dark | update show | host <cpu> <ram> [code] | qr <id> | full rare|normal|off | lock | list | draw | refresh | open <id> | grid | anim [play [n]|hold <step>]]\n");
     return;
   }
   console_printf("ui       screen %s, mode %s, tz %+d min, autolock %u s, idle %u s, leds %s, full refresh %s, "
-                 "usb lock %s, host info %s, list order %s, theme %s\n",
+                 "usb lock %s, host info %s, pc text %s, list order %s, theme %s, clean time %u min\n",
                  ui_screen_name(), ui_geek() ? "geek" : "strict", ui_tz(), ui_autolock(), ui_idle_timeout(),
                  ui_leds() ? "on" : "off", settings_full_str(ui_full_refresh()), ui_usb_lock() ? "on" : "off",
-                 ui_host_info() ? "on" : "off", ui_sort_az() ? "A-Z" : "added", ui_dark() ? "dark" : "light");
+                 ui_host_info() ? "on" : "off", ui_host_text() ? "on" : "off", ui_sort_az() ? "A-Z" : "added",
+                 ui_dark() ? "dark" : "light", ui_clean_time());
   if (vault_state() != VAULT_NONE) {
     uint16_t al = 0;
     bool usb = false;
@@ -1018,6 +1071,16 @@ void cmd_msc(int argc, char **argv)
 #if INKVAULT_DEV_COMMANDS
   } else if (strcmp(sub, "files") == 0 && argc > 2) {   /* what menu > drive files does after the B4 hold */
     if (strcmp(argv[2], "on") == 0) vdrive_files_show(); else vdrive_files_hide();
+  } else if (strcmp(sub, "save") == 0 || strcmp(sub, "drop") == 0) {   /* the new file, as on the device */
+    if (strcmp(sub, "drop") == 0) {
+      vdrive_incoming_drop();
+      console_puts("dropped\n");
+    } else {
+      uint16_t id = 0;
+      vlog_result_t r = vdrive_incoming_save(&id);
+      console_printf("save: %s, entry #%u\n", vlog_result_name(r), id);
+    }
+    return;
   } else if (strcmp(sub, "sector") == 0 && argc > 2) {  /* a sector as the computer gets it (no vault files) */
     static uint8_t b[512];
     uint32_t us = 0, lba = (uint32_t)strtoul(argv[2], NULL, 0);
@@ -1029,15 +1092,15 @@ void cmd_msc(int argc, char **argv)
     return;
 #endif
   } else if (argc > 1) {
-    console_puts(INKVAULT_DEV_COMMANDS ? "usage: msc [eject|insert|files on|off|sector <lba>]\n" : "usage: msc [eject|insert]\n");
+    console_puts(INKVAULT_DEV_COMMANDS ? "usage: msc [eject|insert|files on|off|save|drop|sector <lba>]\n" : "usage: msc [eject|insert]\n");
     return;
   }
   msc_stats_t m;
   usb_msc_get_stats(&m);
   int nf = vdrive_file_count();
-  console_printf("msc      medium %s (%s), read-only, %u KB; vault files %d%s; commands %lu, read %lu blocks, errors %lu, "
+  console_printf("msc      medium %s (%s), %s, %u KB; vault files %d%s; commands %lu, read %lu blocks, errors %lu, "
                  "last op 0x%02X\n", usb_msc_present() ? "present" : "ejected", vdrive_state(),
-                 (unsigned)(VDRIVE_BLOCKS / 2u), nf, nf >= 0 ? "" : vault_state() == VAULT_UNLOCKED ? " (scanning)" : " (locked)", (unsigned long)m.commands,
+                 usb_msc_write_protected() ? "read-only" : "writable", (unsigned)(VDRIVE_BLOCKS / 2u), nf, nf >= 0 ? "" : vault_state() == VAULT_UNLOCKED ? " (scanning)" : " (locked)", (unsigned long)m.commands,
                  (unsigned long)m.blocks_read, (unsigned long)m.errors, m.last_opcode);
   uint32_t gn, gs, gh;
   vdrive_gens(&gn, &gs, &gh);
@@ -1049,6 +1112,14 @@ void cmd_msc(int argc, char **argv)
                  "ms; inserts %lu; no-medium polls %lu\n", (unsigned long)t[3], t[5] ? " (pending)" : "",
                  (unsigned long)t[0], (long)t[1] - 1L, (long)t[2] - 1L, (unsigned long)t[4],
                  (unsigned long)usb_msc_no_medium_answers());
+  uint32_t w, rf, sl;
+  vdrive_write_stats(&w, &rf, &sl);
+  char nm[VDRIVE_NAME_MAX + 1];
+  uint16_t sz = 0;
+  bool big = false;
+  bool inc = vdrive_incoming(nm, &sz, &big);
+  console_printf("msc      written %lu sectors, refused %lu, held %lu of 24; new file %s%s (%u B)\n", (unsigned long)w,
+                 (unsigned long)rf, (unsigned long)sl, inc ? nm : "-", inc && big ? " too big" : "", sz);
 }
 
 void cmd_kbd(int argc, char **argv)

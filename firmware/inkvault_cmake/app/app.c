@@ -303,7 +303,7 @@ void app_run(void)
 #if INKVAULT_USB_CONSOLE
   console_set_aux(usb_cdc_console_read, usb_cdc_console_write);
 #endif
-  usb_msc_set_disk(vdrive_init());        /* read-only; medium only while unlocked (vdrive.h) */
+  usb_msc_set_disk(vdrive_init());        /* medium only while unlocked; writes stay in RAM (vdrive.h) */
   usb_msc_set_present(false);
   console_printf("[usb] %s\n", usb_start() ? "started" : "START FAILED");
 

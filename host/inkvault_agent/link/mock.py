@@ -215,7 +215,8 @@ class MockDevice:
         self._clock_used_s = 0.0
         self._settings = {"mode": "strict", "autolock_s": 120, "sleep_s": 300, "tz_min": 0,
                           "full_refresh": "rare", "leds": True, "idle_s": 300,
-                          "usb_lock": True, "host_info": True, "list_order": "added", "theme": "light"}
+                          "usb_lock": True, "host_info": True, "list_order": "added", "theme": "light",
+                          "host_text": False}
 
     def _log(self, result, reason, kind, domain, title, types, done, step, note):
         if self._locked:
@@ -364,6 +365,21 @@ class MockDevice:
         self.host_status_last = {"cpu": payload[1], "ram": payload[2],
                                  "codes": [(payload[4 + 3 * i], struct.unpack("<H", payload[5 + 3 * i:7 + 3 * i])[0])
                                            for i in range(payload[3])]}
+
+    def host_page(self, gauges=(), note=None, clear_note=False):
+        """Like Device.host_page: encrypted link, unlocked, host info and pc text on; keeps it in host_page_last."""
+        payload = wire.encode_host_page(gauges, note, clear_note)
+        if not self._paired:
+            raise LinkError(wire.STATUS[17], 17)
+        if self._locked:
+            raise LinkError(wire.STATUS[8], 8)
+        if not (self._settings.get("host_info", True) and self._settings.get("host_text", False)):
+            raise LinkError(wire.STATUS[4], wire.DENIED)
+        last = getattr(self, "host_page_last", None) or {"note": ""}
+        self.host_page_last = {"gauges": [(str(l)[:8], None if p is None else int(round(p)), str(t or "")[:8])
+                                          for l, p, t in gauges],
+                               "note": "" if clear_note else (last["note"] if note is None else str(note)[:96]),
+                               "bytes": len(payload)}
 
     # -- clock ----------------------------------------------------------------------
     CLOCK_FREE_BUDGET_S = 300.0     # free corrections in total since boot / last confirmed change

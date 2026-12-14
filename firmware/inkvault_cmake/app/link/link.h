@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  8u
+#define LINK_PROTO_VERSION  9u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */
@@ -43,6 +43,7 @@
 #define LINK_CMD_PAIR_RESUME 0x33u  /* v5: paired computer's id + nonce -> device nonce (no confirmation) */
 #define LINK_CMD_DEVICE_PROOF 0x34u /* v7: challenge (32) -> proof key + signature (crypto/devproof.h) */
 #define LINK_CMD_BOOT_UPDATE 0x35u  /* v8: bootloader self-update (bootupd.h): begin / write / check / install */
+#define LINK_CMD_HOST_PAGE  0x36u   /* v9: the computer's status page with its own words (SECURE only, host_page.h) */
 #define LINK_RSP_BAD_FRAME  0xFFu   /* answer to a frame that failed COBS/CRC */
 
 /* Field tag of PUT outside the entry fields: let the device generate the

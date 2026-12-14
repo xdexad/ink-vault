@@ -167,6 +167,31 @@ int main(void)
     b.dark = true;
     b.tz_min = 60;
     CHECK(!settings_weaker(wa, ea, settings_pack(&b), settings_pack_ext(&b)));     /* other fields: free */
+    /* computer text (third byte, bit 1): on is weaker, off is free; the hold's value carries it in bit 17 */
+    b = a;
+    b.host_text = true;
+    uint16_t eb = (uint16_t)(settings_pack_ext(&b) | (uint16_t)settings_pack_ext2(&b) << 8);
+    CHECK(settings_pack_ext2(&b) == 2u && settings_host_text(eb) && !settings_host_text(ea));
+    CHECK(settings_weaker(wa, ea, settings_pack(&b), eb));
+    CHECK(!settings_weaker(settings_pack(&b), eb, wa, ea));
+    CHECK(!settings_weaker(settings_pack(&b), eb, settings_pack(&b), eb));
+    CHECK((settings_guard_arg(settings_pack(&b), eb) >> 17) == 1u);
+    CHECK((settings_guard_arg(wa, ea) >> 17) == 0u);
+    settings_t c;
+    settings_defaults(&c);
+    CHECK(!c.host_text);
+    settings_unpack_ext2(2u, &c);
+    CHECK(c.host_text && !c.dark && c.clean == 0u);
+    CHECK(settings_clean_min[0] == 600u);                          /* older records: 10 h as before */
+    for (uint8_t k = 0; k < SETTINGS_CLEAN_COUNT; k++) {
+      settings_t e = a, f;
+      e.clean = k;
+      settings_defaults(&f);
+      settings_unpack_ext2(settings_pack_ext2(&e), &f);
+      CHECK(f.clean == k && f.dark == e.dark && f.host_text == e.host_text);
+      CHECK(!settings_weaker(wa, ea, settings_pack(&e),
+                             (uint16_t)(settings_pack_ext(&e) | (uint16_t)settings_pack_ext2(&e) << 8)));
+    }
   }
   printf(failures ? "FAILED (%d failures)\n" : "OK (%d failures)\n", failures);
   return failures ? 1 : 0;

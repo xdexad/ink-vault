@@ -40,6 +40,9 @@ bool usb_msc_present(void) { return present; }
 static uint32_t no_medium;                     /* the computer's polls answered "no medium" */
 uint32_t usb_msc_no_medium_answers(void) { return no_medium; }
 
+static bool wp = true;
+void usb_msc_set_write_protect(bool w) { wp = w; }
+
 static vault_state_t fake_state = VAULT_LOCKED;
 vault_state_t vault_state(void) { return fake_state; }
 
@@ -134,6 +137,27 @@ vlog_result_t entry_field(uint16_t id, entry_field_t tag, void *out, uint16_t ma
     notes_reads++;
     give(e->notes, e->notes_len, out, max, len, NULL);
   }
+  return VLOG_OK;
+}
+
+/* entry_write: a new note made from a file the computer wrote */
+static char saved_title[64], saved_url[64], saved_notes[4096];
+static uint16_t saved_len;
+static unsigned writes;
+vlog_result_t entry_write(uint16_t *id, entry_type_t type, const entry_field_desc_t *fields, uint32_t count)
+{
+  if (type != ENTRY_NOTE) return VLOG_ERR_NOT_FOUND;
+  for (uint32_t i = 0; i < count; i++) {
+    if (fields[i].tag == FIELD_TITLE) snprintf(saved_title, sizeof(saved_title), "%.*s", fields[i].len, (const char *)fields[i].data);
+    if (fields[i].tag == FIELD_URL) snprintf(saved_url, sizeof(saved_url), "%.*s", fields[i].len, (const char *)fields[i].data);
+    if (fields[i].tag == FIELD_NOTES) {
+      memcpy(saved_notes, fields[i].data, fields[i].len);
+      saved_len = fields[i].len;
+    }
+  }
+  writes++;
+  *id = 40;
+  add(40, ENTRY_NOTE, saved_url, saved_notes, saved_len);
   return VLOG_OK;
 }
 
@@ -254,6 +278,66 @@ static void run(unsigned polls)
   }
 }
 
+/* ---- a small FAT12 writer: what a computer does when a file is copied on ---- */
+
+static void fat_set(uint16_t c, uint16_t v)
+{
+  uint32_t o = c + c / 2u;
+  if (c & 1u) {
+    fs.fat[o] = (uint8_t)((fs.fat[o] & 0x0Fu) | ((v & 0x0Fu) << 4));
+    fs.fat[o + 1u] = (uint8_t)(v >> 4);
+  } else {
+    fs.fat[o] = (uint8_t)v;
+    fs.fat[o + 1u] = (uint8_t)((fs.fat[o + 1u] & 0xF0u) | ((v >> 8) & 0x0Fu));
+  }
+}
+
+/* Writes the data, both FATs, then the root directory with a long name entry; false if a write is refused. */
+static bool copy_on(const char *lname, const char *sfn, uint8_t attr, const char *data, uint32_t size, uint16_t first)
+{
+  bool ok = true;
+  uint32_t nc = (size + 511u) / 512u;
+  for (uint32_t k = 0; k < nc; k++) {
+    uint8_t b[512] = { 0 };
+    uint32_t n = size - k * 512u > 512u ? 512u : size - k * 512u;
+    memcpy(b, data + k * 512u, n);
+    ok &= dev->write(fs.data + first + k - 2u, b);
+    fat_set((uint16_t)(first + k), k + 1u == nc ? 0xFFFu : (uint16_t)(first + k + 1u));
+  }
+  for (uint16_t i = 0; i < fs.spf; i++) {
+    ok &= dev->write(1u + i, fs.fat + 512u * i);
+    ok &= dev->write(1u + fs.spf + i, fs.fat + 512u * i);
+  }
+  uint8_t r[512];
+  uint32_t root = 1u + 2u * fs.spf;
+  ok &= dev->read(root, r);
+  unsigned k = 0;
+  while (r[32u * k] != 0u) k++;
+  uint8_t *e = &r[32u * k];
+  memset(e, 0xFF, 32);                       /* one LFN piece, up to 13 characters */
+  e[0] = 0x41;
+  e[11] = 0x0F;
+  e[12] = 0;
+  e[13] = 0;
+  e[26] = e[27] = 0;
+  static const uint8_t ofs[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+  size_t ln = strlen(lname);
+  for (unsigned j = 0; j < 13u && j <= ln; j++) {
+    e[ofs[j]] = j < ln ? (uint8_t)lname[j] : 0;
+    e[ofs[j] + 1u] = 0;
+  }
+  e += 32;
+  memset(e, 0, 32);
+  memcpy(e, sfn, 11);
+  e[11] = attr;
+  e[26] = (uint8_t)first;
+  e[27] = (uint8_t)(first >> 8);
+  e[28] = (uint8_t)size;
+  e[29] = (uint8_t)(size >> 8);
+  ok &= dev->write(root, r);
+  return ok;
+}
+
 /* ---- tests ---------------------------------------------------------------- */
 
 static char big[3000];
@@ -264,7 +348,7 @@ int main(void)
   for (unsigned i = 0; i < sizeof(big); i++) big[i] = (char)('a' + i % 26u);
   dev = vdrive_init();
   uint8_t b[512];
-  CHECK(dev->write == NULL && dev->block_count == VDRIVE_BLOCKS, "read-only 1 MB device");
+  CHECK(dev->write != NULL && !wp && dev->block_count == VDRIVE_BLOCKS, "writable 1 MB device");
 
   run(5);
   CHECK(!present && !dev->read(0, b), "locked: no medium, reads refused");
@@ -371,6 +455,72 @@ int main(void)
   CHECK(vdrive_show(), "console insert");
   run(40);
   CHECK(present, "inserted again");
+
+  /* the computer copies a file on: kept in RAM, read back, offered to the owner, saved as a vault file */
+  char nm[VDRIVE_NAME_MAX + 1];
+  uint16_t sz = 0;
+  bool too_big = false;
+  CHECK(dev->read(0, b), "boot sector");
+  b[13] = 4;
+  CHECK(!dev->write(0, b), "the boot sector's geometry is never changed");
+  b[13] = 1;
+  b[37] = 1;
+  CHECK(dev->write(0, b) && dev->read(0, b) && b[37] == 1, "its state byte may change (Linux: mounted, dirty)");
+  CHECK(mount() && list_root(d, 32) == 3u, "mounted, files hidden");
+  CHECK(copy_on("wg0.conf", "WG0     CON", 0x20, big, 1200, 100), "a 1200-byte file written");
+  CHECK(mount() && (n = list_root(d, 32)) == 4u, "the computer reads its own writes back");
+  const dirent_t *wg = by_name(d, n, "wg0.conf");
+  CHECK(wg && wg->size == 1200u && read_file(wg, text, sizeof(text) - 1) && memcmp(text, big, 1200) == 0,
+        "the written content reads back");
+  run(1000);
+  CHECK(!vdrive_incoming(nm, &sz, &too_big), "not offered while the computer may still be writing");
+  run(600);
+  CHECK(vdrive_incoming(nm, &sz, &too_big) && strcmp(nm, "wg0.conf") == 0 && sz == 1200u && !too_big,
+        "offered after a quiet 1.5 s: name and size");
+  run(20000);
+  CHECK(present, "the medium stays while the owner decides");
+  uint16_t nid = 0;
+  CHECK(vdrive_incoming_save(&nid) == VLOG_OK && nid == 40u && writes == 1u, "saved");
+  CHECK(strcmp(saved_title, "wg0.conf") == 0 && strcmp(saved_url, "file:wg0.conf") == 0 && saved_len == 1200u &&
+        memcmp(saved_notes, big, 1200) == 0, "a note bound to file:wg0.conf with the content");
+  CHECK(!present && !vdrive_incoming(nm, &sz, &too_big), "re-inserted: the written sectors forgotten");
+  vdrive_files_show();
+  run(40 + 5100);
+  CHECK(present && mount() && (n = list_root(d, 32)) == 7u, "back: label, README, FILES and four vault files");
+  wg = by_name(d, n, "wg0.conf");
+  CHECK(wg && wg->attr == 0x01 && read_file(wg, text, sizeof(text) - 1) && memcmp(text, big, 1200) == 0,
+        "the new vault file, read-only, from the vault");
+
+  /* too big; a hidden file; dropped */
+  vdrive_files_hide();
+  run(40 + 5100);
+  CHECK(mount(), "mounted again");
+  CHECK(copy_on("._wg0.conf", "_WG0    CON", 0x22, big, 300, 200), "a hidden dot file written");
+  run(1600);
+  CHECK(!vdrive_incoming(nm, &sz, &too_big), "hidden / dot files are not offered");
+  static char huge[4000];
+  memset(huge, 'z', sizeof(huge));
+  CHECK(copy_on("big.bin", "BIG     BIN", 0x20, huge, 4000, 210), "a 4000-byte file written");
+  run(1600);
+  CHECK(vdrive_incoming(nm, &sz, &too_big) && too_big && sz == 4000u, "too big for a vault file: offered to drop");
+  CHECK(vdrive_incoming_save(&nid) != VLOG_OK && writes == 1u, "a too big file is not saved");
+  vdrive_incoming_drop();
+  CHECK(!present && !vdrive_incoming(nm, &sz, &too_big), "dropped: re-inserted, forgotten");
+  run(40 + 5100);
+  CHECK(present && mount() && list_root(d, 32) == 3u, "nothing of it is left");
+
+  /* the overlay fills: refused, then nothing is offered as a whole file; locked: refused */
+  static char lots[24 * 512];
+  memset(lots, 'q', sizeof(lots));
+  CHECK(!copy_on("lots.bin", "LOTS    BIN", 0x20, lots, sizeof(lots), 300), "more sectors than the RAM holds: refused");
+  run(1600);
+  CHECK(!vdrive_incoming(nm, &sz, &too_big) || too_big, "an incomplete file is never offered for saving");
+  vdrive_incoming_drop();
+  run(40 + 5100);
+  vault_lock_hook();
+  fake_state = VAULT_LOCKED;
+  run(3);
+  CHECK(!dev->write(100, b), "locked: writes refused");
 
   printf("vdrive: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

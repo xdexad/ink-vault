@@ -185,12 +185,17 @@ secret, because no link command returns one (§6.1). The device reports its opti
 - **Idle screen**: after a few minutes without a button press the unlocked device replaces whatever it
   showed (an entry, a 2FA code) with a neutral screen; the auto-lock keeps counting. **[done]**
 - **USB drive only while unlocked**: the device's small USB drive has no medium while the vault is
-  locked; on lock it is ejected before the key is wiped. It is read-only and generated on the fly
+  locked; on lock it is ejected before the key is wiped. It is generated on the fly
   (`app/vdrive.c`): `README.TXT`, `FILES.TXT` (only a count while hidden) and the vault files (notes bound to
   `file:<name>`), which appear only after the owner's B4 hold on the device (menu → drive files) and only
   until the vault locks. A file's content is decrypted into a one-file cache in SRAM2 when a sector of it is
   read, and wiped on eject, hide and lock; after any entry change the medium is re-inserted and nothing of
   the old layout is read meanwhile. **[done]**
+- **Writes to the USB drive** stay in 24 sectors of SRAM2 and are wiped on every eject and lock. When they
+  stop, the first new regular file in the root directory (at most 3900 bytes, its whole cluster chain written)
+  is offered on the screen; only a B4 hold makes it a vault entry, and the medium is then re-inserted. The boot
+  sector is never written, and a write while locked or during a re-insert is refused. A computer that writes to
+  the drive can therefore fill the RAM overlay or offer a file, never change an entry on its own. **[done, 1.6]**
 - Recovery after a wipe or loss is the encrypted backup, restorable only with the six backup words.
   A restore is all-or-nothing: the new entries count only after one final commit record. **[done]**
 - **Export** (moving to another manager or back into a browser) is the one path where secrets leave the
@@ -323,6 +328,12 @@ secret, because no link command returns one (§6.1). The device reports its opti
 - **Status on the idle screen** **[done]** — the computer may send CPU and memory numbers and fixed
   notification codes (1–5; the device draws its own words); never free text. Only while unlocked and
   enabled on the device, at most every 5 s, and it does not count as activity for the auto-lock.
+- **Status page with the computer's words** **[done, 1.6]** — free text (gauge labels, a note) is the one place
+  where a computer's words reach the screen, so it is boxed in: printable ASCII only, short fixed lengths, only
+  from a paired computer over the encrypted link, only while unlocked, only on the idle screen and always inside
+  an inverted "FROM COMPUTER" frame (a computer cannot draw something that looks like a device prompt, a PIN grid
+  or a confirmation). The setting that allows it ("pc text") is off by default and the kernel stores it on only
+  after the owner's hold, like a later auto-lock; the computer cannot switch it. Locking drops the page.
 - **Device clock** **[done]** — the app sets the device clock (2FA codes depend on it) only from an
   NTP-synchronised computer; changes beyond a small budget need the owner's confirmation (§10).
 - **Password age** **[done, 1.0]** — the device stamps the date a password was set (public field, tag 15)

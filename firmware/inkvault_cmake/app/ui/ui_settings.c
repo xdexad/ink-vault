@@ -28,12 +28,14 @@ enum {
   ROW_FULL,
   ROW_USBLOCK,
   ROW_HOSTINFO,
+  ROW_HOSTTEXT,          /* computer text (weaker: hold) */
   ROW_ORDER,
   ROW_THEME,
   ROW_CLOCK,
   ROW_PIN,
   ROW_DURESS,            /* duress PIN: set (twice) / remove (hold) */
   ROW_CLEAN,             /* panel cleaning against ghosting */
+  ROW_CLEANTIME,         /* how long it runs */
   ROW_VERSION,
   ROW_UPDATE,            /* last row (the update check and the user guide count on it) */
   ROW_COUNT,
@@ -88,12 +90,20 @@ static void row_text(uint8_t row, const char **key, char *val, size_t max)
     }
     case ROW_USBLOCK:  *key = "usb lock";   snprintf(val, max, "%s", s->usb_lock ? "on" : "off"); break;
     case ROW_HOSTINFO: *key = "host info";  snprintf(val, max, "%s", s->host_info ? "on" : "off"); break;
+    case ROW_HOSTTEXT: *key = "pc text";    snprintf(val, max, "%s", s->host_text ? "on" : "off"); break;
     case ROW_ORDER:    *key = "list order"; snprintf(val, max, "%s", s->sort_az ? "A-Z" : "added"); break;
     case ROW_THEME:    *key = "theme";      snprintf(val, max, "%s", s->dark ? "dark" : "light"); break;
     case ROW_PIN:      *key = "PIN";        snprintf(val, max, "%u symbols", (unsigned)VAULT_PIN_LEN); break;
     case ROW_DURESS:   *key = "duress PIN"; snprintf(val, max, "%s", vault_duress_on() ? "on" : "off"); break;
     case ROW_VERSION:  *key = "firmware";   snprintf(val, max, "v%s", FW_VERSION); break;
     case ROW_CLEAN:    *key = "screen clean"; snprintf(val, max, "%s", display_restoring() ? "running" : "flash"); break;
+    case ROW_CLEANTIME: {
+      uint16_t m = settings_clean_min[s->clean < SETTINGS_CLEAN_COUNT ? s->clean : 0u];
+      *key = "clean time";
+      if (m % 60u == 0u) snprintf(val, max, "%u h", m / 60u);
+      else snprintf(val, max, "%u min", m);
+      break;
+    }
     case ROW_UPDATE:   *key = "update";     snprintf(val, max, "%s", INKVAULT_DFU_ENTRY && boot_dfu_possible() ? "over USB" : "off"); break;
     default: break;
   }
@@ -113,13 +123,15 @@ static void row_help(uint8_t row, const char *l[3])
     [ROW_CLOCK]    = { "set over USB by", "the desktop app", "(UTC, from NTP)" },
     [ROW_USBLOCK]  = { "lock when the", "computer unplugged", "or sleeps (1.5 s)" },
     [ROW_HOSTINFO] = { "idle screen shows", "CPU/RAM and app", "notices (codes only)" },
+    [ROW_HOSTTEXT] = { "paired computer's", "own words on the", "idle screen (hold)" },
     [ROW_ORDER]    = { "entry list: A-Z by", "title, or in the", "order of adding" },
     [ROW_THEME]    = { "light: black on", "white; dark: white", "on black" },
     [ROW_PIN]      = { "6 hex, Grid entry;", "3 wrong PINs wipe;", "CHANGE asks the PIN" },
     [ROW_DURESS]   = { "a 2nd PIN: erases", "the vault, opens an", "empty one (hold: off)" },
     [ROW_VERSION]  = { "InkVault firmware;", "ABOUT: project,", "thanks, licenses" },
     [ROW_UPDATE]   = { "hold UPDATE (B4),", "then the PIN; locks", "and waits for USB" },
-    [ROW_CLEAN]    = { "flashes black, red,", "white and patterns", "till a button (10 h)" },
+    [ROW_CLEAN]    = { "flashes black, red,", "white and patterns", "till a button/time" },
+    [ROW_CLEANTIME] = { "how long SCREEN", "CLEAN runs; any", "button stops it" },
   };
   for (int i = 0; i < 3; i++) l[i] = help[row][i];
 }
@@ -127,10 +139,11 @@ static void row_help(uint8_t row, const char *l[3])
 static bool row_changeable(uint8_t row)
 {
   return row <= ROW_THEME || row == ROW_PIN || row == ROW_DURESS || row == ROW_VERSION || row == ROW_CLEAN ||
+         row == ROW_CLEANTIME ||
          (row == ROW_UPDATE && INKVAULT_DFU_ENTRY);
 }
 
-/* Weaker auto-lock / usb lock: stored only after a B4 hold the kernel sees, on its band naming the values. */
+/* Weaker auto-lock / usb lock / pc text: stored only after a B4 hold the kernel sees, on its band naming the values. */
 static void render_confirm(void)
 {
   settings_t *s = ui_settings();
@@ -146,7 +159,9 @@ static void render_confirm(void)
   ui_text(UI_MARGIN, y, line, UF_12, GFX_BLACK);
   snprintf(line, sizeof(line), "usb lock:  %s", s->usb_lock ? "on" : "off");
   ui_text(UI_MARGIN, y + 13, line, UF_12, GFX_BLACK);
-  y += 40;
+  snprintf(line, sizeof(line), "pc text:   %s", s->host_text ? "on" : "off");
+  ui_text(UI_MARGIN, y + 26, line, UF_12, GFX_BLACK);
+  y += 46;
   ui_text(UI_MARGIN, y, "check the black band", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 13, "at the top, then", UF_12, GFX_BLACK);
   ui_text(UI_MARGIN, y + 26, "hold B4 (0.7 s)", UF_12, GFX_BLACK);
@@ -240,8 +255,10 @@ static void change(uint8_t row)
     case ROW_FULL:     s->full_refresh = (uint8_t)((s->full_refresh + 1u) % SETTINGS_FULL_COUNT); break;
     case ROW_USBLOCK:  s->usb_lock = !s->usb_lock; break;
     case ROW_HOSTINFO: s->host_info = !s->host_info; break;
+    case ROW_HOSTTEXT: s->host_text = !s->host_text; break;
     case ROW_ORDER:    s->sort_az = !s->sort_az; break;
     case ROW_THEME:    s->dark = !s->dark; break;
+    case ROW_CLEANTIME: s->clean = (uint8_t)((s->clean + 1u) % SETTINGS_CLEAN_COUNT); break;
     default: return;
   }
   ui_settings_mark();
@@ -316,7 +333,8 @@ void ui_settings_event(const button_evt_t *e)
       return;                                       /* a click does nothing: the hint says "hold UPDATE" */
     } else if (st.sel == ROW_CLEAN) {
       st.save_failed = !ui_settings_commit(true);   /* the vault may lock while it runs */
-      (void)display_restore_start(DISPLAY_RESTORE_MAX_MIN, "all");
+      settings_t *cs = ui_settings();
+      (void)display_restore_start(settings_clean_min[cs->clean < SETTINGS_CLEAN_COUNT ? cs->clean : 0u], "all");
       return;                                       /* the panel shows the cleaning frames from now on */
     } else {
       change(st.sel);

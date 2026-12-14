@@ -337,6 +337,14 @@ class Device:
         1 older firmware (check info()["caps"]["host_status"])."""
         self._request(wire.CMD_HOST_STATUS, wire.encode_host_status(cpu_pct, ram_pct, codes))
 
+    def host_page(self, gauges=(), note=None, clear_note=False):
+        """Protocol 9: this computer's status page on the device's idle screen, in its own words, inside the
+        "FROM COMPUTER" frame: up to 6 gauges [(label, percent or None, text)] and one note (None keeps the shown
+        one). Only over the encrypted link of a paired computer, while unlocked, with "host info" and "pc text"
+        on (the owner switches "pc text" on with a hold). Not activity. Raises LinkError: 17 not paired, 8 locked,
+        4 switched off, 6 sooner than 2 s after the last one, 5 bad value, 1 older firmware."""
+        self._request(wire.CMD_HOST_PAGE, wire.encode_host_page(gauges, note, clear_note))
+
     # -- clock --------------------------------------------------------------------
 
     def get_time(self):

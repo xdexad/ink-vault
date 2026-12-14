@@ -24,18 +24,26 @@ DEFAULTS = {
     "notify_expiry": True,
     "notify_backup": True,
     "tz_follow": True,         # the device's time zone follows this computer's (asked on the device once)
+    "host_page": True,         # the status page (protocol 9; the device shows it only with "pc text" on)
+    "page_gauges": "cpu,ram,temp,limits",   # its gauges, in order (hostpage.GAUGES)
+    "limits_file": None,       # usage-limits JSON (None = $XDG_CONFIG_HOME/inkvault/limits.json)
     "device_tofu": True,       # remember the first InkVault seen; off after "forget" (set up by hand)
 }
 CHOICES = {"model": ("1.7b", "0.6b", "off"), "model_autostart": (True, False), "device_tofu": (True, False),
            "open_on_connect": (True, False), "host_stats": (True, False), "notify_fill": (True, False),
            "notify_clock": (True, False), "notify_expiry": (True, False), "notify_backup": (True, False),
-           "tz_follow": (True, False)}
+           "tz_follow": (True, False), "host_page": (True, False)}
+PAGE_GAUGES = ("cpu", "ram", "temp", "disk", "limits")
 UID_RE = re.compile(r"^(MOCK|[0-9A-F]{8}-[0-9A-F]{8}-[0-9A-F]{8})$")
 
 
 def _valid(k, v):
     if k == "device_uid":
         return v is None or (isinstance(v, str) and bool(UID_RE.match(v)))
+    if k == "page_gauges":
+        return isinstance(v, str) and all(n in PAGE_GAUGES for n in v.split(",") if n) and len(v) <= 64
+    if k == "limits_file":
+        return v is None or (isinstance(v, str) and 0 < len(v) <= 4096 and "\0" not in v)
     return k in CHOICES and v in CHOICES[k]
 
 

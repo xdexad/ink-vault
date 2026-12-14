@@ -45,12 +45,17 @@ static const char readme[] =
   "\r\n"
   "This drive exists only while the InkVault vault is unlocked and disappears\r\n"
   "when the device locks. Nothing on it is stored: the device (firmware v" FW_VERSION ")\r\n"
-  "builds every sector when the computer reads it. It is read-only.\r\n"
+  "builds every sector when the computer reads it.\r\n"
   "\r\n"
   "Vault files (a VPN profile, a certificate, a key file) are notes whose binding\r\n"
   "is \"file:<name>\". They appear here only after you allow it on the device:\r\n"
   "menu > drive files, hold B4. They stay until the vault locks or you hide them\r\n"
   "again. FILES.TXT says how many there are and whether they are shown.\r\n"
+  "\r\n"
+  "To store a file in the vault, copy it here (up to 3900 bytes) and eject the\r\n"
+  "drive or wait a moment: the device shows its name and size, and a hold of B4\r\n"
+  "keeps it as a vault file. Anything else written here is forgotten when the\r\n"
+  "drive is re-inserted or the vault locks.\r\n"
   "\r\n"
   "InkVault works as a plain USB keyboard without any software.\r\n"
   "Desktop app and local AI agent (Linux), source and install guide:\r\n"
@@ -100,6 +105,21 @@ static struct {
   uint16_t cache_id;                         /* entry whose notes are in cache[] */
   uint16_t cache_len;
 } s;
+
+/* What the computer wrote (sectors kept in the secret RAM until the next eject): reads see it, and a new file in
+ * the root directory is offered to the owner (vdrive_incoming). Of the boot sector only the state byte may change. */
+#define OVL_SLOTS      24u
+#define INCOMING_QUIET_MS 1500u
+static uint16_t ovl_lba[OVL_SLOTS];          /* the sector + 1; 0 = free */
+static uint8_t ovl[OVL_SLOTS][MSC_BLOCK_SIZE] SECRET_RAM_APP;
+static struct {
+  bool dirty;                                /* written since the last look */
+  uint32_t wr_ms;
+  bool pending, too_big, full;
+  uint16_t first, size;
+  char name[VDRIVE_NAME_MAX + 1];
+  uint32_t writes, refused;                  /* console */
+} in;
 
 static vfile_t found[VDRIVE_FILES];
 static vfile_t scan_found[VDRIVE_FILES];
@@ -439,9 +459,32 @@ static bool vault_sector(const layout_t *l, uint32_t ofs, uint8_t *buf)
   return true;
 }
 
+static int ovl_find(uint32_t lba)
+{
+  for (unsigned i = 0; i < OVL_SLOTS; i++) {
+    if (ovl_lba[i] == (uint16_t)(lba + 1u)) return (int)i;
+  }
+  return -1;
+}
+
+static void ovl_wipe(void)
+{
+  crypto_wipe(ovl, sizeof(ovl));
+  memset(ovl_lba, 0, sizeof(ovl_lba));
+  uint32_t w = in.writes, r = in.refused;
+  crypto_wipe(&in, sizeof(in));
+  in.writes = w;
+  in.refused = r;
+}
+
 static bool rd(uint32_t lba, uint8_t *buf)
 {
   if (lba >= VDRIVE_BLOCKS || vault_state() != VAULT_UNLOCKED || !s.inserted) return false;
+  int o = ovl_find(lba);
+  if (o >= 0) {
+    memcpy(buf, ovl[o], MSC_BLOCK_SIZE);
+    return true;
+  }
   memset(buf, 0, MSC_BLOCK_SIZE);
   if (lba == 0u) {
     boot_sector(buf);
@@ -466,7 +509,213 @@ static bool rd(uint32_t lba, uint8_t *buf)
   return true;                               /* free clusters read as zeros */
 }
 
-static const msc_disk_t disk = { VDRIVE_BLOCKS, rd, NULL };   /* read-only */
+/* The boot sector may change only in its state byte (37: Linux marks a mounted FAT "dirty" there). */
+static bool boot_ok(const uint8_t *buf)
+{
+  uint8_t b[MSC_BLOCK_SIZE];
+  memset(b, 0, sizeof(b));
+  boot_sector(b);
+  b[37] = buf[37];
+  return memcmp(b, buf, MSC_BLOCK_SIZE) == 0;
+}
+
+static bool wr(uint32_t lba, const uint8_t *buf)
+{
+  if (lba >= VDRIVE_BLOCKS || vault_state() != VAULT_UNLOCKED || !s.inserted || s.reinsert ||
+      (lba == 0u && !boot_ok(buf))) {
+    in.refused++;
+    return false;
+  }
+  int o = ovl_find(lba);
+  for (unsigned i = 0; o < 0 && i < OVL_SLOTS; i++) {
+    if (ovl_lba[i] == 0u) {
+      o = (int)i;
+      ovl_lba[i] = (uint16_t)(lba + 1u);
+    }
+  }
+  if (o < 0) {                               /* more than the overlay holds: a file too big for the vault */
+    in.full = true;
+    in.refused++;
+    return false;
+  }
+  memcpy(ovl[o], buf, MSC_BLOCK_SIZE);
+  in.dirty = true;
+  in.wr_ms = HAL_GetTick();
+  in.writes++;
+  return true;
+}
+
+static const msc_disk_t disk = { VDRIVE_BLOCKS, rd, wr };
+
+/* ------------------------------------------------------------------ */
+/* A file the computer wrote                                           */
+
+static uint8_t fat_byte_now(uint32_t o)
+{
+  int i = ovl_find(FAT1 + o / MSC_BLOCK_SIZE);
+  return i >= 0 ? ovl[i][o % MSC_BLOCK_SIZE] : fat_byte(o);
+}
+
+static uint16_t fat_get(uint32_t c)
+{
+  uint32_t o = c + c / 2u;
+  uint16_t v = (uint16_t)(fat_byte_now(o) | (uint16_t)fat_byte_now(o + 1u) << 8);
+  return (c & 1u) ? (uint16_t)(v >> 4) : (uint16_t)(v & 0xFFFu);
+}
+
+/* Follows the chain of `first` for `size` bytes; every data sector must be one the computer wrote. Copies
+ * into out (max bytes) when out is given. */
+static bool chain(uint16_t first, uint32_t size, uint8_t *out, uint32_t max)
+{
+  uint32_t c = first, n = (size + MSC_BLOCK_SIZE - 1u) / MSC_BLOCK_SIZE;
+  for (uint32_t k = 0; k < n; k++) {
+    if (c < 2u || c >= CLUSTERS + 2u) return false;
+    int i = ovl_find(DATA + c - 2u);
+    if (i < 0) return false;
+    if (out) {
+      uint32_t ofs = k * MSC_BLOCK_SIZE, left = size - ofs;
+      if (ofs + (left > MSC_BLOCK_SIZE ? MSC_BLOCK_SIZE : left) > max) return false;
+      memcpy(out + ofs, ovl[i], left > MSC_BLOCK_SIZE ? MSC_BLOCK_SIZE : left);
+    }
+    uint16_t next = fat_get(c);
+    if (k + 1u == n) return next >= 0xFF8u;
+    c = next;
+  }
+  return false;
+}
+
+/* A name the vault keeps ("file:<name>" rules): other characters become '_'. */
+static void clean_name(char *n)
+{
+  for (char *p = n; *p; p++) {
+    if (!name_char(*p)) *p = '_';
+  }
+  if (n[0] == '.') n[0] = '_';
+}
+
+/* The written root directory sectors: the first new file (not one of the drive's own) whose data is complete. */
+static void incoming_scan(void)
+{
+  char lfn[VDRIVE_NAME_MAX + 14];
+  bool have_lfn = false;
+  in.pending = in.too_big = false;
+  for (uint32_t lba = ROOT; lba < DATA; lba++) {
+    int i = ovl_find(lba);
+    if (i < 0) {
+      have_lfn = false;
+      continue;
+    }
+    for (unsigned k = 0; k < MSC_BLOCK_SIZE / 32u; k++) {
+      const uint8_t *e = &ovl[i][32u * k];
+      if (e[0] == 0u) return;
+      if (e[0] == 0xE5u) {
+        have_lfn = false;
+        continue;
+      }
+      if (e[11] == 0x0Fu) {                  /* long name piece: 13 UCS-2 characters, numbered from 1 */
+        unsigned seq = e[0] & 0x1Fu;
+        if (e[0] & 0x40u) {
+          memset(lfn, 0, sizeof(lfn));
+          have_lfn = true;
+        }
+        static const uint8_t pos[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+        for (unsigned j = 0; have_lfn && seq >= 1u && j < 13u; j++) {
+          unsigned at = (seq - 1u) * 13u + j;
+          uint16_t ch = (uint16_t)(e[pos[j]] | (uint16_t)e[pos[j] + 1u] << 8);
+          if (at >= sizeof(lfn) - 1u || ch == 0xFFFFu) continue;
+          lfn[at] = (char)(ch == 0u ? '\0' : (ch < 0x80u ? ch : '_'));
+        }
+        continue;
+      }
+      bool use_lfn = have_lfn;
+      have_lfn = false;
+      if (e[11] & 0x1Eu) continue;           /* hidden, system, volume label, directory */
+      if (e[0] == '.' || (use_lfn && lfn[0] == '.')) continue;   /* "._name" and other dot files of macOS */
+      uint16_t first = (uint16_t)(e[26] | (uint16_t)e[27] << 8);
+      uint32_t size = (uint32_t)e[28] | (uint32_t)e[29] << 8 | (uint32_t)e[30] << 16 | (uint32_t)e[31] << 24;
+      if (first < 2u || size == 0u || fat_entry(first) != 0u) continue;   /* empty, or one of the drive's own */
+      char name[VDRIVE_NAME_MAX + 1];
+      if (use_lfn && lfn[0]) {
+        lfn[VDRIVE_NAME_MAX] = '\0';                       /* longer names are cut */
+        memcpy(name, lfn, VDRIVE_NAME_MAX + 1u);
+      } else {                               /* 8.3: "NAME    EXT" -> "NAME.EXT" */
+        unsigned b = 0;
+        for (unsigned j = 0; j < 8u && e[j] != ' '; j++) name[b++] = (char)e[j];
+        if (e[8] != ' ') name[b++] = '.';
+        for (unsigned j = 8; j < 11u && e[j] != ' '; j++) name[b++] = (char)e[j];
+        name[b] = '\0';
+      }
+      clean_name(name);
+      if (size > ENTRY_NOTES_MAX) {
+        in.too_big = true;
+      } else if (!chain(first, size, NULL, 0)) {
+        continue;                            /* not all of it written yet */
+      }
+      in.pending = true;
+      in.first = first;
+      in.size = size > 0xFFFFu ? 0xFFFFu : (uint16_t)size;
+      memcpy(in.name, name, sizeof(in.name));
+      return;
+    }
+  }
+}
+
+static void eject(void);
+
+/* The computer's view is dropped: eject now, insert again once it noticed (as after a change). */
+static void reinsert_now(void)
+{
+  eject();
+  s.reinsert = true;
+  s.seen = false;
+  s.eject_ms = s.last_eject = HAL_GetTick();
+  s.eject_seen = usb_msc_no_medium_answers();
+  s.last_seen = s.last_insert = 0;
+  s.ejects++;
+}
+
+bool vdrive_incoming(char name[VDRIVE_NAME_MAX + 1], uint16_t *size, bool *too_big)
+{
+  if (!in.pending || vault_state() != VAULT_UNLOCKED) return false;
+  memcpy(name, in.name, VDRIVE_NAME_MAX + 1);
+  *size = in.size;
+  *too_big = in.too_big || in.full;
+  return true;
+}
+
+void vdrive_incoming_drop(void)
+{
+  if (!in.pending && !in.dirty && ovl_lba[0] == 0u) return;
+  reinsert_now();                            /* eject() wipes what was written */
+}
+
+vlog_result_t vdrive_incoming_save(uint16_t *id)
+{
+  *id = 0;
+  if (!in.pending || in.too_big || in.full || vault_state() != VAULT_UNLOCKED) return VLOG_ERR_TOO_BIG;
+  cache_drop();
+  vlog_result_t r = VLOG_ERR_NOT_FOUND;
+  if (chain(in.first, in.size, cache, sizeof(cache))) {
+    char url[5 + VDRIVE_NAME_MAX + 1];
+    snprintf(url, sizeof(url), "file:%s", in.name);
+    entry_field_desc_t f[3] = { { FIELD_TITLE, (uint16_t)(strlen(in.name) > 24u ? 24u : strlen(in.name)), in.name },
+                                { FIELD_URL, (uint16_t)strlen(url), url },
+                                { FIELD_NOTES, in.size, cache } };
+    r = entry_write(id, ENTRY_NOTE, f, 3);
+  }
+  cache_drop();
+  reinsert_now();
+  return r;
+}
+
+void vdrive_write_stats(uint32_t *writes, uint32_t *refused, uint32_t *slots)
+{
+  uint32_t n = 0;
+  for (unsigned i = 0; i < OVL_SLOTS; i++) n += ovl_lba[i] != 0u;
+  *writes = in.writes;
+  *refused = in.refused;
+  *slots = n;
+}
 
 /* ------------------------------------------------------------------ */
 /* Presence                                                             */
@@ -488,6 +737,7 @@ static void eject(void)
   usb_msc_set_present(false);
   s.inserted = false;
   cache_drop();
+  ovl_wipe();
 }
 
 static void insert(void)
@@ -501,6 +751,8 @@ const msc_disk_t *vdrive_init(void)
 {
   memset(&s, 0, sizeof(s));
   wipe();
+  ovl_wipe();
+  usb_msc_set_write_protect(false);          /* writes stay in RAM until the owner saves a file (vdrive_incoming) */
   return &disk;
 }
 
@@ -541,6 +793,11 @@ void vdrive_poll(void)
     insert();
     return;
   }
+  if (in.dirty && (HAL_GetTick() - in.wr_ms) >= INCOMING_QUIET_MS) {   /* the computer stopped writing: a new file? */
+    in.dirty = false;
+    incoming_scan();
+  }
+  if (in.pending) return;                    /* the owner decides first (save or drop re-inserts) */
   /* what the computer has differs from the vault now: the file list, or (files shown) any entry */
   if (s.have_sum != s.shown_sum || s.files_on != s.shown_files || (s.files_on && s.have_gen != s.shown_gen)) {
     eject();
@@ -580,6 +837,15 @@ bool vdrive_files_shown(void)
 int vdrive_file_count(void)
 {
   return s.have ? (int)s.n : -1;
+}
+
+bool vdrive_file(uint8_t i, uint16_t *id, uint16_t *size, char name[VDRIVE_NAME_MAX + 1u])
+{
+  if (!s.have || i >= s.n) return false;
+  *id = found[i].id;
+  *size = found[i].size;
+  memcpy(name, found[i].name, VDRIVE_NAME_MAX + 1u);
+  return true;
 }
 
 void vdrive_hide(void)

@@ -10,6 +10,7 @@ from .ctl import CtlServer
 from .devicemgr import DeviceManager, MockBoard
 from .events import Bus, scrub
 from .filljob import FillRunner, notify
+from .hostpage import HostPage
 from .hoststatus import HostStatus
 from .httpapi import ApiServer
 from .llmctl import AgentHealth
@@ -22,7 +23,7 @@ VIEWS_OK = ("device", "vault", "history", "backup", "settings", "setup")
 # App gate: what needs the owner's verified, unlocked InkVault
 GATED_OPS = {"session", "refresh", "put", "delete", "totp", "demo", "backup", "restore", "settings", "setting", "audit"}
 USER_SETTINGS = ("model", "model_autostart", "open_on_connect", "host_stats", "notify_fill", "notify_clock",
-                 "notify_expiry", "notify_backup", "tz_follow")       # what the UI may change through /api/settings
+                 "notify_expiry", "notify_backup", "tz_follow", "host_page", "page_gauges")       # what the UI may change through /api/settings
 GATE_TEXT = {
     "no_device": "Connect your InkVault.",
     "not_set_up": "Set up first: confirm that the connected InkVault is yours (Setup guide, step 1).",
@@ -79,6 +80,8 @@ class App:
                                tz_allowed=lambda: self.gate()["ok"], on_settings=self._device_settings_changed)
         self.host_status = HostStatus(self.bus, self.devices, self.settings, self.ops,     # idle-screen numbers and codes: also
                                       allowed=lambda: self.gate()["state"] in ("ok", "locked"))  # locked (numbers)
+        self.host_page = HostPage(self.bus, self.devices, self.settings,                  # the status page: the owner's
+                                  allowed=lambda: self.gate()["ok"])                       # verified, unlocked device
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -86,6 +89,7 @@ class App:
         self.devices.start()
         self.clock.start()
         self.host_status.start()
+        self.host_page.start()
         threading.Thread(target=self.http.serve_forever, name="http", daemon=True).start()
         self.ctl_server.serve_in_thread()
         threading.Thread(target=self._doctor_loop, name="doctor-loop", daemon=True).start()
@@ -103,6 +107,7 @@ class App:
         self.ctl_server.server_close()
         self.clock.stop()
         self.host_status.stop()
+        self.host_page.stop()
         self.devices.stop()
         self._done.set()
 
@@ -203,6 +208,7 @@ class App:
             "device": self.devices.state(),
             "clock": self.clock.status,
             "host_status": self.host_status.status,
+            "host_page": self.host_page.status,
             "agent": self.health.state(),
             "fills": self.fills.history[-20:],
             "vault": self.ops.state(),
@@ -275,6 +281,8 @@ class App:
         elif path == "/api/ui/ack":                   # an open app window answered a ui_show
             self._ui_ack.set()
             ok, msg = True, "ok"
+        elif path == "/api/page/note":
+            ok, msg = self.host_page.set_note(body.get("text", ""))
         elif path == "/api/clock/sync":
             ok, msg = self.clock.sync_now()
         elif path == "/api/demo-page":
@@ -346,6 +354,8 @@ class App:
             ok, msg = self._op(str(req.get("kind")), req.get("body") or {})
         elif cmd == "remember":
             ok, msg = self.remember_device(replace=True)
+        elif cmd == "note":                                      # the status page's note ("" clears it)
+            ok, msg = self.host_page.set_note(req.get("text", ""))
         elif cmd in ("connect", "disconnect"):
             now = self.devices.release(cmd == "disconnect")
             ok, msg = True, (cmd + "ed") if now else "the device is busy: %s when the current operation ends" % cmd

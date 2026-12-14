@@ -487,10 +487,7 @@ vault_result_t vault_save_settings2(uint32_t settings, uint16_t ext)
   /* Locking later (or never) or switching the USB-loss lock off is stored only after the owner held B4
    * on the kernel's band naming the new values (kconfirm.h); stricter values need nothing. */
   if (kernel_serving((const void *)vault_save_settings2) && settings_weaker(cur.settings, vault_settings_ext(), settings, ext)) {
-    uint16_t al = 0;
-    bool usb = false;
-    settings_guard(settings, ext, &al, &usb);
-    if (!kconfirm_take(KC_OP_SETTINGS, kconfirm_settings_arg(al, usb))) return VAULT_ERR_HOLD;
+    if (!kconfirm_take(KC_OP_SETTINGS, settings_guard_arg(settings, ext))) return VAULT_ERR_HOLD;
   }
   state_rec_t rec = cur;                  /* same key, salt, counter: only the settings change */
   rec.settings = settings;

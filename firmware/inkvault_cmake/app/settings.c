@@ -19,6 +19,7 @@
 const uint16_t settings_autolock_s[SETTINGS_AUTOLOCK_COUNT] = { 0, 30, 60, 120, 300, 600 };
 const uint16_t settings_sleep_s[SETTINGS_SLEEP_COUNT] = { 0, 60, 120, 300, 600 };
 const uint16_t settings_idle_s[SETTINGS_IDLE_COUNT] = { 0, 60, 120, 300, 600 };
+const uint16_t settings_clean_min[SETTINGS_CLEAN_COUNT] = { 600, 30, 60, 180 };
 
 #define DEFAULT_AUTOLOCK 3u     /* 2 min */
 #define DEFAULT_SLEEP    3u     /* 5 min */
@@ -41,6 +42,8 @@ void settings_defaults(settings_t *s)
   s->host_info = true;
   s->sort_az = false;
   s->dark = false;
+  s->host_text = false;
+  s->clean = 0;
   pwgen_defaults(&s->gen);
 }
 
@@ -122,12 +125,14 @@ void settings_unpack_ext(uint8_t b, settings_t *s)
 
 uint8_t settings_pack_ext2(const settings_t *s)
 {
-  return s->dark ? 1u : 0u;
+  return (uint8_t)((s->dark ? 1u : 0u) | (s->host_text ? 2u : 0u) | (uint8_t)((s->clean & 3u) << 2));
 }
 
 void settings_unpack_ext2(uint8_t b, settings_t *s)
 {
   s->dark = (b & 1u) != 0u;
+  s->host_text = (b & 2u) != 0u;
+  s->clean = (uint8_t)((b >> 2) & 3u);
 }
 
 const char *settings_full_str(uint8_t mode)
@@ -152,5 +157,19 @@ bool settings_weaker(uint32_t old_w, uint16_t old_ext, uint32_t new_w, uint16_t 
   settings_guard(old_w, old_ext, &a0, &u0);
   settings_guard(new_w, new_ext, &a1, &u1);
   bool later = a0 != 0u && (a1 == 0u || a1 > a0);
-  return later || (u0 && !u1);
+  return later || (u0 && !u1) || (!settings_host_text(old_ext) && settings_host_text(new_ext));
+}
+
+bool settings_host_text(uint16_t ext)
+{
+  return (ext & 0x200u) != 0u;
+}
+
+uint32_t settings_guard_arg(uint32_t w, uint16_t ext)
+{
+  uint16_t al = 0;
+  bool usb = false;
+  settings_guard(w, ext, &al, &usb);
+  /* the layout of kconfirm_settings_arg() (kconfirm.h) plus bit 17 computer text */
+  return (uint32_t)al | (usb ? 1u << 16 : 0u) | (settings_host_text(ext) ? 1u << 17 : 0u);
 }

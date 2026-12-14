@@ -158,7 +158,7 @@ static uint32_t setting_arg(const uint8_t *p, uint16_t len)
   bool usb = ui_usb_lock();
   if (len == 3u && p[0] == SET_AUTOLOCK) al = (uint32_t)p[1] | (uint32_t)p[2] << 8;
   if (len == 2u && p[0] == SET_USB_LOCK) usb = p[1] != 0u;
-  return kconfirm_settings_arg(al, usb);
+  return kconfirm_settings_arg(al, usb) | (ui_host_text() ? 1u << 17 : 0u);   /* computer text stays as it is */
 }
 
 static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, const char *const lines[5])
@@ -634,6 +634,32 @@ uint8_t link_vault_host_status(const uint8_t *p, uint16_t len)
   return LINK_OK;
 }
 
+/* ------------------------------------------------------------------ */
+/* HOST_PAGE (v9)                                                      */
+
+#define HOST_PAGE_MIN_MS 2000u          /* rate limit */
+
+/* Weak fallback for builds without the UI (fuzz harness); ui_hostpage.c has the real one. */
+__attribute__((weak)) void ui_host_page(const host_page_t *p) { (void)p; }
+
+uint8_t link_vault_host_page(const uint8_t *p, uint16_t len, bool secure)
+{
+  static uint32_t last_ms;
+  static bool seen;
+  static host_page_t pg;
+  if (!secure) return LINK_ERR_NOT_PAIRED;                   /* a paired computer only */
+  host_page_result_t r = host_page_parse(p, len, &pg);
+  if (r != HOST_PAGE_OK) return r == HOST_PAGE_ERR_LENGTH ? LINK_ERR_LENGTH : LINK_ERR_VALUE;
+  if (!unlocked()) return LINK_ERR_LOCKED;
+  if (!ui_host_info() || !ui_host_text()) return LINK_ERR_DENIED;
+  uint32_t now = HAL_GetTick();
+  if (seen && (now - last_ms) < HOST_PAGE_MIN_MS) return LINK_ERR_BUSY;
+  seen = true;
+  last_ms = now;
+  ui_host_page(&pg);
+  return LINK_OK;
+}
+
 /* SET_TIME (link.c asks first): true = set it now, else *status is the answer. */
 bool link_vault_time_check(uint32_t unix_s, uint8_t *status)
 {
@@ -930,7 +956,7 @@ static uint8_t cmd_get(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *o
 
 /* Response: version 1, mode u8 (0 strict, 1 geek), autolock_s u16, sleep_s u16, tz_min i16,
  * full_refresh u8 (0 rare, 1 normal, 2 off), leds u8, idle_s u16, usb_lock u8, host_info u8,
- * list_order u8 (0 added, 1 A-Z), theme u8 (0 light, 1 dark);
+ * list_order u8 (0 added, 1 A-Z), theme u8 (0 light, 1 dark), host_text u8 (v9: computer text, device-only);
  * older firmware ends earlier.
  * Readable without a session: nothing secret. */
 static uint8_t cmd_settings_get(uint16_t len, uint8_t *out, uint16_t *olen)
@@ -948,7 +974,8 @@ static uint8_t cmd_settings_get(uint16_t len, uint8_t *out, uint16_t *olen)
   out[13] = ui_host_info() ? 1u : 0u;
   out[14] = ui_sort_az() ? 1u : 0u;
   out[15] = ui_dark() ? 1u : 0u;
-  *olen = 16;
+  out[16] = ui_host_text() ? 1u : 0u;
+  *olen = 17;
   return LINK_OK;
 }
 

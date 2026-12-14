@@ -68,7 +68,8 @@ bool rtc_clock_set_app(uint32_t unix_s);
 void kconfirm_virtual(uint32_t mask);
 void kconfirm_grant_dev(uint32_t op, uint32_t arg);
 
-/* The value KC_OP_SETTINGS binds to: auto-lock seconds (0 = off) and the usb lock. */
+/* The value KC_OP_SETTINGS binds to: auto-lock seconds (0 = off) and the usb lock; bit 17 computer text on
+ * (settings_guard_arg() builds the whole value from the stored words). */
 static inline uint32_t kconfirm_settings_arg(uint32_t autolock_s, bool usb_lock)
 {
   return (autolock_s & 0xFFFFu) | (usb_lock ? 1u << 16 : 0u);

@@ -31,7 +31,9 @@ PURE = {
     'settings_full_str', 'settings_seconds_str', 'settings_tz_str', 'settings_pack', 'settings_unpack',
     'settings_pack_ext', 'settings_unpack_ext', 'settings_pack_ext2', 'settings_unpack_ext2', 'settings_defaults',
     'settings_autolock_s', 'settings_idle_s', 'settings_sleep_s',   # const tables (flash)
-    'settings_guard', 'settings_weaker',                            # decode two settings words
+    'settings_clean_min',
+    'settings_guard', 'settings_weaker', 'settings_guard_arg',      # decode two settings words
+    'settings_host_text',
     'entry_expiry_days', 'audit_decode', 'backup_words_phrase',
     'sandbox_data', 'sandbox_base', 'mpu_app_ram_start', 'mpu_app_ram_end', 'mpu_kernel_ram_addr',
     'kernel_app_stack_size',                                        # linker symbols only

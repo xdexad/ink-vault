@@ -886,6 +886,9 @@ function renderHostStatus() {
   const h = S.hostStatus || {};
   $("hs-state").textContent = !h.time ? "Not sent yet (sent while the device is connected and unlocked)."
     : (h.state === "sent" ? "Last sent " + hhmm(h.time) + ": " + h.text : h.text);
+  const p = S.hostPage || {};
+  $("hp-state").textContent = !p.time ? "Not sent yet (protocol 9 firmware, paired, unlocked, \"pc text\" on)."
+    : (p.state === "sent" ? "Last sent " + hhmm(p.time) + ": " + p.text : p.text);
 }
 
 function renderSettings() {
@@ -940,6 +943,7 @@ function onEvent(ev) {
       }
       break;
     case "host_status": S.hostStatus = d; renderHostStatus(); break;
+    case "host_page": S.hostPage = d; renderHostStatus(); break;
     case "agent": S.agent = d; renderAgent(); break;
     case "settings": S.settings = d; renderSettings(); break;
     case "vault": {
@@ -1008,6 +1012,7 @@ async function loadState() {
   S.gate = s.gate || null;
   S.clock = s.clock || null;
   S.hostStatus = s.host_status || null;
+  S.hostPage = s.host_page || null;
   S.op = s.vault && s.vault.current || null;
   lastId = s.daemon.last_event || 0;
   const lastFlow = [...S.fills].reverse().find((x) => x.flow);

@@ -1,15 +1,15 @@
-# InkVault companion link protocol — version 8
+# InkVault companion link protocol — version 9
 
 Binary request/response protocol between the host tool (companion app) and the device.
 Firmware: `firmware/inkvault_cmake/app/link/`. Reference host client: `firmware/tools/inkvault_link.py`.
-Status: **v8**. v1 had the device commands only; v2 adds
+Status: **v9**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
 link, the audit log, payment cards and the host status line; v5 adds paired computers (PAIR_RESUME: a paired
 computer reopens the encrypted link after an unlock without a new code); v6 adds APPEND (long notes); v7 adds
 DEVICE_PROOF (the device proves which chip it is, also while locked); v8 adds BOOT_UPDATE (the firmware replaces
-the bootloader). Each version is a superset of the previous one;
+the bootloader); v9 adds HOST_PAGE (the computer's status page in its own words, encrypted link only). Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -103,6 +103,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
 | 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B; works locked and plain (v7, see "Device proof") |
 | 0x35 | BOOT_UPDATE | `sub u8` + data, see "Bootloader self-update" | `status u8` (+ check data); install: 7 → POLL → `status u8` (v8; needs a session) |
+| 0x36 | HOST_PAGE | `ver u8 = 1`, `flags u8`, `n u8` (0–6), n × {`pct u8`, `llen u8`, label, `tlen u8`, text}, [`nlen u8`, note] | — (v9; inside SECURE only; see "Status page") |
 
 `GET_INFO.flags`: bit 0 RTC set, bit 1 vault present, bit 2 unlocked, bit 3 USB drive medium
 present, bit 4 USB drive writable, bit 5 companion session open (v2), bit 6 a fill is active,
@@ -433,7 +434,8 @@ SETTINGS_GET (0x26) needs no session and returns nothing secret (also allowed pl
 `ver u8 = 1`, `mode u8` (0 strict, 1 geek), `autolock_s u16`, `sleep_s u16`, `tz_min i16`, `full_refresh u8`
 (0 rare, 1 normal, 2 off), `leds u8`, `idle_s u16` (the idle screen, 0 = off; firmware without the idle screen ends after
 `leds`, Python then reports `idle_s` None), `usb_lock u8`, `host_info u8` (both None from older
-firmware), `list_order u8` (0 as added, 1 A-Z), `theme u8` (0 light, 1 dark) (both None before 0.15).
+firmware), `list_order u8` (0 as added, 1 A-Z), `theme u8` (0 light, 1 dark) (both None before 0.15), `host_text u8` (v9: "pc text", the status page; set on the
+device only, with a hold).
 
 SETTINGS_SET (0x27) `field u8` + value: 1 mode u8 0/1, 2 autolock_s u16 ∈ {30, 60, 120, 300, 600} (off only on
 the device), 3 sleep_s u16 ∈ {0, 60, 120, 300, 600}, 4 tz_min i16 (−720…840, step 15), 5 full_refresh u8 0–2,
@@ -588,14 +590,38 @@ valid. Python: `FillSession.expires_days` (None for 0x7FFF or older firmware), `
 
 HOST_STATUS 0x29 shows the computer's CPU / RAM load and the newest notice code on the idle screen only (never on
 a request or PIN screen). Plain allowed after a pairing (numbers and codes only). Not activity: it does not reset the
-idle / auto-lock / standby timers (`power_note_activity` skipped for this frame; inside SECURE the outer frame still
-counts). Answers: 2 bad length, 5 bad version / value / code, 8 vault locked, 4 switched off on the device (setting
+idle / auto-lock / standby timers (`power_note_activity` skipped for this frame, also inside SECURE since v9). Answers: 2 bad length, 5 bad version / value / code, 8 vault locked, 4 switched off on the device (setting
 "host info"), 6 sooner than 5 s after the last accepted one, 1 on firmware without it. Codes (device texts, never
 host text): 1 fill done, 2 fill blocked (!), 3 clock synced, 4 entry expires (!), 5 backup due (!); the arg is kept
 by the app (the device never names an entry or site on the idle screen). A notice is cleared by any key and on lock;
 no packet for 30 s → `--`. Redraw at most every 10 s for changed numbers (≥ 5 points), at once for a new code.
 Python: `dev.host_status(cpu_pct, ram_pct, codes=[(code | name, arg)])`, MockDevice `host_status_last`. Console:
 `ui host <cpu> <ram> [code]`, `ui hostinfo on|off`.
+
+## Status page (v9)
+
+HOST_PAGE 0x36 carries the computer's **own words**, so it has stricter rules than HOST_STATUS: it is accepted only
+**inside SECURE** (a paired computer; plain → 17), only while **unlocked** (8), and only with both "host info" and
+**"pc text"** on (4). "pc text" is off by default; switching it on counts as a weaker setting, so the kernel stores it
+only after the owner held B4 on its band ("WEAKER +PC TEXT"); SETTINGS_SET cannot switch it. At most one page per
+2 s (6). Not activity.
+
+Request: `ver u8 = 1`, `flags u8` (bit 0: a note follows and replaces the shown one; bit 1: clear the note; never
+both; other bits 0), `n u8` (0–6), n × {`pct u8` (0–100, 255 = no bar), `llen u8` (1–8), label, `tlen u8` (0–8),
+text}, then with bit 0 `nlen u8` (1–96) and the note. All text is printable ASCII (0x20–0x7E); anything else → 5;
+the request must end exactly after the last field (2). The gauges replace the previous ones; the note stays until
+replaced, cleared or the vault locks.
+
+The device shows the page only on the idle screen, under the clock, inside an inverted **FROM COMPUTER** frame:
+one row per gauge (label, text on the right, a bar under it) and the note word-wrapped below; a note longer than the
+box turns its page every 6 s (`2/3` in the corner). Never on the lock screen, a request or PIN screen or the list.
+No page for 2 minutes → the normal idle screen again. Locking drops the page. Redraws: a new note at once (at most
+every 3 s), changed gauges (≥ 5 points or new text) at most every 10 s.
+
+Python: `dev.host_page([(label, pct | None, text)], note=None | str, clear_note=False)`; `wire.encode_host_page()`
+cuts labels / texts to 8 characters and the note to 96 and replaces non-ASCII with `?`. MockDevice
+`host_page_last`. Console: `ui hosttext on|off`, `ui page` (state), `ui page demo [note]` (development builds:
+a sample page).
 
 ## USB drive and USB loss
 

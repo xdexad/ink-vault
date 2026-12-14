@@ -40,6 +40,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/link/cobs.c
   app/link/link.c
   app/link/link_vault.c
+  app/link/host_page.c
   app/link/link_fill.c
   app/link/fill_policy.c
   app/link/put_scan.c
@@ -80,6 +81,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/ui/ui.c
   app/ui/ui_about.c
   app/ui/ui_drive.c
+  app/ui/ui_hostpage.c
   app/ui/ui_anim.c
   app/ui/ui_draw.c
   app/ui/ui_gen.c

@@ -34,6 +34,9 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$APP/ui" \
   "$HERE/test_fp_art.c" "$APP/ui/fp_art.c" -o "$OUT/test_fp_art"
 "$OUT/test_fp_art"
 "$OUT/test_list_sort"
+gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I"$APP/link" \
+  "$HERE/test_host_page.c" "$APP/link/host_page.c" -o "$OUT/test_host_page"
+"$OUT/test_host_page"
 gcc -std=c11 -Wall -Wextra -Werror -I"$APP/link" \
   "$HERE/test_fill_policy.c" "$APP/link/fill_policy.c" -o "$OUT/test_fill_policy"
 "$OUT/test_fill_policy"

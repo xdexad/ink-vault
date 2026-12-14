@@ -516,12 +516,20 @@ static void render_idle(bool full)
   uint32_t t = ui_now_unix(&valid);
   char s[32];
   ui_status_bar("inkvault", "idle", false);
+  bool page = ui_host_page_active();
   if (valid) {
     rtc_datetime_t dt;
     local_time(t, &dt);
     snprintf(s, sizeof(s), "%02u:%02u", dt.hour, dt.min);
-    ui_text_center(22, s, UF_32B, GFX_BLACK);
+    ui_text_center(page ? 19 : 22, s, page ? UF_24B : UF_32B, GFX_BLACK);
     u.drawn_minute = (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u;
+  }
+  if (page) {                                   /* the computer's page instead of the fox and the host bars */
+    ui_host_page_render(46, 224);
+    ui_text_center(228, "other keys: continue", UF_12, GFX_BLACK);
+    ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
+    ui_softkeys(k);
+    return;
   }
   if (u.set.geek) ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, 60, false, false);
   else ui_logo(IVG_LOGO_DROP_SMALL, 54, 62, false);
@@ -950,6 +958,21 @@ void ui_set_usb_lock(bool on) { u.set.usb_lock = on; ui_settings_mark(); (void)u
 bool ui_usb_lock(void) { return u.set.usb_lock; }
 void ui_set_host_info(bool on) { u.set.host_info = on; ui_settings_mark(); (void)ui_settings_commit(true); }
 bool ui_host_info(void) { return u.set.host_info; }
+void ui_set_host_text(bool on) { u.set.host_text = on; ui_settings_mark(); (void)ui_settings_commit(true); }
+bool ui_host_text(void) { return u.set.host_text; }
+bool ui_set_clean_time(uint16_t minutes)
+{
+  for (uint8_t k = 0; k < SETTINGS_CLEAN_COUNT; k++) {
+    if (settings_clean_min[k] == minutes) {
+      u.set.clean = k;
+      ui_settings_mark();
+      (void)ui_settings_commit(true);
+      return true;
+    }
+  }
+  return false;
+}
+uint16_t ui_clean_time(void) { return settings_clean_min[u.set.clean < SETTINGS_CLEAN_COUNT ? u.set.clean : 0u]; }
 void ui_set_sort_az(bool on) { u.set.sort_az = on; ui_settings_mark(); (void)ui_settings_commit(true); ui_redraw(); }
 bool ui_sort_az(void) { return u.set.sort_az; }
 void ui_set_dark(bool on) { u.set.dark = on; ui_settings_mark(); (void)ui_settings_commit(true); }
@@ -1045,6 +1068,8 @@ void ui_tick(void)
   usb_loss_check(now);
   if (may_idle(now)) go_idle();
   host_idle_tick(now);
+  ui_host_page_tick(now);
+  ui_drive_tick();
   ui_qr_tick();
 #if INKVAULT_GAMES
   games_tick();
@@ -1052,6 +1077,7 @@ void ui_tick(void)
   static bool was_unlocked;
   bool unlocked = (vault_state() == VAULT_UNLOCKED);
   if (unlocked && !was_unlocked) u.last_input_ms = now;   /* the auto-lock time counts from the unlock */
+  if (!unlocked && was_unlocked) ui_host_page_clear();     /* the computer's words do not outlive the session */
   was_unlocked = unlocked;
   uint32_t autolock_s = settings_autolock_s[u.set.autolock];
   if (unlocked && autolock_s != 0u &&
@@ -1121,9 +1147,11 @@ bool ui_settings_commit(bool store)
     settings_t old;
     (void)settings_unpack(vault_settings(), &old);
     settings_unpack_ext((uint8_t)vault_settings_ext(), &old);
+    settings_unpack_ext2((uint8_t)(vault_settings_ext() >> 8), &old);
     u.set.autolock = old.autolock;
     u.set.usb_lock = old.usb_lock;
-    console_puts("[ui] weaker auto-lock / usb lock not stored: no B4 hold\n");
+    u.set.host_text = old.host_text;
+    console_puts("[ui] weaker auto-lock / usb lock / computer text not stored: no B4 hold\n");
     ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
     r = vault_save_settings2(settings_pack(&u.set), ext);
   }
@@ -1138,10 +1166,7 @@ bool ui_settings_weaker(uint32_t *arg)
   uint16_t ext = (uint16_t)(settings_pack_ext(&u.set) | (uint16_t)settings_pack_ext2(&u.set) << 8);
   uint32_t w = settings_pack(&u.set);
   if (!settings_weaker(vault_settings(), vault_settings_ext(), w, ext)) return false;
-  uint16_t al = 0;
-  bool usb = false;
-  settings_guard(w, ext, &al, &usb);
-  *arg = kconfirm_settings_arg(al, usb);
+  *arg = settings_guard_arg(w, ext);
   return true;
 }
 
@@ -1186,6 +1211,13 @@ bool ui_show_qr(uint16_t id)
 {
   if (vault_state() != VAULT_UNLOCKED) return false;
   return ui_vault_qr(id);
+}
+
+bool ui_open_drive(void)
+{
+  if (vault_state() != VAULT_UNLOCKED) return false;
+  ui_drive_open(UI_LIST);
+  return true;
 }
 
 bool ui_open_entry(uint16_t id)

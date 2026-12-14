@@ -100,6 +100,13 @@ class _MockConn:
                  secure_required=st.paired or st.pair_known)
         return i
 
+    def host_page(self, *a, **kw):
+        """The board's pairing and lock state decide, like the device's encrypted link."""
+        self._check()
+        st = self._board.store
+        self._dev._paired, self._dev._locked = bool(st.paired), not st.unlocked
+        return self._dev.host_page(*a, **kw)
+
     def fill_begin(self, plan, on_pending=None, flow=None):
         """flow (the flow grant) is passed through: the no-hardware demo gets one hold per sign-in, like the device."""
         self._check()

@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 8
+PROTO = 9
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -28,6 +28,42 @@ CMD_SETTINGS_GET, CMD_SETTINGS_SET = 0x26, 0x27
 CMD_FILL_STEP = 0x28       # next page of a flow grant
 CMD_HOST_STATUS = 0x29     # CPU/RAM + notice codes for the idle screen
 HOST_CODES = {"fill_done": 1, "fill_blocked": 2, "clock_synced": 3, "entry_expires": 4, "backup_due": 5}
+CMD_HOST_PAGE = 0x36       # v9: the computer's status page with its own words (SECURE only)
+PAGE_GAUGES, PAGE_LABEL, PAGE_TEXT, PAGE_NOTE = 6, 8, 8, 96
+
+
+def _page_text(s, lo, hi, what):
+    s = "".join(ch if 0x20 <= ord(ch) <= 0x7E else "?" for ch in str(s))[:hi]
+    if len(s) < lo:
+        raise PlanError("%s: %d..%d printable ASCII characters" % (what, lo, hi))
+    return s.encode("ascii")
+
+
+def encode_host_page(gauges=(), note=None, clear_note=False):
+    """HOST_PAGE payload. gauges: [(label, percent or None, text)], at most 6; labels and texts are cut to 8
+    characters, the note to 96, anything outside printable ASCII becomes '?'. note=None keeps the note the
+    device shows, clear_note=True removes it."""
+    gauges = list(gauges)
+    if len(gauges) > PAGE_GAUGES:
+        raise PlanError("at most %d gauges" % PAGE_GAUGES)
+    if note is not None and clear_note:
+        raise PlanError("a note or clear_note, not both")
+    flags = (1 if note is not None else 0) | (2 if clear_note else 0)
+    out = bytes([1, flags, len(gauges)])
+    for label, pct, text in gauges:
+        if pct is None:
+            p = 255
+        else:
+            p = int(round(pct))
+            if not 0 <= p <= 100:
+                raise PlanError("percent 0..100 (None = no bar)")
+        lab = _page_text(label, 1, PAGE_LABEL, "label")
+        txt = _page_text(text or "", 0, PAGE_TEXT, "text")
+        out += bytes([p, len(lab)]) + lab + bytes([len(txt)]) + txt
+    if note is not None:
+        n = _page_text(note, 1, PAGE_NOTE, "note")
+        out += bytes([len(n)]) + n
+    return out
 
 
 def encode_host_status(cpu_pct, ram_pct, codes=()):
@@ -108,7 +144,8 @@ def decode_settings(d):
     host_info = bool(d[13]) if len(d) >= 14 else None                      # host status on the idle screen
     list_order = (LIST_ORDER[d[14]] if d[14] < 2 else "?") if len(d) >= 16 else None   # entry list order
     theme = (THEME[d[15]] if d[15] < 2 else "?") if len(d) >= 16 else None             # light / dark
-    return {"mode": "geek" if mode else "strict", "autolock_s": autolock, "sleep_s": sleep, "tz_min": tz,
+    host_text = bool(d[16]) if len(d) >= 17 else None                      # v9: the computer's own words (device-only)
+    return {"host_text": host_text, "mode": "geek" if mode else "strict", "autolock_s": autolock, "sleep_s": sleep, "tz_min": tz,
             "full_refresh": FULL_REFRESH[full] if full < 3 else "?", "leds": bool(leds), "idle_s": idle,
             "usb_lock": usb_lock, "host_info": host_info, "list_order": list_order, "theme": theme}
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24

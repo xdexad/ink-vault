@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Status page from the computer** (link protocol 9, HOST_PAGE 0x36): a paired computer may show up to six gauges
+  (label, bar, short text) and one note on the idle screen, inside an inverted "FROM COMPUTER" frame; a long note
+  turns its page every 6 s. Only over the encrypted link, only while unlocked, only with the new setting **pc text**
+  on (off by default; switching it on needs a hold of B4, the kernel's band says "WEAKER +PC TEXT"). Locking drops
+  the page. Console: `ui page [demo]`, `ui hosttext on|off`.
+- Desktop app: sends the page every 30 s with CPU, memory, temperature, disk and **usage limits** read from
+  `limits.json` (named windows with percent and reset time, written by any tool), and a note from
+  `python3 -m inkvault_app ctl note "text"` or `POST /api/page/note`. Setting "Send the status page"; `page_gauges` picks the gauges.
+
+- **File manager on the device**: menu → drive files lists the vault files (name, size); OPEN shows one (name,
+  size, entry; never its content), ENTRY opens its entry, DELETE deletes it after a hold of B4 on the kernel's
+  "DELETE <title>" band. Showing and hiding the files on the drive is now a hold of B4 both ways. Console:
+  `ui drive [open]`.
+- **Files from the computer**: the USB drive is writable. A file copied onto it (up to 3900 bytes) stays in the
+  device's RAM; when the writes stop the device shows its name and size, and a hold of B4 keeps it as a vault
+  file (B3 drops it). The drive is then re-inserted; a lock forgets anything not kept. Console: `msc`,
+  `msc save|drop`.
+- Settings: **clean time** (30 min, 1 h, 3 h, 10 h): how long the screen clean runs (it was always up to 10 h).
+  Console: `ui cleantime <minutes>`.
+
+### Changed
+
+- HOST_STATUS inside the encrypted link no longer counts as activity on the device (it did only as a plain frame).
+
 ## 1.5.0 — 2026-12-14
 
 Firmware and desktop app 1.5.0. A vault made with an earlier version opens unchanged; paired computers stay paired.

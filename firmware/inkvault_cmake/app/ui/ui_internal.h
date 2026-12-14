@@ -89,6 +89,9 @@ void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, con
 /* Settings (ui.c): the live copy; mark after a change, commit applies it
  * and with store = true writes it to the vault state record. */
 settings_t *ui_settings(void);
+/* The computer's status page (ui_hostpage.c) */
+void ui_host_page_render(int y0, int y1);
+void ui_host_page_tick(uint32_t now);
 void ui_settings_load(void);             /* from the vault (defaults without one) */
 void ui_settings_mark(void);
 bool ui_settings_commit(bool store);
@@ -180,6 +183,7 @@ void ui_about_event(const button_evt_t *e);
 void ui_drive_open(ui_screen_t back);
 void ui_drive_render(bool full);
 void ui_drive_event(const button_evt_t *e);
+void ui_drive_tick(void);
 
 /* ui_gen.c */
 void ui_gen_open(void);

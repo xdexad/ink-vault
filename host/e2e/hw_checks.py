@@ -27,6 +27,7 @@ console (debug build only; the DEMO=1 build has no press/long). The PIN comes fr
 drive by name, size and file names.
 """
 import argparse
+import base64
 import json
 import os
 import shlex
@@ -1900,7 +1901,7 @@ def check_band(uart):
             scr = ui_screen(uart)
             if scr == "list":
                 return True
-            uart.cmd("press 3" if scr in ("menu", "settings") else "press 1", 1.2)
+            uart.cmd("press 3" if scr in ("menu", "settings") else "press 4" if scr == "message" else "press 1", 1.2)
         return wait_screen(uart, "list")
 
     def to_settings():
@@ -2614,10 +2615,12 @@ def check_update(uart):
 
 
 def check_clean(uart):
-    """Screen cleaning from the settings (row "screen clean", above "firmware"): START cycles FULL refreshes in
-    colours and patterns; any button stops it and does nothing else (the selection stays, so START again starts
-    it again); locking the vault does not stop it; a screen the owner must see (a message) does."""
+    """Screen cleaning from the settings (row "screen clean", then "clean time", above "firmware"): "clean time"
+    picks how long it runs (stored); START cycles FULL refreshes in colours and patterns for that long; any button
+    stops it and does nothing else (the selection stays, so START again starts it again); locking the vault does
+    not stop it; a screen the owner must see (a message) does."""
     bad = []
+    uart.cmd("ui cleantime 600", 1.0)
 
     def to_clean_row():
         ensure_unlocked(uart)
@@ -2639,14 +2642,17 @@ def check_clean(uart):
         for _ in range(20):
             uart.cmd("press 2", 0.25)                         # the last row: update
         uart.cmd("press 1", 0.4)
-        uart.cmd("press 1", 0.4)                              # firmware, then screen clean
+        uart.cmd("press 1", 0.4)                              # firmware, then clean time
+        uart.cmd("press 4", 1.0)                              # 10 h -> 30 min (stored when the settings close;
+                                                              # START below already runs 30 min)
+        uart.cmd("press 1", 0.4)                              # screen clean
         return True
 
-    def started(out, wait=8.0):
+    def started(out, wait=8.0, minutes=30):
         t0 = time.time()
         while "[restore] " not in out and time.time() - t0 < wait:
             out += uart.cmd("", 1.0)
-        return "frames 'all'" in out
+        return ("[restore] %d min, frames 'all'" % minutes) in out
 
     def stopped(out, wait=60.0):                              # a FULL refresh in progress finishes first
         t0 = time.time()
@@ -2688,20 +2694,333 @@ def check_clean(uart):
     if ui_screen(uart) not in ("lock", "pin"):
         bad.append("after the stop on the lock screen: %s" % ui_screen(uart))
     out = uart.cmd("epd restore 1", 2.0)                      # a screen the owner must see stops it
-    if not started(out):
+    if not started(out, minutes=1):
         bad.append("epd restore 1 did not start")
     out = uart.cmd("ui update show", 2.0)
     if not stopped(out):
         bad.append("a screen for the owner (update) did not stop the cleaning")
     uart.cmd("press 1", 1.5)                                  # leave the shown update screen
     ensure_unlocked(uart)
+    if "clean time 30 min" not in uart.cmd("ui", 0.8):
+        bad.append("clean time was not kept")
+    uart.cmd("ui cleantime 600", 1.0)
     for b in bad:
         print("FAIL", b)
     print("screen cleaning:", "ok" if not bad else "%d problem(s)" % len(bad))
     return 1 if bad else 0
 
 
-CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+FILES_PUT = r"""
+dev.session()
+eid = dev.put(0, 3, [(1, b"File manager check"), (4, b"file:iv-fm-check.txt"), (5, b"line one\nline two\n" * 10)])
+print("@@RESULT " + json.dumps({"eid": eid}))
+"""
+
+
+def _drive_rows(uart):
+    """`ui drive` -> (state line, [(row, id, name)])."""
+    out = uart.cmd("ui drive", 0.8)
+    state, rows = "", []
+    for ln in out.splitlines():
+        if ln.strip().startswith("drive "):
+            state = ln.strip()
+        m = re.match(r"\s+(\d+) #(\d+)\s+\d+ B (\S+)", ln)
+        if m:
+            rows.append((int(m.group(1)), int(m.group(2)), m.group(3)))
+    return state, rows
+
+
+def check_files(uart):
+    """File manager on the device (menu > drive files, ui_drive.c): a vault file appears in the list; B4 opens it;
+    DELETE then B3 keeps it; DELETE then a hold of B4 on the kernel's band deletes it; the list no longer has it.
+    The file's content never shows on the screen (only name, size, title)."""
+    bad = []
+    ensure_unlocked(uart)
+    res, presses, lines = remote_py(FILES_PUT, uart)
+    eid = (res or {}).get("eid")
+    print("entry          %s (holds %d)" % (eid, presses))
+    if not eid:
+        print("\n".join(lines[-8:]))
+        return 1
+    try:
+        uart.cmd("ui drive open", 1.0)
+        if not wait_screen(uart, "drive"):
+            bad.append("drive screen not reached (%s)" % ui_screen(uart))
+        rows, end = [], time.time() + 20.0
+        while time.time() < end:
+            state, rows = _drive_rows(uart)
+            if any(r[1] == eid for r in rows):
+                break
+            time.sleep(1.0)
+        row = next((r[0] for r in rows if r[1] == eid), None)
+        print("list           %s" % ", ".join("%d:%s" % (r[0], r[2]) for r in rows))
+        if row is None:
+            bad.append("the vault file is not in the list")
+            return 1
+        for _ in range(len(rows)):
+            uart.cmd("press 1", 0.3)                          # to the top
+        for _ in range(row - 1):
+            uart.cmd("press 2", 0.3)
+        uart.cmd("press 4", 1.5)                              # OPEN
+        state, _ = _drive_rows(uart)
+        print("opened         %s" % state)
+        if "mode file" not in state or "iv-fm-check.txt" not in state:
+            bad.append("OPEN did not open the file: %s" % state)
+        uart.cmd("press 4", 1.5)                              # DELETE: the kernel's band
+        state, _ = _drive_rows(uart)
+        if "mode delete" not in state:
+            bad.append("DELETE did not ask: %s" % state)
+        uart.cmd("press 3", 1.5)                              # KEEP
+        state, rows = _drive_rows(uart)
+        if "mode file" not in state or not any(r[1] == eid for r in rows):
+            bad.append("KEEP did not keep the file: %s" % state)
+        uart.cmd("press 4", 1.5)
+        time.sleep(1.0)
+        out = uart.cmd("long 4", 3.0)                         # hold B4 on the band: deleted
+        end, rows = time.time() + 20.0, [(0, eid, "")]
+        while time.time() < end and any(r[1] == eid for r in rows):
+            time.sleep(1.0)
+            _, rows = _drive_rows(uart)
+        print("after hold     %s" % ", ".join("%d:%s" % (r[0], r[2]) for r in rows))
+        if any(r[1] == eid for r in rows):
+            bad.append("the hold did not delete the file: %s" % out.strip()[-120:])
+        else:
+            eid = None
+        if "line one" in uart.cmd("ui", 0.6):
+            bad.append("file content on the console")
+    finally:
+        uart.cmd("press 3", 1.0)
+        uart.cmd("press 3", 1.0)
+        if eid:
+            uart.cmd("entry del %d" % eid, 2.0)
+        ensure_unlocked(uart)
+    for x in bad:
+        print("FAIL", x)
+    print("file manager:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+def _msc_new(uart):
+    m = re.search(r"new file (\S+)( too big)? \((\d+) B\)", uart.cmd("msc", 1.0))
+    return (m.group(1), bool(m.group(2)), int(m.group(3))) if m and m.group(1) != "-" else None
+
+
+def check_drivewrite(uart):
+    """Files from the computer (vdrive.c): the desktop copies iv-in-check.txt (1.1 KB) onto the mounted drive;
+    when the writes stop the device offers it (msc: new file, the drive screen in mode incoming); B3 drops it and
+    the drive comes back without it; copied again, a hold of B4 keeps it as a vault file bound to
+    file:iv-in-check.txt with the same bytes (read back from the drive after "msc files on"). A 5 KB file is
+    offered only to drop. The entry is deleted at the end."""
+    import random
+    bad, eid = [], None
+    ensure_unlocked(uart)
+    content = bytes(random.Random(11).choice(b"abcdefghijklmnopqrstuvwxyz0123456789 \n") for _ in range(1100))
+
+    def copy(name, data, timeout=60.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            d = drive()
+            if d.get("mount"):
+                out = ssh("printf %%s %s | base64 -d > %s && sync -f %s && echo @@OK" % (
+                    shlex.quote(base64.b64encode(data).decode()), shlex.quote(d["mount"] + "/" + name),
+                    shlex.quote(d["mount"])))
+                return "@@OK" in out, out.strip()[-120:]
+            time.sleep(1.0)
+        return False, "drive not mounted"
+
+    def offered(timeout=20.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            n = _msc_new(uart)
+            if n:
+                return n
+            time.sleep(1.0)
+        return None
+
+    try:
+        uart.cmd("ui list", 1.0)
+        ok, why = copy("iv-in-check.txt", content)
+        print("copied         %s %s" % (ok, why if not ok else ""))
+        if not ok:
+            bad.append("the desktop could not write the drive: %s" % why)
+            return 1
+        n = offered()
+        print("offered        %s; %s" % (n, _drive_rows(uart)[0]))
+        if not n or n[0] != "iv-in-check.txt" or n[2] != len(content):
+            bad.append("not offered as iv-in-check.txt / %d B: %s" % (len(content), n))
+        time.sleep(3.0)
+        if "mode incoming" not in _drive_rows(uart)[0]:
+            bad.append("the drive screen did not take over: %s / %s" % (ui_screen(uart), _drive_rows(uart)[0]))
+        uart.cmd("press 3", 1.5)                                  # DROP
+        if _msc_new(uart):
+            bad.append("B3 did not drop the file")
+        got = _drive_read("iv-in-check.txt", 40.0, want=False)    # re-inserted, mounted again: gone (None)
+        if got is not None:
+            bad.append("the dropped file is still on the drive")
+        ok, why = copy("iv-in-check.txt", content)
+        n = offered()
+        print("again          %s %s" % (ok, n))
+        time.sleep(3.0)
+        out = uart.cmd("long 4", 3.0)                             # hold B4: kept
+        time.sleep(1.0)
+        _, rows = _drive_rows(uart)
+        mine = [r for r in rows if r[2] == "iv-in-check.txt"]
+        if not mine:
+            uart.cmd("ui drive open", 1.0)
+            time.sleep(2.0)
+            _, rows = _drive_rows(uart)
+            mine = [r for r in rows if r[2] == "iv-in-check.txt"]
+        eid = mine[0][1] if mine else None
+        print("kept           entry %s (%s)" % (eid, out.strip()[-60:]))
+        if not eid:
+            bad.append("the hold did not keep the file")
+        else:
+            uart.cmd("msc files on", 1.0)
+            time.sleep(2.0)
+            got = _drive_read("iv-in-check.txt", 60.0)
+            same = got is not None and got.encode() == content
+            print("read back      %s bytes, same: %s" % (len(got) if got is not None else None, same))
+            if not same:
+                bad.append("the vault file differs from what was copied")
+            uart.cmd("msc files off", 1.0)
+            time.sleep(3.0)
+        ok, why = copy("iv-big.bin", bytes(5000))
+        n = offered()
+        print("too big        %s" % (n,))
+        if not n or not n[1]:
+            bad.append("a 5000-byte file was not marked too big: %s" % (n,))
+        out = uart.cmd("long 4", 2.0)
+        if _msc_new(uart) is None:
+            bad.append("a hold took a file that is too big")
+        uart.cmd("press 3", 1.5)
+        if _msc_new(uart):
+            bad.append("the big file was not dropped")
+        if any(x in uart.cmd("ui", 0.6) for x in ("abcdefgh",)):
+            bad.append("file content on the console")
+    finally:
+        uart.cmd("msc drop", 1.0)
+        uart.cmd("press 3", 1.0)
+        if eid:
+            uart.cmd("entry del %d" % eid, 2.0)
+        ensure_unlocked(uart)
+    for x in bad:
+        print("FAIL", x)
+    print("drive write:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+PAGE_RUN = r'''
+import time
+r = {}
+def st(f):
+    try:
+        f()
+        return "ok"
+    except Exception as e:
+        return getattr(e, "status", None) or str(e)
+g = [("cpu", 17, "17%"), ("ram", 41, "6.1G"), ("5h", 63, "2h10"), ("week", 28, "3d")]
+r["plain"] = st(lambda: dev.host_page(g, note="plain"))
+def sas(code):
+    print("@@PENDING", flush=True)
+r["pair"] = dev.pair(show_sas=sas)
+time.sleep(2.2)
+r["off"] = st(lambda: dev.host_page(g))
+print("@@HOSTTEXT", flush=True)
+time.sleep(5)
+r["sent"] = st(lambda: dev.host_page(g, note="Build finished: 0 warnings. The test run is still going, 31 of 40 "
+                                             "checks done so far. Next: the browser tests."))
+r["busy"] = st(lambda: dev.host_page(g))
+time.sleep(2.2)
+r["bad"] = dev.exchange(0x36, bytes([1, 0, 1, 50, 2]) + b"a\n" + bytes([0]))[0]
+time.sleep(2.2)
+r["again"] = st(lambda: dev.host_page(g + [("disk", 90, "10G fr")]))
+print("@@SHOW", flush=True)
+time.sleep(14)
+print("@@RESULT " + json.dumps(r))
+'''
+
+
+def check_page(uart):
+    """Status page (HOST_PAGE, v9): refused plain (17), refused with "pc text" off (4), accepted over the encrypted
+    link once the owner switched it on; rate limit (6), a control character refused (5); the idle screen shows it in
+    the FROM COMPUTER frame (e-paper PNG in ~/iv-tmp/page.png), a long note turns its page; locking drops it. Uses
+    a pair store in /tmp, forgets the pairing and restarts the device afterwards (plain link again)."""
+    bad = []
+    ensure_unlocked(uart)
+    uart.cmd("pair forget", 1.5)
+    uart.cmd("ui hostinfo on", 0.8)
+    uart.cmd("ui hosttext off", 0.8)
+    code = PRELUDE + PAGE_RUN + "\ndev.close()\n"
+    cmd = "cd $HOME/%s/host && INKVAULT_PAIR_STORE=%s python3 -u -c %s" % (PI, HW_STORE, shlex.quote(code))
+    subprocess.run(SSH + ["rm -f %s" % HW_STORE], timeout=30)
+    p = subprocess.Popen(SSH + [cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines, shown, flipped = [], "", ""
+    for ln in p.stdout:
+        ln = ln.rstrip("\n")
+        if ln.startswith("@@PENDING"):
+            time.sleep(1.5)
+            for _ in range(20):                       # the kernel's band must be up before the hold counts
+                k = uart.cmd("kc", 0.4)
+                if "not armed" in k or "band shown" in k:
+                    break
+                time.sleep(0.3)
+            uart.cmd("long 4", 1.6)
+        elif ln.startswith("@@HOSTTEXT"):
+            out = uart.cmd("ui hosttext on", 1.0) + uart.cmd("ui", 0.8)
+            if "pc text on" not in out:
+                bad.append("console could not switch pc text on: %s" % out.strip().splitlines()[-1:])
+        elif ln.startswith("@@SHOW"):
+            uart.cmd("ui idle now", 6.0)
+            shown = uart.cmd("ui page", 0.8)
+            uart.s.close()
+            subprocess.run([sys.executable, os.path.join(ROOT, "firmware", "tools", "fb_png.py"),
+                            os.path.expanduser("~/iv-tmp/page.png")], capture_output=True, timeout=120,
+                           cwd=os.path.join(ROOT, "firmware", "tools"))
+            uart.s.open()
+            shown2 = uart.cmd("ui page", 0.8)
+            time.sleep(6.5)
+            flipped = uart.cmd("ui page", 0.8)
+            m1, m2 = re.search(r"page (\d+)/(\d+)", shown2), re.search(r"page (\d+)/(\d+)", flipped)
+            if not (m1 and m2 and int(m1.group(2)) >= 2 and m1.group(1) != m2.group(1)):
+                bad.append("the long note did not turn its page: %s -> %s" % (shown2.strip()[-60:], flipped.strip()[-60:]))
+        else:
+            lines.append(ln)
+    p.wait()
+    r = next((json.loads(x[9:]) for x in reversed(lines) if x.startswith("@@RESULT ")), None) or {}
+    print("page run     %s" % json.dumps(r))
+    def page_line(out):
+        return next((x.strip() for x in out.splitlines() if x.strip().startswith("page ")), "-")
+    print("page shown   %s" % page_line(shown))
+    print("page later   %s" % page_line(flipped))
+    want = {"plain": 17, "pair": True, "off": 4, "sent": "ok", "busy": 6, "bad": 5, "again": "ok"}
+    for k, v in want.items():
+        if r.get(k) != v:
+            bad.append("%s: %r, expected %r" % (k, r.get(k), v))
+    if r == {}:
+        print("\n".join(lines[-8:]))
+    if "5 gauges" not in shown or "note yes" not in shown or "shown yes" not in shown:
+        bad.append("idle screen does not show the page: %s" % shown.strip()[-160:])
+    lock(uart)
+    if "page     none" not in uart.cmd("ui page", 0.8):
+        bad.append("the page survived the lock")
+    ensure_unlocked(uart)
+    uart.cmd("ui hosttext off", 0.8)
+    uart.cmd("pair forget", 1.5)
+    subprocess.run(SSH + ["rm -f %s" % HW_STORE], timeout=30)
+    rr = subprocess.run(["firmware/tools/build_flash.sh", "reset"], cwd=ROOT, capture_output=True, text=True,
+                        timeout=300, env=dict(os.environ, BUILD_DIR=os.environ.get("BUILD_DIR", "/tmp/ivhil_dev"),
+                                              GAMES=os.environ.get("GAMES", "ON")))
+    if rr.returncode != 0:
+        bad.append("reset after the check failed: %s" % rr.stderr.strip()[-120:])
+    time.sleep(3.0)
+    ensure_unlocked(uart)
+    for b in bad:
+        print("FAIL", b)
+    print("status page:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+CHECKS = {"page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

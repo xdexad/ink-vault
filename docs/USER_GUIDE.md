@@ -179,6 +179,16 @@ from the app (fixed texts such as "fill done", "fill blocked", "clock synced", "
 **LOCK** (B3) locks; any other button returns to the entry list. The idle screen never interrupts typing, a
 running fill or a request, and the auto-lock keeps counting.
 
+**Status page from the computer.** With **pc text** on as well (off by default; switching it on needs a hold of
+B4, like other settings that protect less), a paired computer may put its own page on the idle screen: up to six
+gauges (CPU, memory, temperature, disk, usage limits such as a 5-hour and a weekly window with the time to their
+reset) and one note, for example "build finished". Everything from the computer is drawn inside an inverted
+**FROM COMPUTER** frame, so it can never pass for one of the device's own screens; it comes only over the encrypted
+link, only while unlocked, and is dropped on lock. A long note turns its page every 6 s. The desktop app sends the
+page every 30 s (setting "Send the status page"); the note comes from `python3 -m inkvault_app ctl note "text"` (empty text clears
+it), and usage limits from `~/.config/inkvault/limits.json` (`{"windows": [{"label": "5h", "used_pct": 23,
+"resets_at": <unix>}]}`), which any tool may write. Console: `ui page`, `ui hosttext on|off`.
+
 **Sleep.** When the vault is locked (lock, setup, wrong-PIN or erased screen) and nothing has happened for the
 **sleep** time (no button, no console or link traffic), the device draws a neutral sleep screen ("InkVault ·
 asleep. screen holds no secrets · press B4 to wake"), disconnects from USB and enters the chip's Standby mode.
@@ -462,12 +472,14 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 | full refresh | rare; normal, off | flashing cleanup of e-paper ghosting: rare = after 200 partial refreshes or 10 min idle, normal = after 50 or 2 min, off = never for cleanup (screens with red still refresh fully) |
 | usb lock | on, off | lock when the computer is unplugged or sleeps (1.5 s) |
 | host info | on, off | idle and lock screens show the computer's CPU / memory and app notices (numbers and fixed codes only) |
+| pc text | off, on | the idle screen shows a paired computer's status page in its own words, in a "FROM COMPUTER" frame; on needs a hold of B4 |
 | theme | light, dark | dark: white on black on every screen (red stays red). Console: `ui theme light\|dark` |
 | list order | added, A-Z | the entry list in the order the entries were added, or A-Z by title (case ignored; equal titles in the order they were added). Console: `ui order az\|added` |
 | clock | `HH:MM` or `not set` | read only; set over USB by the desktop app |
 | PIN | `6 symbols` | CHANGE asks for the current PIN, then the new PIN twice. The current PIN is checked exactly like an unlock: a wrong one costs an attempt and leaves the device locked. B3 + B4 cancels |
 | duress PIN | `off` / `on` | SET (B4) asks for the duress PIN twice (section 5); hold OFF (B4) removes it. It must differ from the PIN. Console: `vault duress <PIN>\|off` |
-| screen clean | `flash` (`running` while it runs) | START (B4) cleans a ghosted panel: full refreshes in black, red, white and patterns, about 21 s each, until any button is pressed (that press does nothing else), at most 10 hours. A panel stored for years can show an old image faintly; leave it running for half an hour or more. The vault still locks on time; the device does not sleep while it runs; a request from the computer stops it. Console: `epd restore [minutes] [all\|solid\|pattern]`, `epd restore stop` |
+| screen clean | `flash` (`running` while it runs) | START (B4) cleans a ghosted panel: full refreshes in black, red, white and patterns, about 21 s each, until any button is pressed (that press does nothing else) or the **clean time** is over. A panel stored for years can show an old image faintly; leave it running for half an hour or more. The vault still locks on time; the device does not sleep while it runs; a request from the computer stops it. Console: `epd restore [minutes] [all\|solid\|pattern]`, `epd restore stop` |
+| clean time | 10 h; 30 min, 1 h, 3 h | how long screen clean runs unless a button stops it. Console: `ui cleantime 30\|60\|180\|600` |
 | firmware | `vX.Y…` | ABOUT (B4) opens the about screen |
 | update | `over USB` | hold UPDATE (B4) to put the device into its firmware update mode, see [13a](#13a-updating-the-firmware-over-usb) |
 
@@ -653,8 +665,8 @@ A restore is all or nothing: until it completes, the old entries stay in place.
 
 ## 12. The USB drive
 
-While the vault is unlocked, the device also appears as a small read-only USB drive ("INKVAULT", 1 MB). Nothing
-on it is stored: the device builds every sector when the computer reads it. While the device is locked the
+While the vault is unlocked, the device also appears as a small USB drive ("INKVAULT", 1 MB). Nothing on it is
+stored: the device builds every sector when the computer reads it. While the device is locked the
 computer sees a card reader without a card; locking ejects the drive before the vault key is wiped.
 
 It holds `README.TXT`, `FILES.TXT` and, if you allow it, your **vault files**. A vault file is a note whose
@@ -662,14 +674,26 @@ binding (URL) is `file:<name>`, for example a VPN profile stored as a note bound
 3900 bytes; letters, digits and `. _ - +` in the name, at most 40 characters). `FILES.TXT` says how many vault
 files there are; the files themselves appear only after you allow it on the device:
 
-1. menu → **drive files**: the screen shows how many vault files there are;
-2. hold **SHOW** (B4): the drive disappears for a few seconds (long enough for the computer to unmount it) and
-   comes back with the files;
-3. **HIDE** (B4) removes them again; locking always does.
+1. menu → **drive files**: the screen lists the vault files by name and size (B1 / B2 move);
+2. hold **B4**: the drive disappears for a few seconds (long enough for the computer to unmount it) and comes back
+   with the files;
+3. hold **B4** again removes them; locking always does.
+
+The same screen is a small file manager: **OPEN** (B4) shows a file's name, size and entry (never its content);
+there **ENTRY** (B1) opens the entry, and **DELETE** (B4) deletes the file after a hold of B4 on the kernel's black
+band, which names the entry ("DELETE" and its title); B3 keeps it. Console: `ui drive [open]`.
 
 While shown, any program on the computer can read them, as with any USB stick. A file's content is decrypted
 only when the computer reads it. Change a vault file on the device or in the app and the drive is re-inserted
 with the new content.
+
+**Storing a file from the computer.** Copy a file of up to 3900 bytes onto the drive and wait a moment (or eject
+the drive). The device shows **FILE FROM COMPUTER** with its name and size over a calm screen (list, idle screen,
+menu, drive screen); a hold of **B4** keeps it in the vault as a vault file (a note bound to `file:<name>`), **B3**
+drops it. Either way the drive is re-inserted. What the computer writes stays only in the device's RAM until then:
+nothing reaches the vault without the hold, and a re-insert or a lock forgets it. One file at a time; hidden and
+dot files (`._name`) are ignored, and a file that is too big can only be dropped. Console: `msc` (written sectors,
+new file), `msc save` / `msc drop` on development builds.
 
 ## 13. Keyboard layout
 
@@ -768,6 +792,6 @@ remains: if the board loses power while a 2FA code or an open password is on the
 | A request does not appear on the device | The device is on a screen that cannot be interrupted (PIN, typing, generator, settings, backup words). Return to the entry list and try again |
 | Typing produces wrong characters | Switch the computer to the US keyboard layout (section 13) |
 | "no computer · connect the USB cable (CN13)" when typing | Manual typing needs a computer on CN13 |
-| The USB drive is empty or missing | It exists only while the vault is unlocked; vault files only after menu → drive files → hold SHOW, until the next lock |
+| The USB drive is empty or missing | It exists only while the vault is unlocked; vault files only after menu → drive files → hold B4, until the next lock |
 | Boot screen says `SELF-TEST FAILED` | The crypto self-tests failed and unlocking is blocked. Reset the board; if it persists, reflash the firmware |
 | The device locked by itself | Auto-lock, usb lock (the computer was unplugged or went to sleep) or a supply drop. Adjust auto-lock and usb lock in the settings |

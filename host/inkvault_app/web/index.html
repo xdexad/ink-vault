@@ -370,8 +370,8 @@
     </article>
     <article class="card">
       <h2>Idle screen on the device</h2>
-      <p class="muted small">What this computer may show on InkVault's idle screen. Only numbers and fixed messages
-        from a list the device knows — never text from a page or a file.</p>
+      <p class="muted small">What this computer may show on InkVault's idle screen. Load and notices are only numbers
+        and fixed messages from a list the device knows — never text from a page or a file.</p>
       <div class="radios" id="hs-set">
         <label class="check plainc"><input type="checkbox" data-hs="host_stats"> Computer load (CPU, RAM)</label>
         <label class="check plainc"><input type="checkbox" data-hs="notify_fill"> Fill done / blocked</label>
@@ -380,6 +380,13 @@
         <label class="check plainc"><input type="checkbox" data-hs="notify_backup"> Backup reminder</label>
       </div>
       <p class="small muted" id="hs-state">—</p>
+      <h3>Status page</h3>
+      <p class="muted small">Gauges and a note in this computer's own words (CPU, RAM, temperature, disk, usage
+        limits from <code>limits.json</code>, a note from <code>ctl note</code>). The device shows them only inside a
+        "FROM COMPUTER" frame, over the encrypted link of a paired computer, after you switch "pc text" on there
+        (a hold of B4).</p>
+      <label class="check plainc"><input type="checkbox" data-hs="host_page"> Send the status page</label>
+      <p class="small muted" id="hp-state">—</p>
     </article>
     <article class="card">
       <h2>Device</h2>

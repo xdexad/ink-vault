@@ -32,8 +32,9 @@ def main(argv=None):
     c = sub.add_parser("ctl", help="send a command to the running daemon")
     c.add_argument("cmd", choices=("status", "fill", "open", "doctor", "llm", "press", "plug", "unplug",
                                    "unlock", "connect", "disconnect", "session", "vault", "lock", "pair", "stop", "resume",
-                                   "remember", "quit"))
-    c.add_argument("arg", nargs="?", help="llm: start|stop; press: b4|b1; open: device|vault|history|settings")
+                                   "remember", "note", "quit"))
+    c.add_argument("arg", nargs="?", help="llm: start|stop; press: b4|b1; open: device|vault|history|settings; "
+                                          "note: the status page's note (empty: clear it)")
     c.add_argument("--delay", type=float, default=0)
     c.add_argument("--model", default="1.7b")
 
@@ -71,6 +72,8 @@ def main(argv=None):
             req = {"cmd": "op", "kind": a.cmd}
         elif a.cmd == "vault":
             req = {"cmd": "status"}
+        elif a.cmd == "note":
+            req["text"] = a.arg or ""
     try:
         resp = ctl.call(req, timeout=30)
     except OSError as e:
