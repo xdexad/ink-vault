@@ -31,12 +31,12 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings",
-          "gate", "secure", "kconfirm", "isolation", "band", "bootupd", "migrate", "clean",
+          "gate", "secure", "kconfirm", "isolation", "band", "listbuild", "bootupd", "migrate", "clean",
           "signed", "update"]
 SLOW = {"lockcycle", "usbloss", "secure", "bootupd", "migrate", "signed", "update"}
 BUILD_PREFIX = os.environ.get("IV_HIL_BUILD", "/tmp/ivhil")   # build directories <prefix>_dev / <prefix>_demo
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
-UART_ONLY = {"games", "order", "fp", "kconfirm", "isolation", "band", "clean"}          # these talk to the board over the ST-LINK UART only
+UART_ONLY = {"games", "order", "fp", "kconfirm", "isolation", "band", "listbuild", "clean"}          # these talk to the board over the ST-LINK UART only
 
 
 def on_usb(wait=25.0):

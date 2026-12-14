@@ -852,6 +852,14 @@ void cmd_ui(int argc, char **argv)
     return;
   }
   else if (strcmp(sub, "draw") == 0) { ui_print_draw_times(); return; }
+  else if (strcmp(sub, "build") == 0) {                 /* the entry list rebuild in slices */
+    uint32_t mx, last, n;
+    uint16_t c;
+    ui_vault_build_stats(&mx, &last, &n, &c);
+    console_printf("list build: %u entries, last rebuild %lu ms in %lu slices, longest slice %lu us\n", c,
+                   (unsigned long)(last / 1000u), (unsigned long)n, (unsigned long)mx);
+    return;
+  }
   else if (strcmp(sub, "refresh") == 0) ui_refresh_entries();
   else if (strcmp(sub, "open") == 0 && argc > 2) {
     if (!ui_open_entry((uint16_t)atoi(argv[2]))) console_puts("vault is locked\n");

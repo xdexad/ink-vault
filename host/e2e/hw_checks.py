@@ -1585,6 +1585,51 @@ def check_bootupd(uart):
     return 1 if bad else 0
 
 
+def check_listbuild(uart):
+    """Entry list rebuild in slices (ui_vault.c): with 300 more entries ("entry bulk", development build) a
+    rebuild ("ui refresh") runs in slices of a few ms from the main loop, so the loop's UI task never takes
+    long; the list is complete afterwards. The test entries are deleted again."""
+    import re
+    ensure_unlocked(uart)
+    bad = []
+    out = uart.cmd("entry bulk 300", 40.0)
+    m = re.search(r"entry bulk: (\d+) added in (\d+) ms", out)
+    added = int(m.group(1)) if m else 0
+    print("added          %d test entries%s" % (added, (" in %s ms" % m.group(2)) if m else ": " + out.strip()[-120:]))
+    if added < 100:
+        bad.append("could not add the test entries")
+    try:
+        for _ in range(3):
+            uart.cmd("ui build", 0.5)                       # resets the longest slice
+            uart.cmd("info", 1.0)                           # resets the loop maxima
+            uart.cmd("ui refresh", 0.3)
+            time.sleep(2.5)
+            info = uart.cmd("info", 1.0)
+            st = uart.cmd("ui build", 0.6)
+            ml = re.search(r"loop +max (\d+) us.*?ui (\d+) display (\d+)", info.replace("\n", " "))
+            mb = re.search(r"list build: (\d+) entries, last rebuild (\d+) ms in (\d+) slices, longest slice (\d+) us", st)
+            if not ml or not mb:
+                bad.append("no timing lines (old firmware?): %s | %s" % (info.strip()[-160:], st.strip()))
+                break
+            loop_us, ui_us, disp_us = map(int, ml.groups())
+            n, ms, slices, slice_us = map(int, mb.groups())
+            print("rebuild        %d entries in %d ms, %d slices, longest %d us; loop max %d us (ui %d, display %d)"
+                  % (n, ms, slices, slice_us, loop_us, ui_us, disp_us))
+            if n < added or slices < 3:
+                bad.append("rebuild of %d entries in %d slices" % (n, slices))
+            if slice_us > 6000 or ui_us > 8000:
+                bad.append("a slice took %d us, the UI task %d us" % (slice_us, ui_us))
+    finally:
+        out = uart.cmd("entry bulk del", 60.0)
+        print("removed       ", next((x.strip() for x in out.splitlines() if "entry bulk del:" in x), out.strip()[-100:]))
+        if "removed" not in out:
+            bad.append("test entries not removed: %s" % out.strip()[-120:])
+    for x in bad:
+        print("FAIL", x)
+    print("list rebuild in slices:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_kconfirm(uart):
     """Approvals seen by the kernel: the button pins' configuration is locked, and the application alone
     (the console runs in it) can neither delete nor change an entry, move the clock by a day nor enter the
@@ -2436,7 +2481,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "listbuild": check_listbuild, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

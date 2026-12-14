@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "crypto.h"
+#include "cycles.h"
 #include "entries.h"
 #include "list_sort.h"
 #include "main.h"
@@ -26,6 +27,7 @@
 #define FIELD_SHOW  20u     /* characters of a value that fit on a line */
 
 #define TYPE_DELAY_MS 3000u /* manual typing starts this long after TYPE (focus the field) */
+#define BUILD_SLICE_US 4000u /* one slice of a list rebuild in the main loop (USB and the display keep running) */
 
 static struct {
   bool valid;
@@ -53,7 +55,18 @@ static struct {
   autotype_action_t act[AUTOTYPE_MAX_ACTIONS];   /* manual_type: what can be typed */
   uint8_t nact, asel;
   uint32_t count_t0;         /* != 0: typing starts TYPE_DELAY_MS after this tick */
+  uint16_t type_id;          /* the entry of the manual_type screen, fixed when it opens */
+  char type_title[TITLE_LEN + 1];
   uint8_t count_shown;       /* seconds left last drawn */
+  struct {                   /* a list rebuild in slices (build_step), finished before anything reads the list */
+    bool on;
+    uint32_t gen;            /* entry_gen it started from: a change restarts it */
+    uint16_t last_id;        /* the last entry read */
+    uint16_t n, pinned;
+    uint16_t sel_id, cur_id; /* the selection and the open entry follow their entry */
+    uint32_t max_us, last_us, slices;   /* the longest slice, the last whole build, slices of it (console) */
+    uint32_t t0;
+  } b;
 } v;
 
 /* ------------------------------------------------------------------ */
@@ -132,65 +145,144 @@ static uint16_t index_of(uint16_t id, uint16_t fallback)
   return fallback;
 }
 
-static void build(void)
+/* One row of the list: the entry's title, type and the few marks the list shows (one decryption). */
+static void build_row(uint16_t id, uint16_t i)
 {
-  vlog_stats_t st;
-  vlog_get_stats(&st);
-  /* the selection and the open entry follow their entry through a rebuild or a new order */
-  /* (also across ui_vault_mark_dirty(); a lock wipes v, so count is 0 then) */
-  uint16_t sel_id = (v.sel < v.count) ? v.ids[v.sel] : 0u;
-  uint16_t cur_id = (v.cur < v.count) ? v.ids[v.cur] : 0u;
-  v.count = 0;
-  uint16_t pinned = 0;
-  for (uint16_t id = vlog_next(0); id != 0u && v.count < MAX_LIST; id = vlog_next(id)) {
-    uint8_t type = 0;
-    (void)vlog_exists(id, &type, NULL);
-    char *t = v.title[v.count];
-    char url[48];
-    uint8_t ex[4], pn = 0;
-    entry_want_t w[5] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
-                          { FIELD_EXPIRES, ex, sizeof(ex), 0, false },
-                          { FIELD_TOTP_SECRET, NULL, 0, 0, false },       /* one decryption for all five */
-                          { FIELD_PINNED, &pn, 1, 0, false } };
-    vlog_result_t fr = entry_fields(id, w, 5);
-    if (fr != VLOG_OK || w[0].len == 0u) {
-      snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
-    } else {
-      t[w[0].len] = '\0';
-    }
-    v.ids[v.count] = id;
-    v.type[v.count] = type;
-    v.totp[v.count] = fr == VLOG_OK && w[3].len != 0u;     /* the secret itself is never read here */
-    v.pin[v.count] = fr == VLOG_OK && w[4].len == 1u && pn == 1u;
-    pinned += v.pin[v.count];
-    v.badge[v.count] = (type == ENTRY_PASSWORD) ? badge_of(url, w[1].len) : (uint8_t)BADGE_NONE;
-    uint32_t e = w[2].len == 4u ? (uint32_t)ex[0] | (uint32_t)ex[1] << 8 | (uint32_t)ex[2] << 16 | (uint32_t)ex[3] << 24 : 0u;
-    v.exp[v.count] = (e >= ENTRY_EXPIRES_MIN && e <= ENTRY_EXPIRES_MAX) ? e : 0u;   /* as entry_expires() */
-    v.last4[v.count][0] = '\0';
-    if (type == ENTRY_CARD) card_info(id, v.count);
-    v.count++;
+  uint8_t type = 0;
+  (void)vlog_exists(id, &type, NULL);
+  char *t = v.title[i];
+  char url[48];
+  uint8_t ex[4], pn = 0;
+  entry_want_t w[5] = { { FIELD_TITLE, t, TITLE_LEN, 0, false }, { FIELD_URL, url, sizeof(url) - 1u, 0, false },
+                        { FIELD_EXPIRES, ex, sizeof(ex), 0, false },
+                        { FIELD_TOTP_SECRET, NULL, 0, 0, false },       /* one decryption for all five */
+                        { FIELD_PINNED, &pn, 1, 0, false } };
+  vlog_result_t fr = entry_fields(id, w, 5);
+  if (fr != VLOG_OK || w[0].len == 0u) {
+    snprintf(t, TITLE_LEN + 1u, "%s #%u", entry_type_name(type), id);
+  } else {
+    t[w[0].len] = '\0';
   }
-  v.sorted = ui_sort_az();
-  if (v.sorted || pinned) list_sort(v.count, cmp_rows, swap_rows, v.sorted ? (void *)&v : NULL);
-  v.sel = index_of(sel_id, v.sel);
-  v.cur = index_of(cur_id, v.cur);
-  if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
-  v.seq = st.entry_gen;
-  v.valid = true;
+  v.ids[i] = id;
+  v.type[i] = type;
+  v.totp[i] = fr == VLOG_OK && w[3].len != 0u;     /* the secret itself is never read here */
+  v.pin[i] = fr == VLOG_OK && w[4].len == 1u && pn == 1u;
+  v.badge[i] = (type == ENTRY_PASSWORD) ? badge_of(url, w[1].len) : (uint8_t)BADGE_NONE;
+  uint32_t e = w[2].len == 4u ? (uint32_t)ex[0] | (uint32_t)ex[1] << 8 | (uint32_t)ex[2] << 16 | (uint32_t)ex[3] << 24 : 0u;
+  v.exp[i] = (e >= ENTRY_EXPIRES_MIN && e <= ENTRY_EXPIRES_MAX) ? e : 0u;   /* as entry_expires() */
+  v.last4[i][0] = '\0';
+  if (type == ENTRY_CARD) card_info(id, i);
 }
 
+/* Start a rebuild: the list is invalid until build_step() has read every entry and sorted them. */
+static void build_begin(uint32_t gen)
+{
+  /* the selection and the open entry follow their entry through a rebuild or a new order */
+  /* (also across ui_vault_mark_dirty(); a lock wipes v, so count is 0 then) */
+  if (!v.b.on) {
+    v.b.sel_id = (v.sel < v.count) ? v.ids[v.sel] : 0u;
+    v.b.cur_id = (v.cur < v.count) ? v.ids[v.cur] : 0u;
+  }
+  v.valid = false;
+  v.b.on = true;
+  v.b.gen = gen;
+  v.b.last_id = 0;
+  v.b.n = v.b.pinned = 0;
+  v.b.slices = 0;
+  v.b.t0 = HAL_GetTick();
+}
+
+/* Read entries for at most budget_us (0: to the end), then sort: true when the list is complete. */
+static bool build_step(uint32_t budget_us)
+{
+  uint32_t per_us = SystemCoreClock / 1000000u, c0 = cycles_now();
+  v.b.slices++;
+  for (;;) {
+    uint16_t id = v.b.n < MAX_LIST ? vlog_next(v.b.last_id) : 0u;
+    if (id == 0u) break;
+    build_row(id, v.b.n);
+    v.b.pinned += v.pin[v.b.n];
+    v.b.n++;
+    v.b.last_id = id;
+    if (budget_us != 0u && (cycles_now() - c0) / per_us >= budget_us) {
+      uint32_t us = (cycles_now() - c0) / per_us;
+      if (us > v.b.max_us) v.b.max_us = us;
+      return false;
+    }
+  }
+  v.count = v.b.n;
+  v.sorted = ui_sort_az();
+  if (v.sorted || v.b.pinned) list_sort(v.count, cmp_rows, swap_rows, v.sorted ? (void *)&v : NULL);
+  v.sel = index_of(v.b.sel_id, v.sel);
+  v.cur = index_of(v.b.cur_id, v.cur);
+  if (v.sel >= v.count) v.sel = v.count ? (uint16_t)(v.count - 1u) : 0u;
+  v.seq = v.b.gen;
+  v.valid = true;
+  v.b.on = false;
+  uint32_t us = (cycles_now() - c0) / per_us;
+  if (us > v.b.max_us) v.b.max_us = us;
+  v.b.last_us = (HAL_GetTick() - v.b.t0) * 1000u;
+  return true;
+}
+
+static bool cache_stale(uint32_t gen)
+{
+  return !v.valid || gen != v.seq || v.sorted != ui_sort_az();   /* a fill's history record does not change it */
+}
+
+/* Background part (main loop, ui_vault_tick): a stale list is rebuilt slice by slice. */
+static void build_poll(void)
+{
+  if (vault_key() == NULL) return;
+  vlog_stats_t st;
+  vlog_get_stats(&st);
+  if (v.b.on && v.b.gen != st.entry_gen) build_begin(st.entry_gen);   /* changed meanwhile: from the start */
+  if (!v.b.on) {
+    if (!cache_stale(st.entry_gen)) return;
+    build_begin(st.entry_gen);
+  }
+  (void)build_step(BUILD_SLICE_US);
+}
+
+/* Anything that reads the list: a stale or half-built list is completed now. */
 static void ensure_cache(void)
 {
   vlog_stats_t st;
   vlog_get_stats(&st);
-  if (!v.valid || st.entry_gen != v.seq || v.sorted != ui_sort_az()) build();   /* a fill's history record does not */
+  if (v.b.on && v.b.gen != st.entry_gen) build_begin(st.entry_gen);
+  if (!v.b.on && !cache_stale(st.entry_gen)) return;
+  if (!v.b.on) build_begin(st.entry_gen);
+  (void)build_step(0u);
+}
+
+bool ui_vault_building(void)
+{
+  if (vault_key() == NULL) return false;  /* a lock wipes v; never hold the display without a key */
+  if (v.b.on) return true;
+  /* stale but not started yet (ui_tick runs once per millisecond, the display on every loop pass): drawing now
+   * would build the whole list in one go from the renderer */
+  vlog_stats_t st;
+  vlog_get_stats(&st);
+  return cache_stale(st.entry_gen);
+}
+
+void ui_vault_build_stats(uint32_t *max_slice_us, uint32_t *last_build_us, uint32_t *slices, uint16_t *count)
+{
+  *max_slice_us = v.b.max_us;
+  *last_build_us = v.b.last_us;
+  *slices = v.b.slices;
+  *count = v.count;
+  v.b.max_us = 0;
 }
 
 void ui_vault_on_unlock(void)
 {
   v.valid = false;
-  v.sel = v.top = 0;
-  ensure_cache();
+  v.b.on = false;
+  v.sel = v.top = v.cur = v.count = 0;
+  vlog_stats_t st;
+  vlog_get_stats(&st);
+  build_begin(st.entry_gen);   /* built in slices from the main loop; the first screen waits for it */
 }
 
 void ui_vault_on_lock(void)
@@ -218,6 +310,11 @@ bool ui_vault_qr(uint16_t id)
 
 void ui_vault_mark_dirty(void)
 {
+  if (v.b.on) {                          /* half built: again from the first entry */
+    vlog_stats_t st;
+    vlog_get_stats(&st);
+    build_begin(st.entry_gen);
+  }
   v.valid = false;
 }
 
@@ -812,12 +909,14 @@ static void render_totp(bool full)
 static void render_confirm(void)
 {
   char s[40];
-  uint16_t id = v.ids[v.cur];
+  uint16_t id = v.type_id;               /* the entry this screen types (fixed when it opened) */
+  uint8_t type = 0;
+  (void)vlog_exists(id, &type, NULL);
   ui_status_bar("typing", "manual", false);
-  snprintf(s, sizeof(s), "%.15s", v.title[v.cur]);
+  snprintf(s, sizeof(s), "%.15s", v.type_title);
   ui_text(UI_MARGIN, 20, s, UF_16B, GFX_BLACK);
   char u[32];
-  field_str(id, v.type[v.cur] == ENTRY_IDENTITY ? FIELD_ID_EMAIL : FIELD_USER, u, sizeof(u));
+  field_str(id, type == ENTRY_IDENTITY ? FIELD_ID_EMAIL : FIELD_USER, u, sizeof(u));
   fit(u);
   ui_text(UI_MARGIN, 38, u, UF_12, GFX_BLACK);
   ui_hline_dotted(UI_MARGIN, 53, UI_W - 2 * UI_MARGIN);
@@ -877,11 +976,14 @@ static void do_type(void)
   bool valid;
   uint32_t t = ui_now_unix(&valid);
   v.count_t0 = 0;
+  /* The entry confirmed on this screen, by the id taken then: a list rebuild meanwhile (in slices, from the
+   * main loop) may move or half-write the rows, and a deleted entry no longer reads (nothing is typed). */
+  uint16_t id = v.type_id;
   if (!usb_is_configured()) {
     ui_message("typing", "no computer", "connect the USB", "cable (CN13)", v.back, 0);
     return;
   }
-  if (v.asel >= v.nact || !autotype_text(v.ids[v.cur], &v.act[v.asel], t, valid, out, sizeof(out), &n)) {
+  if (v.asel >= v.nact || !autotype_text(id, &v.act[v.asel], t, valid, out, sizeof(out), &n)) {
     ui_message("typing", "nothing typed", v.asel < v.nact && v.act[v.asel].kind == AT_CODE && !valid ? "clock not set" : "",
                "", v.back, 0);
     return;
@@ -893,7 +995,7 @@ static void do_type(void)
     ui_message("typing", "typing failed", "nothing typed", "", v.back, 0);
   } else {
     /* audit: typed from the device menu, no computer request (no domain, no field values) */
-    audit_add(AUDIT_MANUAL, 0, 0, "", v.title[v.cur], NULL, 0, 0, 0, autotype_label(&v.act[v.asel]));
+    audit_add(AUDIT_MANUAL, 0, 0, "", v.type_title, NULL, 0, 0, 0, autotype_label(&v.act[v.asel]));
     ui_message_anim(IVG_ANIM_TYPING2, "typing", "typing...", "keep the focus", "on the field", v.back, 3500);
   }
 }
@@ -901,7 +1003,9 @@ static void do_type(void)
 /* Open manual_type for the current entry; prefer an action of this kind. */
 static void open_manual(ui_screen_t back, uint8_t prefer)
 {
-  v.nact = autotype_actions(v.ids[v.cur], v.act, AUTOTYPE_MAX_ACTIONS);
+  v.type_id = v.ids[v.cur];              /* this screen's entry, by id: list rows may move before typing */
+  memcpy(v.type_title, v.title[v.cur], sizeof(v.type_title));
+  v.nact = autotype_actions(v.type_id, v.act, AUTOTYPE_MAX_ACTIONS);
   v.asel = 0;
   for (uint8_t i = 0; i < v.nact; i++) {
     if (v.act[i].kind == prefer) { v.asel = i; break; }
@@ -991,6 +1095,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
     ui_go(UI_LOCK, true);
     return;
   }
+  if (v.b.on) ensure_cache();            /* a button during a rebuild: finish it first (rows are half written) */
   switch (s) {
     case UI_LIST: {
       /* holding B1 / B2: one row per repeat, a page per repeat after 2 s (446 entries) */
@@ -1096,6 +1201,7 @@ void ui_vault_event(ui_screen_t s, const button_evt_t *e)
 
 void ui_vault_tick(ui_screen_t s)
 {
+  build_poll();
   if (v.count_t0 && (s != UI_CONFIRM || vault_key() == NULL)) v.count_t0 = 0;   /* left or locked: no typing */
   if (s == UI_CONFIRM && v.count_t0) {
     uint32_t el = HAL_GetTick() - v.count_t0;

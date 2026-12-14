@@ -16,6 +16,9 @@ void display_set_renderer(display_render_fn render_fn, display_full_fn wants_ful
 /* Name of the screen being drawn (for the slowest-frame line of 'info'). */
 typedef const char *(*display_name_fn)(void);
 void display_set_screen_namer(display_name_fn name_fn);
+/* False while the UI cannot draw yet (the entry list is being rebuilt in slices): the refresh waits. */
+typedef bool (*display_ready_fn)(void);
+void display_set_ready(display_ready_fn ready_fn);
 /* Ask for a redraw; full forces a FULL refresh. */
 void display_request(bool full);
 /* Fast B/W cleanup instead of a FULL (~1.6 s): clears the ghost of a secret without red. */

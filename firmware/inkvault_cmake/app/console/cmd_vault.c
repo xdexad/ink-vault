@@ -474,6 +474,33 @@ void cmd_entry(int argc, char **argv)
     console_printf("gc: %s\n", vlog_result_name(vlog_gc()));
   } else if (strcmp(sub, "stress") == 0 && argc > 2) {
     entry_stress((uint32_t)atoi(argv[2]));
+  } else if (strcmp(sub, "bulk") == 0 && argc > 2) {      /* test entries "bulk NNN" (list rebuild timing) */
+    uint32_t t0 = HAL_GetTick(), done = 0;
+    if (strcmp(argv[2], "del") == 0) {
+      for (uint16_t id = vlog_next(0), nx; id != 0u; id = nx) {
+        nx = vlog_next(id);
+        if (entry_field(id, FIELD_TITLE, a, ENTRY_FIELD_MAX, &la) == VLOG_OK && la >= 5u && memcmp(a, "bulk ", 5) == 0) {
+          kconfirm_grant_dev(KC_OP_DELETE, id);
+          if (vlog_delete(id) == VLOG_OK) done++;
+        }
+      }
+      console_printf("entry bulk del: %lu removed in %lu ms\n", (unsigned long)done, (unsigned long)(HAL_GetTick() - t0));
+    } else {
+      uint32_t n = (uint32_t)atoi(argv[2]);
+      for (uint32_t i = 0; i < n; i++) {
+        char t[12], u[16];
+        snprintf(t, sizeof(t), "bulk %03lu", (unsigned long)i);
+        snprintf(u, sizeof(u), "user%lu@test", (unsigned long)i);
+        entry_field_desc_t f[3] = { { FIELD_TITLE, (uint16_t)strlen(t), t }, { FIELD_USER, (uint16_t)strlen(u), u },
+                                    { FIELD_URL, 21u, "https://bulk.example/" } };
+        uint16_t id = 0;
+        r = entry_write(&id, ENTRY_PASSWORD, f, 3u);
+        if (r != VLOG_OK) break;
+        done++;
+      }
+      console_printf("entry bulk: %lu added in %lu ms (%s)\n", (unsigned long)done, (unsigned long)(HAL_GetTick() - t0),
+                     vlog_result_name(r));
+    }
   } else if (strcmp(sub, "txntest") == 0 && argc > 2) {
     entry_txn_test(strcmp(argv[2], "commit") == 0);
   } else if (strcmp(sub, "txncut") == 0 && argc > 2) {     /* test: the next restore stops before its commit */
@@ -481,7 +508,7 @@ void cmd_entry(int argc, char **argv)
     console_printf("restore commit %s\n", strcmp(argv[2], "on") == 0 ? "will be cut (test)" : "normal");
   } else if (strcmp(sub, "stats") != 0) {
     console_puts("usage: entry [list | add <title> <user> <password> [url] | show <id> | type <id> [login|user|pass|code|name|address|<n>]"
-                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | pin <id> on|off | del <id> | stats | gc | stress <n> | txntest stage|commit | txncut on|off]\n");
+                 " | actions <id> | exp <id> <unix>|+<d>|+<h>h|-<d>|off | pin <id> on|off | del <id> | stats | gc | stress <n> | bulk <n>|del | txntest stage|commit | txncut on|off]\n");
     return;
   }
   crypto_wipe(a, sizeof(a));

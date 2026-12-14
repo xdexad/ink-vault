@@ -39,6 +39,11 @@
 - A request on the device screen that the kernel also confirms takes the B4 hold only once the kernel has
   counted it (its band was up); a hold that came too early asks for one more ("hold B4 again"), instead of
   being refused by the kernel afterwards.
+- **The entry list is rebuilt in slices** of at most 4 ms from the main loop (after an unlock and every change
+  from the computer) instead of in one go, so the display, USB and the buttons keep running with hundreds of
+  entries (about 145 ms in one piece with 446 before). The screen keeps its picture until the list is complete;
+  the selection and the entry being typed stay bound to their entry id. Console `ui build`, development
+  `entry bulk <n>` / `entry bulk del`; HIL check `listbuild`.
 - ECDSA P-256 signing and verification moved into the kernel's `crypto/ecc_p256.c` (shared by the smart card
   and the device proof).
 - **Bootloader 3**: the update commands are parsed without the C library (no `strcmp` / `strtoul`): 1.2 KB

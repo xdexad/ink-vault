@@ -50,6 +50,9 @@ uint16_t ui_vault_list(uint16_t *ids, uint16_t max);
 bool ui_vault_list_pinned(uint16_t i);   /* row i (on-screen order) is pinned */
 const char *ui_vault_list_title(uint16_t i);
 uint16_t ui_vault_list_sel(void);
+/* Console: the longest list-rebuild slice since the last call, the last whole rebuild (start to sorted), its
+ * slices, entries. A rebuild runs in slices of a few ms from the main loop; the screen waits for it. */
+void ui_vault_build_stats(uint32_t *max_slice_us, uint32_t *last_build_us, uint32_t *slices, uint16_t *count);
 void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code);   /* from HOST_STATUS (0 = no code) */
 bool ui_show_qr(uint16_t id);             /* the entry's site URL as a QR code (console test) */
 bool ui_host_numbers(uint8_t *cpu, uint8_t *ram);   /* fresh host CPU / RAM for the list status bar */

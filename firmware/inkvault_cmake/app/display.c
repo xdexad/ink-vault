@@ -40,6 +40,7 @@ static uint8_t fb_bw[EPD_FB_SIZE];
 static uint8_t fb_red[EPD_FB_SIZE];
 static display_render_fn renderer;
 static display_full_fn renderer_wants_full;
+static display_ready_fn renderer_ready;
 
 /* Panel "restore": cycle FULL refreshes with solid colours and inverted
  * checkerboards / stripes to clear ghost images burnt in during storage.
@@ -292,6 +293,9 @@ void display_poll(void)
   if (!d.dirty || (now - d.last_refresh_start) < REFRESH_COOLDOWN_MS) {
     return;
   }
+  if (d.screen == DISP_UI && renderer_ready != NULL && !renderer_ready()) {
+    return;                             /* the next loop pass, once the UI's data is complete */
+  }
   if (d.screen == DISP_UI && renderer != NULL && renderer_wants_full != NULL && renderer_wants_full()) {
     d.want_full = true;                 /* boot, lock, sleep, warnings (the UI asks only there) */
     d.full_cause = "screen";
@@ -450,6 +454,11 @@ void display_set_renderer(display_render_fn render_fn, display_full_fn wants_ful
 {
   renderer = render_fn;
   renderer_wants_full = wants_full;
+}
+
+void display_set_ready(display_ready_fn ready_fn)
+{
+  renderer_ready = ready_fn;
 }
 
 void display_set_screen_namer(display_name_fn name_fn)

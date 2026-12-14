@@ -693,6 +693,12 @@ bool ui_band(void)
   return (kconfirm_status() & 1u) != 0u;
 }
 
+/* A list rebuild runs in slices from ui_tick: the frame is drawn once it is complete. */
+static bool ui_render_ready(void)
+{
+  return !ui_vault_building();
+}
+
 static bool ui_wants_full(void)
 {
   bool f = u.full_pending;
@@ -1058,6 +1064,7 @@ void ui_init(bool crypto_ok)
   make_fingerprint();
   buttons_set_double_mask(0);          /* no double clicks in the UI: instant SHORT */
   display_set_renderer(ui_render, ui_wants_full);
+  display_set_ready(ui_render_ready);
   display_set_screen_namer(ui_screen_name);
   if (power_woke_from_standby()) {
     /* The panel still shows the sleep screen: use it as the old image and

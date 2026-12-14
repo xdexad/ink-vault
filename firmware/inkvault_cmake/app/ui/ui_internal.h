@@ -107,7 +107,8 @@ void ui_pin_debug_grid(char out[17]);
 void ui_pin_cancel(void);               /* wipe a half-entered PIN (lock) */
 
 /* ui_vault.c */
-void ui_vault_on_unlock(void);       /* build the entry cache */
+void ui_vault_on_unlock(void);       /* start building the entry cache (in slices from ui_vault_tick) */
+bool ui_vault_building(void);        /* a list rebuild is running: drawing waits for it */
 void ui_vault_on_lock(void);         /* wipe the cache */
 void ui_vault_open_totp(void);
 void ui_vault_render(ui_screen_t s, bool full);
