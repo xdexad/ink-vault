@@ -20,6 +20,7 @@
 #include "bootupd.h"
 #include "buttons.h"
 #include "console.h"
+#include "crc32.h"
 #include "crypto.h"
 #include "devfp.h"
 #include "devproof.h"
@@ -36,7 +37,7 @@
 #include "main.h"
 #include "kernel.h"
 #include "nvm.h"
-#include "ramdisk.h"
+#include "vdrive.h"
 #include "rtc_clock.h"
 #include "base32.h"
 #include "entries.h"
@@ -1010,24 +1011,44 @@ void cmd_type(int argc, char **argv)
 void cmd_msc(int argc, char **argv)
 {
   const char *sub = (argc > 1) ? argv[1] : "";
-  if (strcmp(sub, "ro") == 0) {
-    usb_msc_set_write_protect(true);
-  } else if (strcmp(sub, "rw") == 0) {
-    usb_msc_set_write_protect(false);
-  } else if (strcmp(sub, "eject") == 0) {
-    ramdisk_hide();
+  if (strcmp(sub, "eject") == 0) {
+    vdrive_hide();
   } else if (strcmp(sub, "insert") == 0) {
-    if (!ramdisk_show()) console_puts("vault is locked: the drive appears only while unlocked\n");
+    if (!vdrive_show()) console_puts("vault is locked: the drive appears only while unlocked\n");
+#if INKVAULT_DEV_COMMANDS
+  } else if (strcmp(sub, "files") == 0 && argc > 2) {   /* what menu > drive files does after the B4 hold */
+    if (strcmp(argv[2], "on") == 0) vdrive_files_show(); else vdrive_files_hide();
+  } else if (strcmp(sub, "sector") == 0 && argc > 2) {  /* a sector as the computer gets it (no vault files) */
+    static uint8_t b[512];
+    uint32_t us = 0, lba = (uint32_t)strtoul(argv[2], NULL, 0);
+    bool ok = vdrive_read_test(lba, b, &us);
+    console_printf("sector %lu: %s, %lu us, crc %08lx\n", (unsigned long)lba, ok ? "ok" : "FAILED", (unsigned long)us,
+                   (unsigned long)crc32_update(0, b, sizeof(b)));
+    for (int i = 0; ok && lba < 21u && i < 64; i++) console_printf("%02x%s", b[i], (i % 32) == 31 ? "\n" : " ");
+    crypto_wipe(b, sizeof(b));
+    return;
+#endif
   } else if (argc > 1) {
-    console_puts("usage: msc [ro|rw|eject|insert]\n");
+    console_puts(INKVAULT_DEV_COMMANDS ? "usage: msc [eject|insert|files on|off|sector <lba>]\n" : "usage: msc [eject|insert]\n");
     return;
   }
   msc_stats_t m;
   usb_msc_get_stats(&m);
-  console_printf("msc      medium %s (%s), %s, RAM disk %u KB; commands %lu, read %lu, written %lu blocks, errors %lu, last op 0x%02X\n",
-                 usb_msc_present() ? "present" : "ejected", ramdisk_gate_state(), usb_msc_write_protected() ? "read-only" : "WRITABLE",
-                 (unsigned)(RAMDISK_BLOCKS / 2u), (unsigned long)m.commands, (unsigned long)m.blocks_read,
-                 (unsigned long)m.blocks_written, (unsigned long)m.errors, m.last_opcode);
+  int nf = vdrive_file_count();
+  console_printf("msc      medium %s (%s), read-only, %u KB; vault files %d%s; commands %lu, read %lu blocks, errors %lu, "
+                 "last op 0x%02X\n", usb_msc_present() ? "present" : "ejected", vdrive_state(),
+                 (unsigned)(VDRIVE_BLOCKS / 2u), nf, nf >= 0 ? "" : vault_state() == VAULT_UNLOCKED ? " (scanning)" : " (locked)", (unsigned long)m.commands,
+                 (unsigned long)m.blocks_read, (unsigned long)m.errors, m.last_opcode);
+  uint32_t gn, gs, gh;
+  vdrive_gens(&gn, &gs, &gh);
+  console_printf("msc      entries generation %lu, given to the computer %lu, last scan %lu\n", (unsigned long)gn,
+                 (unsigned long)gs, (unsigned long)gh);
+  uint32_t t[6];
+  vdrive_reinsert_times(t);
+  console_printf("msc      re-inserts %lu%s, last ejected %lu ms ago, computer saw it after %ld ms, inserted after %ld "
+                 "ms; inserts %lu; no-medium polls %lu\n", (unsigned long)t[3], t[5] ? " (pending)" : "",
+                 (unsigned long)t[0], (long)t[1] - 1L, (long)t[2] - 1L, (unsigned long)t[4],
+                 (unsigned long)usb_msc_no_medium_answers());
 }
 
 void cmd_kbd(int argc, char **argv)

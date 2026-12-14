@@ -51,7 +51,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/otp/base32.c
   app/otp/otp.c
   app/otp/otp_entry.c
-  app/ramdisk.c
+  app/vdrive.c
   app/power.c
   app/fault.c
   app/mpu.c
@@ -79,6 +79,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/vault/audit.c
   app/ui/ui.c
   app/ui/ui_about.c
+  app/ui/ui_drive.c
   app/ui/ui_anim.c
   app/ui/ui_draw.c
   app/ui/ui_gen.c

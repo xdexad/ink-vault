@@ -79,6 +79,7 @@ static uint32_t residue;
 static uint8_t csw_status;
 static uint8_t stall_ep;
 static uint32_t cur_lba;
+static uint32_t no_medium_answers; /* TEST UNIT READY answered "no medium" (the computer saw an eject) */
 static uint32_t blocks_left;   /* blocks still to send / receive after the current one */
 static uint8_t sense_key, sense_asc;
 
@@ -373,6 +374,7 @@ static void handle_cbw(uint16_t len)
   if (op == SCSI_REQUEST_SENSE) { scsi_request_sense(); return; }
 
   if (disk == NULL || !present) {
+    if (op == SCSI_TEST_UNIT_READY) no_medium_answers++;   /* the computer's medium poll; reads failing do not count */
     fail(SK_NOT_READY, ASC_NO_MEDIUM);
     return;
   }
@@ -506,6 +508,7 @@ void usb_msc_set_present(bool p)
 }
 
 bool usb_msc_present(void) { return present && disk != NULL; }
+uint32_t usb_msc_no_medium_answers(void) { return no_medium_answers; }
 void usb_msc_set_write_protect(bool wp) { write_protect = wp; }
 bool usb_msc_write_protected(void) { return write_protect || disk == NULL || disk->write == NULL; }
 void usb_msc_get_stats(msc_stats_t *st) { *st = stats; }

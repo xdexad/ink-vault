@@ -186,7 +186,7 @@ The vault in bank 2 survives an application update, as it does today.
 The firmware already uses the chip's tamper block (`app/tamp.c`, SECURITY.md §6.5). Three internal sources are
 enabled in confirmed mode: HSE clock failure, RTC calendar overflow, and faults of the cryptographic
 peripherals (SAES, AES, PKA, RNG). A detection makes the hardware erase the device secrets at once: the backup
-registers, SRAM2 (which holds the vault key, the RAM disk and every buffer with decrypted data), the instruction cache and the state of the
+registers, SRAM2 (which holds the vault key, the USB drive's file cache and every buffer with decrypted data), the instruction cache and the state of the
 crypto engines. The firmware then wipes the rest of SRAM and restarts. All of this is runtime configuration in
 the RTC domain; no option byte is involved.
 

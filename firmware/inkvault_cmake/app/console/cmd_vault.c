@@ -30,7 +30,6 @@
 #include "nvm.h"
 #include "pwscan.h"
 #include "pwcheck.h"
-#include "ramdisk.h"
 #include "rtc_clock.h"
 #include "base32.h"
 #include "entries.h"

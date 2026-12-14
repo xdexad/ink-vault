@@ -60,7 +60,7 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -I"$APP/games" \
 # smart-card mode (CCID + PIV): needs libssl-dev for the test platform's crypto
 if [ -f /usr/include/openssl/ec.h ]; then "$HERE/run_ccid.sh"; else echo "test_ccid: skipped (no libssl-dev)"; fi
 # Device state: PIN counter / wipe, USB drive gate, HOTP/TOTP, manual typing
-"$HERE/run_vault_ramdisk.sh"
+"$HERE/run_vault_drive.sh"
 "$HERE/run_otp_autotype.sh"
 # SET_TIME trust rules: the real link_vault_time_check() cut out of link_vault.c
 awk '/^bool link_vault_time_check\(/{f=1} f{print} f&&/^}/{exit}' "$APP/link/link_vault.c" > "$OUT/time_check_extract.inc"

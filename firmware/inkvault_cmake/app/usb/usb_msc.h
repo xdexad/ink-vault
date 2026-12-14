@@ -32,6 +32,8 @@ extern const usb_class_t usb_msc_class;
 
 /* Attach a medium (NULL = no medium). */
 void usb_msc_set_disk(const msc_disk_t *disk);
+/* TEST UNIT READY answered "no medium" so far: the computer's poll has seen the medium go (vdrive re-insert). */
+uint32_t usb_msc_no_medium_answers(void);
 /* Medium present (inserted) or removed. Insertion raises UNIT ATTENTION. */
 void usb_msc_set_present(bool present);
 bool usb_msc_present(void);

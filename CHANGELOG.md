@@ -18,6 +18,13 @@
   needed; refused once the bootloader pages are write-protected. CLI
   `python3 -m inkvault_agent.link boot-update FILE.ivbl`; console `dfu` shows what is staged; HIL check
   `bootupd` (installs a test bootloader 9 and the normal one again).
+- **Vault files on the USB drive** (`app/vdrive.c`, `docs/USER_GUIDE.md` §12). The USB drive is now a 1 MB
+  read-only volume generated on the fly instead of a 64 KB RAM disk. Besides `README.TXT` it has `FILES.TXT` and,
+  after a B4 hold on the device (menu → **drive files** → SHOW), the vault files: notes bound to `file:<name>`
+  (a VPN profile, a config file), decrypted only when the computer reads them and gone at the next lock or HIDE.
+  After a change the drive stays away until the computer has polled "no medium" and had 3 s to unmount it, so
+  it never keeps the old volume with stale cached files. Console `msc [eject|insert|files on|off|sector <lba>]`;
+  HIL check `vdrive`.
 - **FIDO2 security key and passkeys** (build option `FIDO=ON`, `docs/SECURITY.md` §6.9, `docs/USER_GUIDE.md`
   §10c). A USB HID interface (CTAPHID) with a CTAP 2.0 authenticator in the kernel: makeCredential,
   getAssertion, getNextAssertion, selection; ES256 on the PKA; packed self attestation. User verification is

@@ -180,7 +180,12 @@ secret, because no link command returns one (§6.1). The device reports its opti
 - **Idle screen**: after a few minutes without a button press the unlocked device replaces whatever it
   showed (an entry, a 2FA code) with a neutral screen; the auto-lock keeps counting. **[done]**
 - **USB drive only while unlocked**: the device's small USB drive has no medium while the vault is
-  locked; on lock it is ejected before the key is wiped and its contents are erased. **[done]**
+  locked; on lock it is ejected before the key is wiped. It is read-only and generated on the fly
+  (`app/vdrive.c`): `README.TXT`, `FILES.TXT` (only a count while hidden) and the vault files (notes bound to
+  `file:<name>`), which appear only after the owner's B4 hold on the device (menu → drive files) and only
+  until the vault locks. A file's content is decrypted into a one-file cache in SRAM2 when a sector of it is
+  read, and wiped on eject, hide and lock; after any entry change the medium is re-inserted and nothing of
+  the old layout is read meanwhile. **[done]**
 - Recovery after a wipe or loss is the encrypted backup, restorable only with the six backup words.
   A restore is all-or-nothing: the new entries count only after one final commit record. **[done]**
 - **Export** (moving to another manager or back into a browser) is the one path where secrets leave the
@@ -257,7 +262,7 @@ secret, because no link command returns one (§6.1). The device reports its opti
   RTC calendar overflow and faults of the cryptographic peripherals (SAES, AES, PKA, RNG), all in
   confirmed mode. A detection erases the device secrets in hardware at once: the backup registers,
   SRAM2, the instruction cache and the crypto peripheral state. Everything that holds a secret is kept
-  in SRAM2 for this reason: the vault key, the RAM disk, decrypted entries and backup records, the AES-GCM
+  in SRAM2 for this reason: the vault key, the USB drive's file cache and directory, decrypted entries and backup records, the AES-GCM
   work buffer, the backup key, the encrypted-link session keys and decrypted requests, fill values, the
   typing queue, the generated password and the smart-card state (`app/vault/secret_ram.h`). Everything
   else, including the stack, is in SRAM1, so the firmware keeps running while SRAM2 is blocked; short-lived

@@ -292,7 +292,7 @@ vault_result_t vault_unlock(const char *pin)
   return VAULT_ERR_BAD_PIN;
 }
 
-/* The USB drive is ejected before the key is wiped (ramdisk.c overrides this). */
+/* The USB drive is ejected before the key is wiped (vdrive.c overrides this). */
 __attribute__((weak)) void vault_lock_hook(void) {}
 
 void vault_lock(void)

@@ -42,6 +42,7 @@ typedef enum {
   UI_PAIRS,                /* paired computers (ui_pairs.c, INKVAULT_SECURE_LINK) */
   UI_PWCHECK,              /* weak and reused passwords (ui_pwcheck.c) */
   UI_UPDATE,               /* firmware update: the vault is locked, the chip restarts into ST's USB bootloader */
+  UI_DRIVE,                /* vault files on the USB drive: show / hide after a B4 hold (ui_drive.c, vdrive.h) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -174,6 +175,9 @@ void ui_history_event(const button_evt_t *e);
 void ui_about_open(ui_screen_t back);
 void ui_about_render(bool full);
 void ui_about_event(const button_evt_t *e);
+void ui_drive_open(ui_screen_t back);
+void ui_drive_render(bool full);
+void ui_drive_event(const button_evt_t *e);
 
 /* ui_gen.c */
 void ui_gen_open(void);

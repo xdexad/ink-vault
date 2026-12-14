@@ -39,7 +39,7 @@ static const char *const screen_names[] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
   "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup", "history", "idle", "qr", "game",
   "pairs",
-  "pwcheck", "update",
+  "pwcheck", "update", "drive",
 };
 /* one name per screen: a missing one would be a NULL handed to printf */
 _Static_assert(sizeof(screen_names) / sizeof(screen_names[0]) == UI_SCREEN_COUNT, "a name for every ui screen");
@@ -674,6 +674,7 @@ static void ui_render_screen(bool full)
     case UI_MENU:    ui_menu_render(full); break;
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
+    case UI_DRIVE:   ui_drive_render(full); break;
     case UI_HISTORY: ui_history_render(full); break;
 #if INKVAULT_SECURE_LINK
     case UI_PAIRS:   ui_pairs_render(full); break;
@@ -827,6 +828,9 @@ void ui_event(const button_evt_t *e)
       break;
     case UI_ABOUT:
       ui_about_event(e);
+      break;
+    case UI_DRIVE:
+      ui_drive_event(e);
       break;
     case UI_HISTORY:
       ui_history_event(e);

@@ -193,19 +193,30 @@ def check_usb(uart):
 
 
 def check_msc(uart):
+    ensure_unlocked(uart)
+    d = wait_drive(True, 20.0)
     d = report_drive("now")
     if not medium(d):
         print("no medium (locked vault or no drive)")
         return 0
+    if medium(d) and not d.get("mount"):           # the desktop mounts it once it has probed it (10-20 s)
+        d = wait_drive(True, 30.0, want_mount=True)
+    want = {"README.TXT", "FILES.TXT"}             # the vault drive (vdrive.c): 1 MB, read-only
+    if d.get("size") != 1 << 20:
+        print("FAIL size %s, expected 1 MB" % d.get("size"))
+        return 1
     if d.get("mount"):                   # the file manager automounts it on the desktop
-        print("automounted at", d["mount"], "files:", files(d["mount"]))
-        return 0
+        names = files(d["mount"])
+        print("automounted at", d["mount"], "files:", names)
+        return 0 if want <= set(names) else 1
     ok, where = try_mount(d["dev"])
     print("mount:", ok, where)
+    names = []
     if ok and where.startswith("/"):
-        print("files:", files(where))
+        names = files(where)
+        print("files:", names)
         unmount(d["dev"])
-    return 0 if ok else 1
+    return 0 if ok and want <= set(names) else 1
 
 
 def wait_drive(want_medium, timeout=12.0, want_mount=None):
@@ -1630,6 +1641,83 @@ def check_listbuild(uart):
     return 1 if bad else 0
 
 
+VDRIVE_PUT = r"""
+dev.session()
+eid = dev.put(0, 3, [(1, b"Drive check"), (4, b"file:iv-check.ovpn"), (5, CONTENT[:200])])
+dev.append(eid, 5, CONTENT[200:])
+print("@@RESULT " + json.dumps({"eid": eid}))
+"""
+
+
+def _drive_read(name, timeout=20.0, want=True):
+    """The desktop's automount of the vault drive -> content of `name` (None if absent after timeout)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        d = drive()
+        if d.get("mount"):
+            got = ssh("cat %s 2>/dev/null; echo @@END" % shlex.quote(d["mount"] + "/" + name))
+            body = got.rsplit("@@END", 1)[0]
+            if bool(body) == want:
+                return body if want else None
+        time.sleep(1.0)
+    return None if want else ""
+
+
+def check_vdrive(uart):
+    """The vault drive (vdrive.c): a note bound to file:iv-check.ovpn (1.3 KB, PUT + APPEND) makes FILES.TXT
+    count one vault file but no file appears; after "msc files on" (what menu > drive files does after the
+    B4 hold) the drive is re-inserted and iv-check.ovpn reads back byte for byte; "msc files off" removes it
+    again. The entry is deleted at the end."""
+    import random
+    ensure_unlocked(uart)
+    content = bytes(random.Random(7).choice(b"abcdefghijklmnopqrstuvwxyz0123456789 \n") for _ in range(1300))
+    bad = []
+    res, presses, lines = remote_py("CONTENT = %r\n" % content + VDRIVE_PUT, uart)
+    eid = (res or {}).get("eid")
+    print("entry          %s (holds %d)" % (eid, presses))
+    if not eid:
+        print("\n".join(lines[-8:]))
+        return 1
+    try:
+        listing = _drive_read("FILES.TXT", 25.0) or ""
+        print("FILES.TXT      %s" % " / ".join(x for x in listing.splitlines() if "vault file" in x)[:120])
+        if "not shown" not in listing:
+            bad.append("FILES.TXT does not say the vault file is hidden")
+        if _drive_read("iv-check.ovpn", 2.0) is not None:
+            bad.append("the vault file is on the drive before it was allowed")
+        uart.cmd("msc files on", 1.0)
+        time.sleep(2.0)
+        got = _drive_read("iv-check.ovpn", 60.0)            # re-inserted, mounted again (10-20 s)
+        same = got is not None and got.encode() == content
+        print("shown          iv-check.ovpn %s bytes, same: %s" % (len(got) if got is not None else None, same))
+        if not same:
+            bad.append("iv-check.ovpn differs or is missing")
+            d = drive()
+            print("debug          %s | %s | %s" % (" / ".join(x[9:] for x in uart.cmd("msc", 1.0).splitlines()
+                                                              if x.startswith("msc ")), d,
+                                                   files(d["mount"]) if d.get("mount") else "-"))
+            if d.get("mount"):
+                print("debug cat      %s" % ssh("ls %s; sed -n 4p %s; journalctl -n 40 --no-pager -o short-monotonic "
+                                                  "| grep -E 'udisks|INKVAULT' | tail -6; dmesg | tail -6"
+                                                  % (shlex.quote(d["mount"]), shlex.quote(d["mount"] + "/FILES.TXT"))).strip())
+        uart.cmd("msc files off", 1.0)
+        time.sleep(3.0)                                    # re-inserted: the desktop mounts it again (10-20 s)
+        end = time.time() + 60.0
+        while time.time() < end and "not shown" not in (_drive_read("FILES.TXT", 5.0) or ""):
+            time.sleep(1.0)
+        if _drive_read("iv-check.ovpn", 2.0) is not None:
+            bad.append("the vault file stays after msc files off")
+        print("hidden         %s" % (uart.cmd("msc", 0.6).strip().splitlines()[-1][:120]))
+    finally:
+        out = uart.cmd("entry del %d" % eid, 2.0)
+        if "ok" not in out:
+            bad.append("entry not deleted: %s" % out.strip()[-80:])
+    for x in bad:
+        print("FAIL", x)
+    print("vault drive:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
 def check_kconfirm(uart):
     """Approvals seen by the kernel: the button pins' configuration is locked, and the application alone
     (the console runs in it) can neither delete nor change an entry, move the clock by a day nor enter the
@@ -2481,7 +2569,7 @@ CHECKS = {"clean": check_clean, "band": check_band, "usb": check_usb, "msc": che
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
-          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "listbuild": check_listbuild, "migrate": check_migrate,
+          "pwage": check_pwage, "fp": check_fp, "proof": check_proof, "fido": check_fido, "webauthn": check_webauthn, "kconfirm": check_kconfirm, "isolation": check_isolation, "bootupd": check_bootupd, "listbuild": check_listbuild, "vdrive": check_vdrive, "migrate": check_migrate,
           "signed": check_signed, "update": check_update}
 
 

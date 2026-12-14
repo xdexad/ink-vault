@@ -127,7 +127,7 @@ Inside the MCU (peripheral → firmware module in `firmware/inkvault_cmake/app/`
  │                                                                                        │
  │  USART2 ────────────── console.c: console on the ST-LINK VCP, 115200 8N1               │
  │  USB FS ────────────── usb/: usb_kbd (HID keyboard), usb_cdc (link, dev console),      │
- │                        usb_msc + ramdisk.c (drive, unlocked only), ccid/ (option)      │
+ │                        usb_msc + vdrive.c (drive, unlocked only), ccid/ (option)       │
  │  SPI1 + LPDMA1 CH0 ─── epd_ssd1680.c, display.c ──► e-paper (CS, D/C, RES, BUSY: GPIO) │
  │  GPIO + EXTI ───────── buttons.c (B1–B4, gestures), leds.c (LD2, LD3)                  │
  │  RTC + LSE ─────────── rtc_clock.c ──► 2FA codes, lock-screen clock                    │
@@ -143,7 +143,7 @@ Inside the MCU (peripheral → firmware module in `firmware/inkvault_cmake/app/`
  │  RNG ───────────────── keys, nonces, PIN grid, generator (gen/), backup words          │
  │  Flash bank 1 ──────── firmware, 0x0800 0000                                           │
  │  Flash bank 2 ──────── vault log: storage/nvm.c, vault/vlog.c; 64 × 8 KB, 0x0808 0000  │
- │  SRAM1 / SRAM2 ─────── working memory / secrets: key, RAM disk, decrypted (SRAM2)      │
+ │  SRAM1 / SRAM2 ─────── working memory / secrets: key, drive cache, decrypted (SRAM2)   │
  │                                                                                        │
  │  application: ui/ (screens), vault/ (entries, history, typing), link/ (protocol, fill  │
  │  policy, pairing), otp/, gen/, backup/, ccid/                                          │

@@ -599,8 +599,8 @@ Python: `dev.host_status(cpu_pct, ram_pct, codes=[(code | name, arg)])`, MockDev
 
 ## USB drive and USB loss
 
-the USB drive's medium is present only while the vault is unlocked (inserted freshly formatted after an unlock,
-ejected before the key is wiped on lock, RAM disk wiped); the USB function stays enumerated (a card reader without a
+the USB drive's medium is present only while the vault is unlocked (a read-only volume generated on the fly,
+`app/vdrive.h`; inserted after an unlock, ejected before the key is wiped on lock); the USB function stays enumerated (a card reader without a
 card). when the USB host was configured while unlocked and then is gone (unconfigured or suspended) for 1.5 s,
 the device locks like the manual lock. Setting `usb_lock` (default on); console `usb stop` emulates the loss.
 

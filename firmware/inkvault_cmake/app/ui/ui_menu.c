@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "ui_internal.h"
 #include "vault.h"
+#include "vdrive.h"
 #include "version.h"
 #if INKVAULT_GAMES
 #include "defrag.h"
@@ -22,6 +23,7 @@ typedef struct {
 
 static void open_totp(void) { ui_vault_open_totp(); }
 static void open_about(void) { ui_about_open(UI_MENU); }
+static void open_drive(void) { ui_drive_open(UI_MENU); }
 
 static const item_t items[] = {
   { "generator",  NULL,   ui_gen_open },
@@ -29,6 +31,7 @@ static const item_t items[] = {
   { "backup words", NULL, ui_backup_open },
   { "history",    NULL,   ui_history_open },
   { "password check", NULL, ui_pwcheck_open },
+  { "drive files", NULL,  open_drive },              /* value: shown / count, filled in when drawn */
 #if INKVAULT_SECURE_LINK
   { "computers",  NULL,   ui_pairs_open },          /* value: count, filled in when drawn */
 #endif
@@ -44,12 +47,13 @@ static const item_t items[] = {
   { "lock now",   NULL,   ui_lock },
 };
 #define N_ITEMS ((int)(sizeof(items) / sizeof(items[0])))
+#define ROWS_MAX ((UI_BOTTOM - UI_TOP - 2) / UI_ROW_PITCH)   /* rows that fit: more items scroll */
 
-static int sel;
+static int sel, top;
 
 void ui_menu_open(void)
 {
-  sel = 0;
+  sel = top = 0;
   ui_go(UI_MENU, false);
 }
 
@@ -58,14 +62,19 @@ void ui_menu_render(bool full)
   (void)full;
   ui_status_bar("menu", NULL, ui_is_geek());
   int y = UI_TOP + 2;
-  for (int i = 0; i < N_ITEMS; i++) {
+  int rows = N_ITEMS < ROWS_MAX ? N_ITEMS : ROWS_MAX;
+  if (sel < top) top = sel;
+  if (sel >= top + rows) top = sel - rows + 1;
+  for (int r = 0; r < rows; r++) {
+    int i = top + r;
     const char *v = items[i].value;
 #if INKVAULT_SECURE_LINK
     if (items[i].action == ui_pairs_open) v = ui_pairs_count_str();
 #endif
-    ui_row(y + i * UI_ROW_PITCH, items[i].label, v, i == sel);
+    if (items[i].action == open_drive) v = vdrive_files_shown() ? "shown" : NULL;
+    ui_row(y + r * UI_ROW_PITCH, items[i].label, v, i == sel);
   }
-  y += N_ITEMS * UI_ROW_PITCH + 6;
+  y += rows * UI_ROW_PITCH + 6;
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
   /* the hint lines only while they clear the soft keys (14 rows leave room for none) */
   if (y + 8 + 12 <= UI_BOTTOM) ui_text(UI_MARGIN, y + 8, "B3+B4: lock", UF_12, GFX_BLACK);

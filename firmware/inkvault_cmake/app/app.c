@@ -48,7 +48,7 @@
 #include "main.h"
 #include "mx_icache.h"
 #include "nvm.h"
-#include "ramdisk.h"
+#include "vdrive.h"
 #include "rtc_clock.h"
 #include "base32.h"
 #include "entries.h"
@@ -196,7 +196,7 @@ static const console_cmd_t commands[] = {
   { "fill",  "[stop] companion fill state (link v4 FILL)",     cmd_fill },
   { "pair",  "[test|forget] encrypted link, paired computers / P-256 self-test / forget all", cmd_pair },
   { "identity", "identity profiles (fields set, no values)",     cmd_identity },
-  { "msc",   "[ro|rw|eject|insert] USB drive (RAM disk)",     cmd_msc },
+  { "msc",   "[eject|insert|files on|off] USB drive (vault drive)", cmd_msc },
   { "kbd",   "[delay|gap|settle <ms>|abort] keyboard typing",   cmd_kbd },
   { "rng",   "[n] n random bytes (hex, test only)",            cmd_rng },
   { "icache","[on|off] instruction cache (debug)",            cmd_icache },
@@ -303,7 +303,7 @@ void app_run(void)
 #if INKVAULT_USB_CONSOLE
   console_set_aux(usb_cdc_console_read, usb_cdc_console_write);
 #endif
-  usb_msc_set_disk(ramdisk_init());       /* read-only by default; medium only while unlocked */
+  usb_msc_set_disk(vdrive_init());        /* read-only; medium only while unlocked (vdrive.h) */
   usb_msc_set_present(false);
   console_printf("[usb] %s\n", usb_start() ? "started" : "START FAILED");
 
@@ -349,7 +349,7 @@ static void app_loop(void)
     usb_poll();
     LOOP_TASK(6);
     link_poll();
-    if (tick) ramdisk_gate_poll();
+    if (tick) vdrive_poll();
     LOOP_TASK(7);
 #undef LOOP_TASK
     uint32_t dt = cycles_now() - t0;

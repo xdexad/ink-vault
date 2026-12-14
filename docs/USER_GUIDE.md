@@ -644,9 +644,23 @@ A restore is all or nothing: until it completes, the old entries stay in place.
 
 ## 12. The USB drive
 
-While the vault is unlocked, the device also appears as a small USB drive (64 KB, with a `README.TXT`). It
-lives only in RAM: it is ejected and erased when the vault locks, and while the device is locked the computer
-sees a card reader without a card.
+While the vault is unlocked, the device also appears as a small read-only USB drive ("INKVAULT", 1 MB). Nothing
+on it is stored: the device builds every sector when the computer reads it. While the device is locked the
+computer sees a card reader without a card; locking ejects the drive before the vault key is wiped.
+
+It holds `README.TXT`, `FILES.TXT` and, if you allow it, your **vault files**. A vault file is a note whose
+binding (URL) is `file:<name>`, for example a VPN profile stored as a note bound to `file:office.ovpn` (up to
+3900 bytes; letters, digits and `. _ - +` in the name, at most 40 characters). `FILES.TXT` says how many vault
+files there are; the files themselves appear only after you allow it on the device:
+
+1. menu → **drive files**: the screen shows how many vault files there are;
+2. hold **SHOW** (B4): the drive disappears for a few seconds (long enough for the computer to unmount it) and
+   comes back with the files;
+3. **HIDE** (B4) removes them again; locking always does.
+
+While shown, any program on the computer can read them, as with any USB stick. A file's content is decrypted
+only when the computer reads it. Change a vault file on the device or in the app and the drive is re-inserted
+with the new content.
 
 ## 13. Keyboard layout
 
@@ -745,6 +759,6 @@ remains: if the board loses power while a 2FA code or an open password is on the
 | A request does not appear on the device | The device is on a screen that cannot be interrupted (PIN, typing, generator, settings, backup words). Return to the entry list and try again |
 | Typing produces wrong characters | Switch the computer to the US keyboard layout (section 13) |
 | "no computer · connect the USB cable (CN13)" when typing | Manual typing needs a computer on CN13 |
-| The USB drive is empty or missing | It exists only while the vault is unlocked and is erased on every lock |
+| The USB drive is empty or missing | It exists only while the vault is unlocked; vault files only after menu → drive files → hold SHOW, until the next lock |
 | Boot screen says `SELF-TEST FAILED` | The crypto self-tests failed and unlocking is blocked. Reset the board; if it persists, reflash the firmware |
 | The device locked by itself | Auto-lock, usb lock (the computer was unplugged or went to sleep) or a supply drop. Adjust auto-lock and usb lock in the settings |
