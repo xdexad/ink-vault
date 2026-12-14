@@ -2175,11 +2175,16 @@ def check_fido(uart):
     attestation and signatures verified with python-fido2); two passkeys of one site found without a list
     (getNextAssertion), stored as vault entries; B1 refuses; a silent check has no UP flag; an excluded key
     and another site's credential are refused; bad CBOR and clientPIN answered with errors; while locked
-    getInfo works and make / get are refused. The passkeys are deleted afterwards."""
+    getInfo works and make / get are refused. The passkeys are deleted afterwards. Skipped on a build without
+    FIDO (the release binaries)."""
     import re
     bad = []
     ensure_unlocked(uart)
-    m = re.search(r"passkeys (\d+)", uart.cmd("fido", 0.8))
+    ans = uart.cmd("fido", 0.8)
+    if "passkeys" not in ans:                          # no "fido" console command: FIDO=OFF
+        print("fido: not in this build (FIDO=OFF) - skipped: %s" % ans.strip()[:60])
+        return 0
+    m = re.search(r"passkeys (\d+)", ans)
     before = int(m.group(1)) if m else None
     r, presses = fido_run(uart, FIDO_UNLOCKED)
     print("unlocked       %s" % json.dumps(r))
