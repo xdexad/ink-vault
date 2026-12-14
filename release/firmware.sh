@@ -7,7 +7,8 @@
 # no development commands on the UART console) with the release bootloader, dev/ = GAMES=ON (development console)
 # with the development bootloader. Both signed with the release key (SIGN_KEY, default release/keys/
 # release_signing_key.pem, never in the repository): <name>_full.hex (bootloader + manifest + application, for
-# the ST-LINK), <name>.ivfw (signed update file for USB), <name>.elf (application, no debug information: it
+# the ST-LINK), <name>.ivfw (signed update file for USB), <name>_boot.ivbl (the bootloader for the firmware's
+# self-update), <name>.elf (application, no debug information: it
 # would carry this machine's paths). Plus SHA256SUMS and FLASHING.txt. Build options from the caller's
 # environment are ignored (only the two sets above). The build
 # refuses if this machine's home path is left in any file, or if a build has a
@@ -54,6 +55,9 @@ build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three im
         python3 "$ROOT/firmware/tools/fw_sign.py" sign --app "$out/inkvault.elf" --boot "$out/inkvault_boot.elf" \
             --out "$out" --key "$SIGN_KEY" $devimg >>"$log" 2>&1 ||
             { tail -5 "$log" >&2; echo "firmware: signing the $dir build failed" >&2; exit 1; }
+        python3 "$ROOT/firmware/tools/fw_sign.py" sign-boot --boot "$out/inkvault_boot.elf" --out "$out" \
+            --key "$SIGN_KEY" >>"$log" 2>&1 ||
+            { tail -5 "$log" >&2; echo "firmware: signing the $dir bootloader failed" >&2; exit 1; }
     elif ! env -u SECURE -u FLOW -u NEWPW -u CCID -u DEMO -u GAMES -u FLASH_ELF -u BOOT_RELEASE "$@" BUILD_DIR="$out" \
          SIGN_KEY="$SIGN_KEY" "$ROOT/firmware/tools/build_flash.sh" >"$log" 2>&1; then
         tail -20 "$log" >&2; echo "firmware: the $dir build failed" >&2; exit 1
@@ -68,6 +72,7 @@ build() {   # build <dir> <env...>: build into $STAGE/b-<dir>, copy the three im
     arm-none-eabi-objcopy --strip-debug "$out/inkvault.elf" "$PKG/$dir/$base.elf"
     cp "$out/inkvault_full.hex" "$PKG/$dir/${base}_full.hex"
     cp "$out/inkvault.ivfw" "$PKG/$dir/$base.ivfw"
+    cp "$out/inkvault_boot.ivbl" "$PKG/$dir/${base}_boot.ivbl"
     python3 "$ROOT/firmware/tools/fw_sign.py" check "$PKG/$dir/$base.ivfw" --key "$SIGN_KEY" >"$log.check" ||
         { cat "$log.check" >&2; echo "firmware: the $dir update file does not check" >&2; exit 1; }
 }
@@ -90,6 +95,10 @@ Files
       (development console on the ST-LINK UART and USB). Never keep real secrets on it.
   dev/inkvault-${VERSION}-dev.ivfw
       The same as a signed update file.
+  release/inkvault-${VERSION}_boot.ivbl, dev/inkvault-${VERSION}-dev_boot.ivbl
+      The bootloader alone, signed, for the firmware's bootloader self-update (1.5.0 or later on the device):
+      python3 -m inkvault_agent.link boot-update release/inkvault-${VERSION}_boot.ivbl
+      The device checks it against the installed bootloader's keys and version and asks for a hold of B4.
   */*.elf
       The applications without debug information (build from the tag for that).
   SHA256SUMS

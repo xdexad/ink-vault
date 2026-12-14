@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.5.0 — unreleased
+## 1.5.0 — 2026-12-14
+
+Firmware and desktop app 1.5.0. A vault made with an earlier version opens unchanged; paired computers stay paired.
+A device with 1.3.0 or later updates over USB (`release/inkvault-1.5.0.ivfw`) and can then take the new bootloader
+without the ST-LINK (`release/inkvault-1.5.0_boot.ivbl`, optional); from 1.2.0 or earlier, flash the `_full.hex` once
+with the ST-LINK.
 
 ### New
 
@@ -42,6 +47,8 @@
 
 ### Changed
 
+- **The firmware package holds the bootloader update files** (`inkvault-<version>_boot.ivbl`, signed like the
+  firmware) for the bootloader self-update.
 - **The e-paper driver is part of the kernel.** The application hands it the two frame planes, the refresh kind
   and one of its fixed waveforms through kernel calls (`app/epd_ssd1680.h`); SPI1 and every GPIO port are out of
   the application's reach (MPU regions 6 and 7 now cover APB1 + TIM1 and APB2 after SPI1, USB included). The
