@@ -15,7 +15,7 @@
 # alone, signed, for the firmware's bootloader self-update). Signing: SIGN_KEY=<pem> (default:
 # the public development key, firmware/tools/fw_sign.py); BOOT_RELEASE=1 builds the release bootloader;
 # BOOT_VERSION=n (tests only) gives the bootloader another version number.
-#   tools/build_flash.sh reset      build, hardware reset over ST-LINK (also wakes from Standby)
+#   tools/build_flash.sh reset      hardware reset over ST-LINK, no build (also wakes from Standby)
 #   SECURE=OFF tools/build_flash.sh ... without the encrypted link (default ON)
 #   FLOW=ON tools/build_flash.sh ...   with the sign-in flow grant (default OFF)
 #   NEWPW=ON tools/build_flash.sh ...  with the change-password flow (default OFF)
@@ -25,9 +25,8 @@
 #   GAMES=ON tools/build_flash.sh ...  with the games in the main menu (falling blocks, firewall, defrag, worm, packer; default OFF)
 #   DEMO=1 tools/build_flash.sh ... demo build (no USB debug console, no development commands on
 #                                   the UART console) in build/demo_GCC_NUCLEO-C5A3ZG
-#   FLASH_ELF=<file> tools/build_flash.sh flash|reset   no build: flash that file (a _full.hex from a release package,
-#                                   or an .ivfw for flash-usb);
-#                                   reset just resets
+#   FLASH_ELF=<file> tools/build_flash.sh flash   no build: flash that file (a _full.hex from a release package,
+#                                   or an .ivfw for flash-usb)
 #
 # Never writes option bytes / RDP (RDP level 2 is irreversible and would lock the board for good).
 # flash / flash-usb / reset need the board lock: IV_LOCK_OWNER=<name> after
@@ -60,8 +59,13 @@ if [ -n "${FLASH_ELF:-}" ]; then
        IMG="$FLASH_ELF"; IVFW="" ;;
   esac
   [ -n "${1:-}" ] || { echo "FLASH_ELF needs a mode (flash, flash-usb or reset)" >&2; exit 1; }
-else
+elif [ "${1:-}" != reset ]; then
 IMG="$BUILD/inkvault_full.hex"
+# A build directory configured from another checkout of the repository: configure it again for this one.
+if [ -f "$BUILD/CMakeCache.txt" ] &&
+   ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$(cd "$SRC" && pwd -P)" "$BUILD/CMakeCache.txt"; then
+  rm -rf "$BUILD/CMakeCache.txt" "$BUILD/CMakeFiles"
+fi
 IVFW="$BUILD/inkvault.ivfw"
 cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=debug_GCC_NUCLEO-C5A3ZG -DTOOLCHAIN_FILE=GCC.14.3.1.cmake -DINKVAULT_DEMO_BUILD=$DEMO_OPT \
   -DINKVAULT_BOOT_RELEASE="$([ "${BOOT_RELEASE:-0}" = 1 ] && echo ON || echo OFF)" -DINKVAULT_BOOT_VERSION="${BOOT_VERSION:-}" \

@@ -151,6 +151,15 @@ dev._await = _await
 '''
 
 
+def _wait_band(uart):
+    """A kernel-checked request is pending: wait until the kernel's band is on the screen (or nothing is armed)."""
+    for _ in range(20):
+        k = uart.cmd("kc", 0.4)
+        if "not armed" in k or "band shown" in k:
+            return
+        time.sleep(0.3)
+
+
 def remote_py(body, uart, approve=True, timeout=120, desk=False, after_hold=None):
     """Run PRELUDE + body in ~/inkvault/host on the uConsole; "@@PENDING" -> B4 (or B1); after_hold(n) runs
     after the n-th hold (1, 2, ...)."""
@@ -165,11 +174,7 @@ def remote_py(body, uart, approve=True, timeout=120, desk=False, after_hold=None
         if ln.startswith("@@PENDING"):
             time.sleep(1.5)
             if approve:                  # a kernel-checked request: hold only once the kernel's band is up
-                for _ in range(20):
-                    k = uart.cmd("kc", 0.4)
-                    if "not armed" in k or "band shown" in k:
-                        break
-                    time.sleep(0.3)
+                _wait_band(uart)
             uart.cmd("long 4" if approve else "press 1", 1.6)
             presses += 1
             if after_hold:
@@ -790,6 +795,7 @@ def check_secure(uart, shot=None):
     unlock it resumes again; B1 refuses a pairing; after "pair forget" the stored key is useless and
     dropped. The pair keys of this check live in /tmp files, never in the user's store."""
     bad = []
+    ensure_unlocked(uart)
     uart.cmd("pair forget", 1.5)
 
     def run(body, approve=True, store=HW_STORE, session=False):
@@ -810,6 +816,8 @@ def check_secure(uart, shot=None):
                     print("e-paper        %s" % shot)
             elif ln.startswith("@@PENDING"):
                 time.sleep(1.5)
+                if approve:              # the pairing is kernel-checked: hold only once the kernel's band is up
+                    _wait_band(uart)
                 uart.cmd("long 4" if approve else "press 1", 1.6)
             else:
                 lines.append(ln)
