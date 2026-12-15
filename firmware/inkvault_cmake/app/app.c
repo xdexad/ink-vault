@@ -171,6 +171,7 @@ static const console_cmd_t commands[] = {
   { "worm", "[start|state|quit] worm game: eat packets, grow (menu)", worm_cmd },
   { "packer", "[start|state|quit] sliding-blocks game: pack equal blocks (menu)", packer_cmd },
 #endif
+  { "focus", "[start [work [break [long]]]|pause|resume|skip|stop|open|fast on|off] focus timer (menu)", cmd_focus },
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "fp",    "[proof [hex]] device fingerprint / device proof", cmd_fp },
   { "tamp",  INKVAULT_DEV_COMMANDS ? "[clear|test ext|rtc|debug] tamper detection" : "[clear] tamper detection", cmd_tamp },
@@ -207,7 +208,7 @@ static const console_cmd_t commands[] = {
   { "backup","[status|words|testkey <6 numbers>|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim] UI", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim|peek|vix] UI", cmd_ui },
   { "sleep", "[now|<s>] standby status / sleep now (BTN4 or the RTC after <s> wakes)", cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 #endif

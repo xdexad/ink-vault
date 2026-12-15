@@ -883,6 +883,13 @@ void cmd_ui(int argc, char **argv)
                    ui_host_page_active() ? "yes" : "no");
     return;
   }
+  else if (strcmp(sub, "vix") == 0) {                  /* Vix by the time of day and the season */
+    if (argc > 2) ui_vix_force(argv[2], argc > 3 ? argv[3] : NULL);
+    char vi[64];
+    ui_vix_info(vi, sizeof(vi));
+    console_printf("vix      %s\n", vi);
+    return;
+  }
   else if (strcmp(sub, "peek") == 0) {                 /* Vix at the edge of the idle screen */
     if (argc > 2) {
       int k = strcmp(argv[2], "right") == 0 ? 0 : strcmp(argv[2], "left") == 0 ? 1 : strcmp(argv[2], "top") == 0 ? 2 : -1;
@@ -1152,3 +1159,33 @@ void cmd_kbd(int argc, char **argv)
 }
 
 #endif /* INKVAULT_DEV_COMMANDS */
+
+/* focus [start [work [break [long]]]|pause|resume|skip|stop|open|fast on|off]: the focus timer (ui_focus.c). */
+void cmd_focus(int argc, char **argv)
+{
+  const char *sub = argc > 1 ? argv[1] : "";
+  if (strcmp(sub, "start") == 0) {
+    if (argc > 2 && !ui_focus_set((unsigned)atoi(argv[2]), argc > 3 ? (unsigned)atoi(argv[3]) : 5u,
+                                  argc > 4 ? (unsigned)atoi(argv[4]) : 15u)) {
+      console_puts("focus: minutes 1..99, and only while no part runs\n");
+      return;
+    }
+    ui_focus_start();
+  } else if (strcmp(sub, "pause") == 0 || strcmp(sub, "resume") == 0) {
+    ui_focus_pause(sub[0] == 'p');
+  } else if (strcmp(sub, "skip") == 0) {
+    ui_focus_skip();
+  } else if (strcmp(sub, "stop") == 0) {
+    ui_focus_stop();
+  } else if (strcmp(sub, "open") == 0) {
+    if (!ui_focus_open_menu()) console_puts("focus: open it from the unlocked menu\n");
+  } else if (strcmp(sub, "fast") == 0 && argc > 2) {
+    ui_focus_fast(strcmp(argv[2], "on") == 0);
+  } else if (sub[0] != '\0') {
+    console_puts("focus [start [work [break [long]]]|pause|resume|skip|stop|open|fast on|off]\n");
+    return;
+  }
+  char fi[96];
+  ui_focus_info(fi, sizeof(fi));
+  console_printf("focus    %s\n", fi);
+}

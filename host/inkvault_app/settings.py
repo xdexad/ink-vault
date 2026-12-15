@@ -3,7 +3,10 @@
     $XDG_CONFIG_HOME/inkvault/settings.json   (default ~/.config/inkvault/settings.json, mode 0600)
 
 Nothing secret is ever stored here (no PIN, password, token or vault content): only choices such as
-the local model. Device settings live on the device and are not mirrored here.
+the local model. Device settings live on the device and are not mirrored here. The status page's sources
+(pagesources.py) keep only where to look: a repository name, a calendar file or address, a Maildir path or
+an IMAP user and host (its password stays in ~/.netrc), and a command line. A calendar address with a secret
+in it (a "private address") is kept here as given; the file is readable by its owner only.
 """
 import json
 import os
@@ -12,6 +15,8 @@ import subprocess
 import threading
 
 import re
+
+from .pagesources import REPO_RE, parse_mail
 
 DEFAULTS = {
     "model": "1.7b",          # "1.7b" | "0.6b" | "off" (rules only)
@@ -27,13 +32,17 @@ DEFAULTS = {
     "host_page": True,         # the status page (protocol 9; the device shows it only with "pc text" on)
     "page_gauges": "cpu,ram,temp,limits",   # its gauges, in order (hostpage.GAUGES)
     "limits_file": None,       # usage-limits JSON (None = $XDG_CONFIG_HOME/inkvault/limits.json)
+    "page_ci_repo": "",        # gauge "ci": GitHub repository "owner/name" (through gh's own login)
+    "page_ics": "",            # gauge "next": an .ics file path or an https:// (webcal://) address
+    "page_mail": "",           # gauge "mail": a Maildir path or imaps://user@host[:port][/mailbox]
+    "page_cmd": "",            # gauge "cmd": a command line (settings file only, never through the app API)
     "device_tofu": True,       # remember the first InkVault seen; off after "forget" (set up by hand)
 }
 CHOICES = {"model": ("1.7b", "0.6b", "off"), "model_autostart": (True, False), "device_tofu": (True, False),
            "open_on_connect": (True, False), "host_stats": (True, False), "notify_fill": (True, False),
            "notify_clock": (True, False), "notify_expiry": (True, False), "notify_backup": (True, False),
            "tz_follow": (True, False), "host_page": (True, False)}
-PAGE_GAUGES = ("cpu", "ram", "temp", "disk", "limits")
+PAGE_GAUGES = ("cpu", "ram", "temp", "disk", "limits", "ci", "next", "mail", "cmd")
 UID_RE = re.compile(r"^(MOCK|[0-9A-F]{8}-[0-9A-F]{8}-[0-9A-F]{8})$")
 
 
@@ -44,7 +53,30 @@ def _valid(k, v):
         return isinstance(v, str) and all(n in PAGE_GAUGES for n in v.split(",") if n) and len(v) <= 64
     if k == "limits_file":
         return v is None or (isinstance(v, str) and 0 < len(v) <= 4096 and "\0" not in v)
+    if k in ("page_ci_repo", "page_ics", "page_mail", "page_cmd"):
+        return isinstance(v, str) and (not v.strip() or _valid_source(k, v.strip()))
     return k in CHOICES and v in CHOICES[k]
+
+
+def _plain(v, n):
+    return len(v) <= n and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in v)
+
+
+def _valid_source(k, v):
+    if k == "page_ci_repo":
+        return bool(REPO_RE.match(v))
+    if k == "page_ics":
+        if "://" in v:
+            low = v.lower()
+            return (low.startswith("https://") or low.startswith("webcal://")) and _plain(v, 4096) and " " not in v
+        return _plain(v, 4096)
+    if k == "page_mail":
+        try:
+            parse_mail(v)
+            return _plain(v, 4096)
+        except ValueError:
+            return False
+    return _plain(v, 1024)                       # page_cmd
 
 
 def path():

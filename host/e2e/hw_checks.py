@@ -2632,6 +2632,8 @@ def check_clean(uart):
 
     def to_clean_row():
         ensure_unlocked(uart)
+        if ui_screen(uart) in ("menu", "focus"):                     # an earlier check left the menu up
+            uart.cmd("press 3", 1.5)
         if not wait_screen(uart, "list"):
             bad.append("entry list not reached (%s)" % ui_screen(uart))
             return False
@@ -2948,6 +2950,171 @@ print("@@RESULT " + json.dumps(r))
 '''
 
 
+def check_vix(uart):
+    """Vix by the time of day and the season (ui_vix.c, geek theme): for each forced time of day and season the fox
+    area of the idle screen looks different (day and evening may only differ by the face); the hat is on in winter
+    and at New Year, and the lock screen gets its snow; "ui vix auto" follows the clock again. E-paper PNGs in ~/iv-tmp/vix_<name>.png. Ends in the
+    theme it found."""
+    bad = []
+    uart.cmd("focus stop", 0.6)
+    ensure_unlocked(uart)
+    if ui_screen(uart) == "focus":
+        uart.cmd("press 3", 1.5)                                      # the focus screen never turns idle: leave it
+    was_geek = "mode geek" in uart.cmd("ui", 0.6)
+    uart.cmd("ui geek", 2.0)
+    shots = {}
+    cases = [(t, "plain") for t in ("night", "morning", "day", "evening")] + [("day", "winter"), ("evening", "newyear")]
+    for tod, season in cases:
+        ensure_unlocked(uart)                                         # the auto-lock may come during the run
+        out = uart.cmd("ui vix %s %s" % (tod, season), 0.8)
+        if "%s (forced), %s (forced)" % (tod, season) not in out:
+            bad.append("ui vix %s %s: %s" % (tod, season, out.strip()[-120:]))
+        want_hat = "hat on" if season != "plain" else "hat off"
+        if want_hat not in out:
+            bad.append("%s %s: expected %s (%s)" % (tod, season, want_hat, out.strip()[-80:]))
+        uart.cmd("ui idle now", 1.0)
+        if not wait_screen(uart, "idle", 20):
+            bad.append("idle screen not reached (%s)" % ui_screen(uart))
+            continue
+        time.sleep(2.0)
+        name = "%s_%s" % (tod, season)
+        img = _fb(uart, os.path.expanduser("~/iv-tmp/vix_%s.png" % name), wait=1.0)
+        k = img.width // 128                                          # fb_png scales the panel up
+        shots[name] = img.crop((0, 56 * k, 128 * k, 96 * k)).tobytes()  # the fox with its props and hat
+        uart.cmd("press 4", 1.0)                                      # back to the list (the idle screen ends)
+        wait_screen(uart, "list", 20)
+    names = list(shots)
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if shots[names[i]] == shots[names[j]] and {names[i], names[j]} != {"day_plain", "evening_plain"}:
+                bad.append("the fox looks the same for %s and %s" % (names[i], names[j]))
+    uart.cmd("ui vix day winter", 0.8)                                 # the lock screen: snow beside the dozing fox
+    uart.cmd("ui lock", 1.5)
+    if wait_screen(uart, "lock", 30):
+        time.sleep(2.0)
+        _fb(uart, os.path.expanduser("~/iv-tmp/vix_lock_winter.png"), wait=1.0)
+    ensure_unlocked(uart)
+    out = uart.cmd("ui vix auto", 0.8)
+    if "forced" in out:
+        bad.append("ui vix auto left it forced: %s" % out.strip()[-80:])
+    print("vix after auto %s" % out.strip().splitlines()[-1] if out.strip() else "?")
+    if not was_geek:
+        uart.cmd("ui strict", 2.0)
+    print("vix by time and season:", "ok" if not bad else "%d problem(s)" % len(bad))
+    for b in bad:
+        print("FAIL", b)
+    return 1 if bad else 0
+
+
+def check_focus(uart):
+    """Focus timer (ui_focus.c) with "focus fast on" (a minute lasts 5 s): it opens on "ready"; START runs a
+    1-minute work part; when it ends the break starts by itself, then work round 2; PAUSE keeps the time, RESUME
+    goes on; BACK leaves it running (the idle screen's status bar shows it); SKIP ends a part; skipping through the
+    rounds ends in "done"; STOP goes back to "ready", round 1. E-paper PNGs in ~/iv-tmp/focus_*.png."""
+    bad = []
+    ensure_unlocked(uart)
+    was_geek = "mode geek" in uart.cmd("ui", 0.6)
+    uart.cmd("ui geek", 2.0)
+    uart.cmd("focus stop", 0.6)
+
+    def info():
+        out = uart.cmd("focus", 0.5)
+        return next((ln[9:] for ln in out.splitlines() if ln.startswith("focus    ")), out.strip()[-120:])
+
+    def wait_info(want, timeout):
+        t0, last = time.time(), ""
+        while time.time() - t0 < timeout:
+            last = info()
+            if last.startswith(want):
+                return last
+            time.sleep(0.5)
+        bad.append("focus: expected %r, got %r" % (want, last))
+        return last
+
+    def done_count():
+        m = re.search(r"done (\d+)", info())
+        return int(m.group(1)) if m else -1
+
+    uart.cmd("focus fast on", 0.5)
+    done0 = done_count()
+    if not info().startswith("ready") or "fast" not in info():
+        bad.append("focus fast: %s" % info())
+    uart.cmd("focus open", 1.5)
+    if not wait_screen(uart, "focus", 20):
+        bad.append("focus screen not reached (%s)" % ui_screen(uart))
+    _fb(uart, os.path.expanduser("~/iv-tmp/focus_ready.png"), wait=1.0)
+    uart.cmd("focus start 1 1 2", 0.6)
+    i = info()
+    if not i.startswith("focus,") or "round 1 of 4" not in i:
+        bad.append("after start: %s" % i)
+    time.sleep(1.5)
+    _fb(uart, os.path.expanduser("~/iv-tmp/focus_work.png"), wait=1.0)
+    i = wait_info("break", 12)
+    if done_count() != done0 + 1:
+        bad.append("work part ended without counting it: %s" % i)
+    time.sleep(1.0)
+    _fb(uart, os.path.expanduser("~/iv-tmp/focus_break.png"), wait=1.0)
+    i = wait_info("focus", 12)
+    if "round 2 of 4" not in i:
+        bad.append("after the break: %s" % i)
+    uart.cmd("focus stop", 0.6)                                       # longer parts for the steps below
+    uart.cmd("focus start 12 1 2", 0.6)                               # 60 s of work
+    uart.cmd("press 4", 1.0)                                          # PAUSE
+    a = info()
+    _fb(uart, os.path.expanduser("~/iv-tmp/focus_paused.png"), wait=1.0)
+    b = info()
+    if "(paused)" not in a or a != b:
+        bad.append("pause: %r then %r" % (a, b))
+    uart.cmd("press 4", 1.0)                                          # RESUME
+    if "(paused)" in info():
+        bad.append("resume: %s" % info())
+    uart.cmd("press 3", 1.5)                                          # BACK: it keeps going
+    uart.cmd("ui idle now", 1.0)
+    if wait_screen(uart, "idle", 20):
+        time.sleep(1.5)
+        img = _fb(uart, os.path.expanduser("~/iv-tmp/focus_idle.png"), wait=1.0)
+        if img.crop((64, 0, 128, 14)).getextrema()[0] == 255:
+            bad.append("idle status bar: nothing drawn on the right")
+    else:
+        bad.append("idle screen not reached (%s)" % ui_screen(uart))
+    st = uart.cmd("sleep", 0.6)
+    uart.cmd("ui lock", 1.5)                                          # the lock screen shows the timer too
+    if wait_screen(uart, "lock", 30):
+        time.sleep(2.0)
+        _fb(uart, os.path.expanduser("~/iv-tmp/focus_lock.png"), wait=1.0)
+    ensure_unlocked(uart)
+    uart.cmd("focus skip", 0.8)                                       # end round 2 now: a break
+    if not info().startswith("break"):
+        bad.append("skip: %s" % info())
+    for _ in range(8):                                                # on to round 4's long break
+        if info().startswith("long break"):
+            break
+        uart.cmd("focus skip", 0.6)
+    if not info().startswith("long break") or "round 4 of 4" not in info():
+        bad.append("after skipping to round 4's end: %s" % info())
+    uart.cmd("focus open", 1.0)
+    uart.cmd("focus skip", 1.0)
+    i = info()
+    if not i.startswith("done"):
+        bad.append("after the long break: %s" % i)
+    wait_screen(uart, "focus", 20)
+    time.sleep(1.0)
+    _fb(uart, os.path.expanduser("~/iv-tmp/focus_done.png"), wait=1.0)
+    uart.cmd("focus stop", 0.8)
+    i = info()
+    if not i.startswith("ready") or "round 1 of 4" not in i:
+        bad.append("stop: %s" % i)
+    uart.cmd("focus fast off", 0.5)
+    ensure_unlocked(uart)
+    if not was_geek:
+        uart.cmd("ui strict", 2.0)
+    print("sleep status while running: %s" % (st.strip().splitlines()[-1] if st.strip() else "?"))
+    print("focus timer:", "ok" if not bad else "%d problem(s)" % len(bad))
+    for b in bad:
+        print("FAIL", b)
+    return 1 if bad else 0
+
+
 def check_page(uart):
     """Status page (HOST_PAGE, v9): refused plain (17), refused with "pc text" off (4), accepted over the encrypted
     link once the owner switched it on; rate limit (6), a control character refused (5); the idle screen shows it in
@@ -3028,7 +3195,7 @@ def check_page(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+CHECKS = {"vix": check_vix, "focus": check_focus, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

@@ -101,7 +101,7 @@ static bool interruptible(ui_screen_t s)
   switch (s) {
     case UI_LOCK: case UI_NOVAULT: case UI_DENIED: case UI_WIPED:
     case UI_LIST: case UI_ENTRY: case UI_TOTP: case UI_MESSAGE:
-    case UI_MENU: case UI_ABOUT: case UI_DRIVE:
+    case UI_MENU: case UI_ABOUT: case UI_DRIVE: case UI_FOCUS:
     case UI_IDLE:            /* idle screen: a request wakes it (e.g. the first hotkey after a pause) */
 #if INKVAULT_GAMES
     case UI_GAME:            /* a request ends the game at once */

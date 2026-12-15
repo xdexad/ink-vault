@@ -17,6 +17,7 @@ void cmd_fp(int argc, char **argv);
 
 
 void cmd_dfu(int argc, char **argv);
+void cmd_focus(int argc, char **argv);   /* every build: the focus timer has no secrets */
 #if INKVAULT_DEV_COMMANDS
 void cmd_press(int argc, char **argv);
 void cmd_long(int argc, char **argv);

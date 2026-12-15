@@ -4,7 +4,8 @@
  * upside down from the top edge over the clock, says a word to whoever is looking at the glass and leaves.
  * Each step is one PARTIAL refresh (the head is drawn without red); a visit is PEEK_STEPS steps, the first one
  * PEEK_FIRST_MS after the idle screen came up, then one every PEEK_EVERY_MS at random. Nothing of the vault is
- * on this screen, so the fox never covers a secret. Console: ui peek [right|left|top].
+ * on this screen, so the fox never covers a secret. In winter it wears the hat of ui_vix.c.
+ * Console: ui peek [right|left|top].
  */
 #include <stdio.h>
 
@@ -132,15 +133,23 @@ void ui_peek_render(void)
   const char *w = steps[p.step].say ? words[p.word] : NULL;
   if (p.kind == P_RIGHT) {
     ui_asset_flip(IVG_VIX_HEAD, (unsigned)face, UI_W - in, PEEK_Y, 0);
+    if (ui_vix_hat()) ui_asset_overlay(IVG_VIX_HAT, 0, UI_W - in, PEEK_Y, 0);
     if (w) bubble(UI_W - 2, PEEK_Y - 14, w, true);
   } else if (p.kind == P_LEFT) {
     ui_asset_flip(IVG_VIX_HEAD, (unsigned)face, in - HEAD_W, PEEK_Y, UI_FLIP_X);
+    if (ui_vix_hat()) ui_asset_overlay(IVG_VIX_HAT, 0, in - HEAD_W, PEEK_Y, UI_FLIP_X);
     if (w) bubble(2, PEEK_Y - 14, w, false);
   } else {                          /* hanging from the top edge, upside down */
     int x = UI_W - HEAD_W - 6;
     ui_asset_flip(IVG_VIX_HEAD, (unsigned)face, x, in - HEAD_H, UI_FLIP_Y);
+    if (ui_vix_hat()) ui_asset_overlay(IVG_VIX_HAT, 0, x, in - HEAD_H, UI_FLIP_Y);
     if (w) bubble(x - 2, 0, w, true);
   }
+}
+
+int ui_peek_side(void)
+{
+  return (p.active && p.step < PEEK_STEPS && steps[p.step].in != 0u) ? (int)p.kind : -1;
 }
 
 void ui_peek_info(char *out, unsigned max)

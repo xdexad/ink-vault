@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Focus timer** (menu → focus timer): four rounds of work with short breaks and a long one at the end
+  (25/5/15, 50/10/20 or 15/3/10 minutes); pause, skip, stop; the screen changes once a minute. Vix works with a
+  tomato and yawns over a cup on breaks. When a part ends the red LED flashes and the timer takes over a calm
+  screen; the idle screen's status bar and the lock screen show it while it runs, and the device does not go to
+  sleep meanwhile. Console: `focus`.
+- **Vix by the time of day and the season** (geek theme): asleep with a moon at night, yawning over coffee in the
+  morning, sly in the sun by day, proud with tea in the evening; a knitted hat from December to February (also
+  when she peeks in from the screen's edges) with snow by day and beside her on the lock screen; stars and
+  "happy new year!" on New Year's Eve. Console: `ui vix`.
+- Graphics: two new faces for Vix (focused with glasses, yawning), a winter hat and eight 16x16 props, drawn as
+  overlays (white is transparent) for 825 bytes.
+- Desktop app: more gauges for the status page, all computed on the computer and each off until listed in
+  `page_gauges`: **ci** (the latest GitHub Actions run of `page_ci_repo` through `gh` and its own login: ok,
+  FAIL, run 3m), **next** (the next event of the next 24 h from `page_ics`, an .ics file or an https:// address;
+  daily and weekly repeats, time zones, all-day events), **mail** (unread mail in the Maildir or the
+  `imaps://` mailbox of `page_mail`; the IMAP password only from `~/.netrc`) and **cmd** (gauges printed by the
+  command `page_cmd`, as JSON or `label pct text` lines). Slow sources are polled in the background with time
+  limits; a failing source shows a short reason. The repository, calendar and mail are set on the Settings page,
+  the command only in `settings.json`.
+
 ## 1.6.0 — 2026-12-15
 
 Firmware and desktop app 1.6.0. A vault made with an earlier version opens unchanged; paired computers stay paired;

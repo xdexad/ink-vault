@@ -24,6 +24,7 @@ typedef struct {
 static void open_totp(void) { ui_vault_open_totp(); }
 static void open_about(void) { ui_about_open(UI_MENU); }
 static void open_drive(void) { ui_drive_open(UI_MENU); }
+static void open_focus(void) { (void)ui_focus_open_menu(); }
 
 static const item_t items[] = {
   { "generator",  NULL,   ui_gen_open },
@@ -32,6 +33,7 @@ static const item_t items[] = {
   { "history",    NULL,   ui_history_open },
   { "password check", NULL, ui_pwcheck_open },
   { "drive files", NULL,  open_drive },              /* value: shown / count, filled in when drawn */
+  { "focus timer", NULL,  open_focus },
 #if INKVAULT_SECURE_LINK
   { "computers",  NULL,   ui_pairs_open },          /* value: count, filled in when drawn */
 #endif

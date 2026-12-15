@@ -23,7 +23,9 @@ VIEWS_OK = ("device", "vault", "history", "backup", "settings", "setup")
 # App gate: what needs the owner's verified, unlocked InkVault
 GATED_OPS = {"session", "refresh", "put", "delete", "totp", "demo", "backup", "restore", "settings", "setting", "audit"}
 USER_SETTINGS = ("model", "model_autostart", "open_on_connect", "host_stats", "notify_fill", "notify_clock",
-                 "notify_expiry", "notify_backup", "tz_follow", "host_page", "page_gauges")       # what the UI may change through /api/settings
+                 "notify_expiry", "notify_backup", "tz_follow", "host_page", "page_gauges",
+                 "page_ci_repo", "page_ics", "page_mail")       # what the UI may change through /api/settings
+# not here: page_cmd and limits_file (a command line and a file path are set in settings.json by hand only)
 GATE_TEXT = {
     "no_device": "Connect your InkVault.",
     "not_set_up": "Set up first: confirm that the connected InkVault is yours (Setup guide, step 1).",

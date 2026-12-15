@@ -11,6 +11,13 @@ Gauges, in the order of the setting "page_gauges":
     temp   the hottest thermal zone (/sys/class/thermal; bar 0..100 C)
     disk   the root file system (text: free space)
     limits usage-limit windows from a JSON file (below), one gauge per window
+    ci     the latest GitHub Actions run of a repository (pagesources.py; through `gh`)
+    next   the next calendar event of the next 24 h from an .ics file or address (pagesources.py)
+    mail   unread mail in a Maildir or an IMAP mailbox (pagesources.py; password only from ~/.netrc)
+    cmd    gauges printed by a command the owner configured (pagesources.py); as many as are left free
+
+The device shows at most six gauges; the rest are left out. A source that fails shows a short reason
+(pagesources.py) and never stops the page.
 
 Usage-limits file ($XDG_CONFIG_HOME/inkvault/limits.json, or the setting "limits_file"); any tool can write it:
 
@@ -33,10 +40,11 @@ import time
 
 from .devicemgr import NotConnected
 from .hoststatus import Load
+from .pagesources import MAX_GAUGES, PageSources
 
 SEND_EVERY_S = 30
 LIMITS_STALE_S = 6 * 3600
-GAUGES = ("cpu", "ram", "temp", "disk", "limits")
+GAUGES = ("cpu", "ram", "temp", "disk", "limits", "ci", "next", "mail", "cmd")
 DEFAULT_GAUGES = "cpu,ram,temp,limits"
 UNKNOWN_COMMAND, DENIED, VALUE, BUSY, LOCKED, NOT_PAIRED = 1, 4, 5, 6, 8, 17
 RETRY_S = 300              # switched off on the device / not paired: ask again after this long
@@ -129,35 +137,50 @@ def size_str(b):
 
 
 class Sources:
-    def __init__(self, settings=None, load=None):
+    def __init__(self, settings=None, load=None, extra=None):
         self.settings = settings
         self.load = load or Load()
+        self.extra = extra or PageSources(settings)
+
+    def _one(self, n, cpu, ram):
+        if n == "cpu":
+            return [("cpu", cpu, "" if cpu is None else "%d%%" % cpu)]
+        if n == "ram":
+            try:
+                used, _total = ram_used_gib()
+                return [("ram", ram, "%.1fG" % used)]
+            except (OSError, ValueError, KeyError):
+                return [("ram", ram, "")]
+        if n == "temp":
+            t = temp_c()
+            return [] if t is None else [("temp", max(0, min(100, round(t))), "%dC" % round(t))]
+        if n == "disk":
+            try:
+                du = shutil.disk_usage("/")
+                return [("disk", round(100 * du.used / du.total), size_str(du.free) + " fr")]
+            except OSError:
+                return []
+        if n == "limits":
+            return read_limits(limits_path(self.settings))
+        return self.extra.gauges(n)
 
     def gauges(self, names):
-        out = []
+        """The gauges in the order of names (each name once); "cmd" gets the slots the others leave free."""
         cpu, ram = self.load.sample()
-        for n in names:
-            if n == "cpu":
-                out.append(("cpu", cpu, "" if cpu is None else "%d%%" % cpu))
-            elif n == "ram":
-                try:
-                    used, _total = ram_used_gib()
-                    out.append(("ram", ram, "%.1fG" % used))
-                except (OSError, ValueError, KeyError):
-                    out.append(("ram", ram, ""))
-            elif n == "temp":
-                t = temp_c()
-                if t is not None:
-                    out.append(("temp", max(0, min(100, round(t))), "%dC" % round(t)))
-            elif n == "disk":
-                try:
-                    du = shutil.disk_usage("/")
-                    out.append(("disk", round(100 * du.used / du.total), size_str(du.free) + " fr"))
-                except OSError:
-                    pass
-            elif n == "limits":
-                out.extend(read_limits(limits_path(self.settings)))
-        return out[:6]
+        parts = []
+        for n in dict.fromkeys(names):
+            if n == "cmd":
+                parts.append(None)
+                continue
+            try:
+                parts.append(self._one(n, cpu, ram))
+            except Exception:
+                parts.append([(n, None, "err")])
+        free = MAX_GAUGES - sum(len(p) for p in parts if p is not None)
+        out = []
+        for p in parts:
+            out.extend(self.extra.gauges("cmd", free) if p is None else p)
+        return out[:MAX_GAUGES]
 
 
 class HostPage:

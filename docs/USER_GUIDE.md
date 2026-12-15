@@ -189,6 +189,41 @@ page every 30 s (setting "Send the status page"); the note comes from `python3 -
 it), and usage limits from `~/.config/inkvault/limits.json` (`{"windows": [{"label": "5h", "used_pct": 23,
 "resets_at": <unix>}]}`), which any tool may write. Console: `ui page`, `ui hosttext on|off`.
 
+The gauges and their order are the setting **Gauges, in order** on the Settings page (`page_gauges` in
+`~/.config/inkvault/settings.json`; default `cpu,ram,temp,limits`). At most six are shown. Besides `cpu`, `ram`,
+`temp`, `disk` and `limits`, four more sources can be added; each is off until its name is in the list, and
+everything is worked out on the computer:
+
+- **`ci`: the latest CI run.** Set **CI: GitHub repository** (`page_ci_repo`) to `owner/name`. The app runs the
+  GitHub command-line tool (`gh run list`) at most every 2 minutes, so `gh` must be installed and logged in
+  (`gh auth login`); the app itself keeps no token. The gauge reads `ci ok` (bar full), `ci FAIL` (bar empty),
+  `ci cancel`, `ci queued` or `ci run 3m` while a run is going (the bar fills over 10 minutes).
+- **`next`: the next calendar event.** Set **Calendar** (`page_ics`) to an `.ics` file (for example one another
+  program keeps in sync) or to the calendar's `https://` or `webcal://` address; it is read at most every 10
+  minutes. Only events of the next 24 hours count. The gauge's label is the start time and its text the title,
+  cut to 8 characters: `14:30 … Standup`; `tm 09:00` is tomorrow, `tomorrow` an all-day event, `now` an event
+  that began less than 5 minutes ago. The bar fills during the last hour before the start. Without an event:
+  `next none`. Daily and weekly repeats (with interval, count, end date, weekdays and exceptions) and time zones
+  are understood; an event that repeats in another way (monthly, yearly) counts with its first date only. A
+  calendar's "private address" contains a secret: it is kept in `settings.json`, which only you can read; if you
+  prefer, keep the calendar in a file instead.
+- **`mail`: unread mail.** Set **Mail** (`page_mail`) to a Maildir folder (`~/Maildir`; checked every 30 s) or to
+  `imaps://user@imap.example.org` (optionally `:port` and `/mailbox`, default `INBOX`; checked every 2 minutes,
+  encrypted IMAP only). The IMAP password is read only from `~/.netrc` and never stored by the app:
+
+      machine imap.example.org login user password <password>
+
+  (`chmod 600 ~/.netrc`). The gauge reads `mail 3 new`; the bar is full at 10 unread mails.
+- **`cmd`: your own gauges.** Put a command line into `settings.json` by hand, for example
+  `"page_cmd": "~/bin/page-status"` (it cannot be set from the app window). It runs every 30 s, without a shell
+  (wrap pipes in `sh -c '…'`), for at most 10 s, and prints either JSON, `{"label": "build", "pct": 40,
+  "text": "3/8"}` or a list of such objects, or lines `label pct text` (`-` for no bar). It gets as many
+  gauges as the others leave free.
+
+A source that is not set up shows `unset`; one that fails shows a short reason instead of its value (`no gh`,
+`gh auth`, `no file`, `net err`, `timeout`, `no pass`, `login`, `exit 2`, `bad out`, `err`). A failing source
+never stops the page, and a good value stays for a few minutes after a single failed check.
+
 **Sleep.** When the vault is locked (lock, setup, wrong-PIN or erased screen) and nothing has happened for the
 **sleep** time (no button, no console or link traffic), the device draws a neutral sleep screen ("InkVault ·
 asleep. screen holds no secrets · press B4 to wake"), disconnects from USB and enters the chip's Standby mode.
@@ -300,6 +335,8 @@ two seconds.
 | backup words | set up the six backup words (8.6) |
 | history | the fill history (8.7) |
 | password check | weak and reused passwords (8.9a) |
+| drive files | the vault files of the USB drive: list, open, delete, show on the drive (section 12) |
+| focus timer | work in rounds with breaks, Vix keeps you company (8.4f) |
 | computers | paired computers; the value shows how many (8.9). Builds with the encrypted link only (default) |
 | stack | falling blocks fill a memory stack (8.4e); builds with `GAMES=ON` only, stores nothing |
 | firewall | a shooter: defend the vault against marching malware (8.4a); builds with `GAMES=ON` only, stores nothing |
@@ -376,6 +413,26 @@ no room at the top.
 
 **B2 + B3** together quit; after the game **AGAIN** (B4) or **QUIT** (B2). It stores nothing, and a lock, the idle
 screen or a request from the computer ends it. Console: `stack [start|state|quit]` (`state` prints the stack).
+
+### 8.4f Focus timer
+
+Four rounds of work, each followed by a short break; after the fourth round a long break, then **done**. Times:
+25 / 5 / 15 minutes, **TIMES** (B1) on the first screen switches to 50 / 10 / 20 and 15 / 3 / 10.
+
+| Screen | Keys |
+|---|---|
+| ready | **START** (B4), **TIMES** (B1), **BACK** (B3) |
+| running | **PAUSE** / **RESUME** (B4), **SKIP** (B1) ends this part now, **STOP** (B2) ends the timer, **BACK** (B3) leaves the screen while the timer keeps running |
+| done | **AGAIN** (B4), **CLOSE** (B3) |
+
+The screen shows the minutes left (it changes once a minute, never every second), a progress bar, the round,
+what comes next and when this part ends. Vix works with a tomato, yawns over a cup during breaks and wears a
+hat in winter. Once started, the parts follow each other by themselves. When a part ends the red LED flashes
+and the timer takes over a calm screen (idle screen, entry list, menu); elsewhere it waits. While it runs the
+idle screen's status bar says `focus 12m` or `break 3m`, the lock screen shows it in its bottom frame, and the
+device does not go to sleep. The auto-lock works as always. Nothing of the vault is on this screen.
+Console: `focus [start [work [break [long]]]|pause|resume|skip|stop|open|fast on|off]` (`fast on`: a minute
+lasts 5 s, for a demo).
 
 ### 8.5 Generator (`gen --trng`)
 
@@ -463,7 +520,7 @@ fit on the screen: arrows at the end of the divider line show that more rows are
 
 | Row | Values (default first where it applies) | Meaning |
 |---|---|---|
-| mode | strict, geek | strict: plain screens; geek: Vix the fox and small jokes (on the idle screen she now and then peeks in from a side of the screen or hangs from its top edge and says a word; console `ui peek [right\|left\|top]`). Display only |
+| mode | strict, geek | strict: plain screens; geek: Vix the fox and small jokes. On the idle screen she follows the time of day (asleep with a moon at night, yawning over coffee in the morning, sly in the sun by day, proud with a cup of tea in the evening), wears a knitted hat from December to February with snow by day, celebrates New Year's Eve with stars, and now and then peeks in from a side of the screen or hangs from its top edge and says a word. Console `ui peek [right\|left\|top]`, `ui vix [night\|morning\|day\|evening] [winter\|newyear\|plain]` or `ui vix auto`. Display only |
 | auto-lock | 2 min; off, 30 s, 1, 5, 10 min | lock after no button was pressed for this long |
 | time zone | +00:00; −12:00 … +14:00 | local time = UTC + offset. CHANGE opens an editor: B1 +15 min, B2 −15 min (hold to repeat), OK (B4), CANCEL (B3). The clock itself is kept in UTC; 2FA codes do not depend on this setting |
 | leds | on, off | the blue status LED; the red typing warning always blinks |

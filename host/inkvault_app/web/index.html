@@ -386,6 +386,22 @@
         "FROM COMPUTER" frame, over the encrypted link of a paired computer, after you switch "pc text" on there
         (a hold of B4).</p>
       <label class="check plainc"><input type="checkbox" data-hs="host_page"> Send the status page</label>
+      <div class="dset" id="ps-set">
+        <label>Gauges, in order <input type="text" class="wide" data-ps="page_gauges" spellcheck="false"
+          placeholder="cpu,ram,temp,limits"></label>
+        <label>CI: GitHub repository <input type="text" class="wide" data-ps="page_ci_repo" spellcheck="false"
+          placeholder="owner/name"></label>
+        <label>Calendar: .ics file or https:// <input type="text" class="wide" data-ps="page_ics" spellcheck="false"
+          placeholder="~/calendar.ics"></label>
+        <label>Mail: Maildir or imaps:// <input type="text" class="wide" data-ps="page_mail" spellcheck="false"
+          placeholder="~/Maildir"></label>
+        <label>Command <input type="text" class="wide" id="ps-cmd" readonly placeholder="(settings file)"></label>
+      </div>
+      <p class="muted small">Gauges: cpu, ram, temp, disk, limits, ci (latest GitHub Actions run, through
+        <code>gh</code> and its own login), next (next calendar event of the next 24 h), mail (unread; an IMAP password
+        only from <code>~/.netrc</code>), cmd (the output of <code>page_cmd</code>, set in the settings file only).
+        At most six are shown.</p>
+      <p class="note" id="ps-note" hidden></p>
       <p class="small muted" id="hp-state">—</p>
     </article>
     <article class="card">

@@ -72,5 +72,8 @@ void ui_asset_size(ivg_asset_id_t id, int *w, int *h);
 #define UI_FLIP_X 1u
 #define UI_FLIP_Y 2u
 void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip);
+/* An overlay drawn over what is there (a hat over Vix's head, a small prop): the asset's white pixels are
+ * transparent, its red pixels are drawn white (opaque), black stays black. Mirrored like ui_asset_flip. */
+void ui_asset_overlay(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip);
 
 #endif /* UI_DRAW_H */

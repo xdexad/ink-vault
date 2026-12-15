@@ -12,6 +12,7 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
             order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers),
             page (the status page from the computer; pairs over the encrypted link and forgets it again),
             vdrive, files (the file manager), drivewrite (files copied onto the drive from the computer),
+            vix (Vix by the time of day and the season), focus (the focus timer),
             signed (the bootloader refuses a bad signature, an unknown key, a damaged page and an interrupted
             transfer, then installs the signed file), update (settings -> update with the PIN, the bootloader's
             update mode, the same development build sent again over USB as a signed .ivfw)
@@ -33,13 +34,13 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings",
-          "gate", "secure", "page", "kconfirm", "isolation", "band", "listbuild", "vdrive", "files", "drivewrite",
+          "gate", "secure", "page", "kconfirm", "isolation", "band", "listbuild", "vdrive", "files", "drivewrite", "vix", "focus",
           "bootupd", "migrate", "clean",
           "signed", "update"]
 SLOW = {"lockcycle", "usbloss", "secure", "bootupd", "migrate", "signed", "update"}
 BUILD_PREFIX = os.environ.get("IV_HIL_BUILD", "/tmp/ivhil")   # build directories <prefix>_dev / <prefix>_demo
 ELF = {"dev": None, "demo": None}             # --elf / --demo-elf: flash these files instead of building
-UART_ONLY = {"games", "order", "fp", "kconfirm", "isolation", "band", "listbuild", "clean"}          # these talk to the board over the ST-LINK UART only
+UART_ONLY = {"games", "order", "fp", "kconfirm", "isolation", "band", "listbuild", "clean", "vix", "focus"}          # these talk to the board over the ST-LINK UART only
 
 
 def on_usb(wait=25.0):

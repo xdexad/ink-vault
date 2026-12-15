@@ -244,7 +244,16 @@ static void put_pixel_tf(void *ctx, int x, int y, ivg_colour_t c)
   put_pixel(ctx, tf.x + px, tf.y + py, c);
 }
 
-void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip)
+/* Overlay pixels: white is transparent, red is opaque white, black is black. */
+static void put_pixel_ov(void *ctx, int x, int y, ivg_colour_t c)
+{
+  (void)ctx;
+  if (c == IVG_WHITE) return;
+  int px = (tf.flip & UI_FLIP_X) ? tf.w - 1 - x : x, py = (tf.flip & UI_FLIP_Y) ? tf.h - 1 - y : y;
+  gfx_pixel(tf.x + px, tf.y + py, c == IVG_RED ? GFX_WHITE : GFX_BLACK);
+}
+
+static void draw_tf(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip, bool overlay)
 {
   if (id >= IVG_ASSET_COUNT) return;
   ui_asset_size(id, &tf.w, &tf.h);
@@ -252,9 +261,20 @@ void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip
   tf.y = y;
   tf.flip = flip;
   const ivg_asset_t *a = &ivg_assets[id];
-  ivg_target_t t = { put_pixel_tf, NULL, IVG_RED_DITHER25, scratch, sizeof(scratch) };
+  ivg_target_t t = { overlay ? put_pixel_ov : put_pixel_tf, NULL, overlay ? IVG_RED_KEEP : IVG_RED_DITHER25,
+                     scratch, sizeof(scratch) };
   if (a->kind == IVG_KIND_IMAGE) (void)ivg_image_draw(&t, a->data, a->size, 0, 0);
   else (void)ivg_anim_draw(&t, a->data, a->size, frame, 0, 0);
+}
+
+void ui_asset_flip(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip)
+{
+  draw_tf(id, frame, x, y, flip, false);
+}
+
+void ui_asset_overlay(ivg_asset_id_t id, unsigned frame, int x, int y, uint8_t flip)
+{
+  draw_tf(id, frame, x, y, flip, true);
 }
 
 void ui_logo(ivg_asset_id_t id, int x, int y, bool full)

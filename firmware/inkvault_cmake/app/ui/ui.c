@@ -39,7 +39,7 @@ static const char *const screen_names[] = {
   "boot", "lock", "setup", "pin", "denied", "wiped", "list", "entry", "totp", "confirm", "message",
   "menu", "gen", "genopt", "settings", "sleep", "about", "link", "backup", "history", "idle", "qr", "game",
   "pairs",
-  "pwcheck", "update", "drive",
+  "pwcheck", "update", "drive", "focus",
 };
 /* one name per screen: a missing one would be a NULL handed to printf */
 _Static_assert(sizeof(screen_names) / sizeof(screen_names[0]) == UI_SCREEN_COUNT, "a name for every ui screen");
@@ -189,6 +189,19 @@ static void local_time(uint32_t unix_s, rtc_datetime_t *dt)
   rtc_unix_to_datetime((uint32_t)((int32_t)unix_s + (int32_t)u.set.tz_min * 60), dt);
 }
 
+bool ui_local_now(rtc_datetime_t *dt)
+{
+  return ui_local_at(0u, dt);
+}
+
+bool ui_local_at(uint32_t later_s, rtc_datetime_t *dt)
+{
+  bool valid;
+  uint32_t t = ui_now_unix(&valid);
+  if (valid) local_time(t + later_s, dt);
+  return valid;
+}
+
 /* Device fingerprint: the kernel derives it from the hardware unique key (devfp.c), so a
  * look-alike board cannot compute it from anything readable over SWD; only the 5 public
  * bytes come out. */
@@ -325,6 +338,7 @@ static void render_lock(bool full)
     ui_anim_sprite(IVG_ANIM_DOZE, 14, 76, 3);     /* Vix dozes: a few breaths, then rests */
     ui_text(98, 92, "z", UF_12, GFX_BLACK);
     ui_text(104, 84, "Z", UF_14B, GFX_BLACK);
+    ui_vix_lock(100, 112);                        /* snow in winter, stars at New Year */
     ui_fp_block(180, "is it yours?");             /* device fingerprint: 180..213 */
     y = 218;
   } else {
@@ -333,7 +347,12 @@ static void render_lock(bool full)
     y += 82;
   }
   ui_hline_dotted(UI_MARGIN, y, UI_W - 2 * UI_MARGIN);
-  if (u.set.host_info && hs.have) {                   /* framed, fixed labels, numbers only */
+  if (ui_focus_running()) {                           /* the focus timer instead of the computer's numbers */
+    char fs[16];
+    ui_focus_short(fs, sizeof(fs));
+    gfx_rect(UI_MARGIN - 2, y + 5, UI_W - 2 * UI_MARGIN + 4, 17, GFX_BLACK);
+    ui_text_center(y + 8, fs, UF_12, GFX_BLACK);
+  } else if (u.set.host_info && hs.have) {            /* framed, fixed labels, numbers only */
     bool fresh = host_fresh_for(UI_LOCK, HAL_GetTick());
     char c[4] = "--", r[4] = "--", s2[24];
     if (fresh && hs.cpu <= 100u) snprintf(c, sizeof(c), "%u", hs.cpu);
@@ -515,7 +534,9 @@ static void render_idle(bool full)
   bool valid;
   uint32_t t = ui_now_unix(&valid);
   char s[32];
-  ui_status_bar("inkvault", "idle", false);
+  char fs[16] = "idle";
+  if (ui_focus_running()) ui_focus_short(fs, sizeof(fs));
+  ui_status_bar("inkvault", fs, false);
   bool page = ui_host_page_active();
   if (valid) {
     rtc_datetime_t dt;
@@ -531,9 +552,9 @@ static void render_idle(bool full)
     ui_softkeys(k);
     return;
   }
-  if (u.set.geek) ui_asset(IVG_VIX_HEAD, IVG_VIX_HEAD_SLEEP, 44, 60, false, false);
+  if (u.set.geek) ui_vix_idle(44, 60);    /* the face, hat and props follow the clock and the season */
   else ui_logo(IVG_LOGO_DROP_SMALL, 54, 62, false);
-  ui_text_center(98, "screen idle", UF_14B, GFX_BLACK);
+  ui_text_center(98, u.set.geek ? ui_vix_idle_line() : "screen idle", UF_14B, GFX_BLACK);
   ui_text_center(114, "vault still open", UF_12, GFX_BLACK);
   char a[12];
   settings_seconds_str(settings_autolock_s[u.set.autolock], a, sizeof(a));
@@ -689,6 +710,7 @@ static void ui_render_screen(bool full)
     case UI_SETTINGS: ui_settings_render(full); break;
     case UI_ABOUT:   ui_about_render(full); break;
     case UI_DRIVE:   ui_drive_render(full); break;
+    case UI_FOCUS:   ui_focus_render(full); break;
     case UI_HISTORY: ui_history_render(full); break;
 #if INKVAULT_SECURE_LINK
     case UI_PAIRS:   ui_pairs_render(full); break;
@@ -846,6 +868,9 @@ void ui_event(const button_evt_t *e)
     case UI_DRIVE:
       ui_drive_event(e);
       break;
+    case UI_FOCUS:
+      ui_focus_event(e);
+      break;
     case UI_HISTORY:
       ui_history_event(e);
       break;
@@ -882,7 +907,7 @@ static bool may_sleep(void)
 {
   uint32_t sleep_s = settings_sleep_s[u.set.sleep];
   bool screen_ok = u.screen == UI_LOCK || u.screen == UI_NOVAULT || u.screen == UI_WIPED || u.screen == UI_DENIED;
-  if (vault_state() == VAULT_UNLOCKED || !screen_ok) return false;
+  if (vault_state() == VAULT_UNLOCKED || !screen_ok || ui_focus_running()) return false;
   if (!u.sleep_now && (sleep_s == 0u || power_idle_ms() < sleep_s * 1000u)) return false;
   return !display_busy() && !display_restoring() && !usb_kbd_busy();
 }
@@ -897,6 +922,7 @@ static bool may_idle(uint32_t now)
   switch (u.screen) {
     case UI_BOOT: case UI_LOCK: case UI_NOVAULT: case UI_DENIED: case UI_WIPED:
     case UI_SLEEP: case UI_IDLE: case UI_LINK: case UI_UPDATE:
+    case UI_FOCUS:           /* nothing of the vault on it, and it is a screen to leave up */
       u.idle_now = false;
       return false;
     default: break;
@@ -1072,6 +1098,7 @@ void ui_tick(void)
   ui_host_page_tick(now);
   ui_drive_tick();
   ui_peek_tick(now);
+  ui_focus_tick();
   ui_qr_tick();
 #if INKVAULT_GAMES
   games_tick();

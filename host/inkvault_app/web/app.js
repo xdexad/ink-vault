@@ -902,6 +902,10 @@ function renderSettings() {
   $("set-open-on-connect").checked = v.open_on_connect !== false;
   $("set-tz-follow").checked = v.tz_follow !== false;
   for (const c of document.querySelectorAll("[data-hs]")) c.checked = v[c.dataset.hs] !== false;
+  for (const f of document.querySelectorAll("[data-ps]")) {
+    if (document.activeElement !== f) f.value = v[f.dataset.ps] || "";
+  }
+  $("ps-cmd").value = v.page_cmd || "";
   $("set-file").textContent = "Saved in " + st.file + (st.error ? " (" + st.error + ")" : "");
   const sys = st.system || {};
   const keys = $("set-keys");
@@ -1155,6 +1159,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   for (const c of document.querySelectorAll("[data-hs]")) {
     c.addEventListener("change", () => post("/api/settings", { [c.dataset.hs]: c.checked }));
+  }
+  for (const f of document.querySelectorAll("[data-ps]")) {
+    f.addEventListener("change", async () => {
+      const value = f.dataset.ps === "page_gauges" ? f.value.replace(/\s+/g, "") : f.value.trim();
+      const r = await post("/api/settings", { [f.dataset.ps]: value });
+      showNote("ps-note", r.ok ? "" : "Not saved: " + (r.message || r.error), !r.ok);
+      if (!r.ok) renderSettings();
+    });
   }
   $("set-open-on-connect").addEventListener("change", (e) => post("/api/settings", { open_on_connect: e.target.checked }));
   $("set-autostart").addEventListener("change", (e) => post("/api/settings", { model_autostart: e.target.checked }));

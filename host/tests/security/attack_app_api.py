@@ -220,7 +220,8 @@ def main():
         def setting(body):
             return req(port, "POST", "/api/settings", dict(H, **post), json.dumps(body))
         for body in ({"device_uid": "00000000-00000000-00000000"}, {"device_tofu": True}, {"device_uid": None},
-                     {"model": "1.7b", "device_tofu": True}):
+                     {"model": "1.7b", "device_tofu": True}, {"page_cmd": "touch /tmp/x"},
+                     {"limits_file": "/etc/passwd"}):
             st, _, _ = setting(body)
             check("/api/settings %s refused" % ",".join(body), st == 400, st)
         st, _, _ = req(port, "POST", "/api/device/remember", dict(H, **post), "{}")

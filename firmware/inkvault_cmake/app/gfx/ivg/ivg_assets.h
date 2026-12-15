@@ -10,7 +10,7 @@
 /* Largest decoded frame (all planes): size of the scratch buffer for ivg_target_t. */
 #define IVG_SCRATCH_MAX  3900u
 /* Total size of all asset data in flash. */
-#define IVG_ASSETS_BYTES 26591u
+#define IVG_ASSETS_BYTES 27416u
 
 typedef enum { IVG_KIND_IMAGE = 0, IVG_KIND_ANIM = 1 } ivg_kind_t;
 
@@ -34,7 +34,7 @@ typedef enum {
   IVG_VIX_FOXFIRE,  /* B9: fox-fire, FULL refresh only (1388 B) */
   IVG_VIX_DOZE,  /* B12: dozing while sitting (lock screen) (975 B) */
   IVG_VIX_DIZZY1,  /* S30: wrong PIN: dizzy, 1 tail left (1105 B) */
-  IVG_VIX_HEAD,  /* H1/H2: head v1 40x32, frame = expression (816 B) */
+  IVG_VIX_HEAD,  /* H1/H2/H11: head v1 40x32, frame = expression (1024 B) */
   IVG_VIX_HEAD_HD,  /* H10: head v1 HD 80x64, frame = expression (1197 B) */
   IVG_VIX_PROFILE,  /* H7: profile head 27x19 (tips pop-up) (248 B) */
   IVG_ANIM_SIT_IDLE,  /* A11: animation, trigger: idle weight=3, refresh: partial (2282 B) */
@@ -45,6 +45,8 @@ typedef enum {
   IVG_ANIM_FOXFIRE,  /* A18: animation, trigger: event backup_done, refresh: full (2067 B) */
   IVG_ANIM_DOZE,  /* A21: animation, trigger: idle lock_screen weight=2, refresh: partial (1414 B) */
   IVG_ANIM_CHIBI,  /* A19: animation, trigger: event tip_shown, refresh: partial (646 B) */
+  IVG_VIX_HAT,  /* H12: overlay: winter hat, same 40x32 box as vix_head (127 B) */
+  IVG_VIX_PROPS,  /* P1: overlay: 16x16 props, frame = prop (490 B) */
   IVG_ASSET_COUNT
 } ivg_asset_id_t;
 
@@ -63,6 +65,8 @@ enum {
   IVG_VIX_HEAD_SAD = 8,
   IVG_VIX_HEAD_LOOK_L = 9,
   IVG_VIX_HEAD_LOOK_R = 10,
+  IVG_VIX_HEAD_FOCUS = 11,
+  IVG_VIX_HEAD_YAWN = 12,
 };
 
 /* frames of vix_head_hd */
@@ -80,6 +84,18 @@ enum {
   IVG_VIX_PROFILE_OPEN = 0,
   IVG_VIX_PROFILE_BLINK = 1,
   IVG_VIX_PROFILE_SLEEP = 2,
+};
+
+/* frames of vix_props */
+enum {
+  IVG_VIX_PROPS_MOON = 0,
+  IVG_VIX_PROPS_SUN = 1,
+  IVG_VIX_PROPS_COFFEE = 2,
+  IVG_VIX_PROPS_SNOW = 3,
+  IVG_VIX_PROPS_STAR = 4,
+  IVG_VIX_PROPS_ZZZ = 5,
+  IVG_VIX_PROPS_TOMATO = 6,
+  IVG_VIX_PROPS_CUP = 7,
 };
 
 #endif /* IVG_ASSETS_H */

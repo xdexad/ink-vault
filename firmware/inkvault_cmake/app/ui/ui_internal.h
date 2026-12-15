@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "ui_draw.h"
 #include "kband.h"
+#include "rtc_clock.h"
 
 /* While the kernel waits for a confirmation it writes its own band over the top KBAND_ROWS rows of
  * every refresh (kband.h); screens that arm it start their content at UI_BAND_TOP. */
@@ -43,6 +44,7 @@ typedef enum {
   UI_PWCHECK,              /* weak and reused passwords (ui_pwcheck.c) */
   UI_UPDATE,               /* firmware update: the vault is locked, the chip restarts into ST's USB bootloader */
   UI_DRIVE,                /* vault files on the USB drive: show / hide after a B4 hold (ui_drive.c, vdrive.h) */
+  UI_FOCUS,                /* focus timer: work rounds and breaks with Vix (ui_focus.c) */
   UI_SCREEN_COUNT,
 } ui_screen_t;
 
@@ -67,6 +69,19 @@ void ui_redraw(void);
 ui_screen_t ui_current(void);
 ui_screen_t ui_message_next(void);       /* where the message screen goes next */
 uint32_t ui_now_unix(bool *valid);   /* RTC, UTC */
+bool ui_local_now(rtc_datetime_t *dt);   /* local date and time; false while the clock is not set */
+bool ui_local_at(uint32_t later_s, rtc_datetime_t *dt);   /* the same, later_s seconds from now */
+
+/* Vix by the time of day and the season (ui_vix.c, geek theme). */
+typedef enum { VIX_NIGHT = 0, VIX_MORNING, VIX_DAY, VIX_EVENING, VIX_TOD_COUNT } vix_tod_t;
+typedef enum { VIX_PLAIN = 0, VIX_WINTER, VIX_NEWYEAR, VIX_SEASON_COUNT } vix_season_t;
+vix_tod_t ui_vix_tod(void);
+vix_season_t ui_vix_season(void);
+bool ui_vix_hat(void);                    /* winter and New Year: the hat over the head */
+int ui_peek_side(void);                   /* the edge Vix peeks from now: 0 right, 1 left, 2 top, -1 none */
+void ui_vix_idle(int x, int y);           /* the 40x32 head at (x, y) with its face, hat and props */
+const char *ui_vix_idle_line(void);       /* the line under it on the idle screen */
+void ui_vix_lock(int x, int y);           /* the season's prop on the lock screen at (x, y) */
 bool ui_is_geek(void);
 
 /* Device fingerprint (devfp.h, fp_art.h): "fp 7K3Q-9XAB" ("fp ----" if the engines failed), and the
@@ -184,6 +199,12 @@ void ui_drive_open(ui_screen_t back);
 void ui_drive_render(bool full);
 void ui_drive_event(const button_evt_t *e);
 void ui_drive_tick(void);
+void ui_focus_open(ui_screen_t back);
+void ui_focus_render(bool full);
+void ui_focus_event(const button_evt_t *e);
+void ui_focus_tick(void);
+bool ui_focus_running(void);                      /* a part runs (or is paused): no sleep */
+void ui_focus_short(char *out, unsigned max);     /* "focus 12m" for the idle and lock screens */
 void ui_peek_tick(uint32_t now);
 void ui_peek_render(void);
 

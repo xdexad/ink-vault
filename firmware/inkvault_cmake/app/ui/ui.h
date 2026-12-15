@@ -50,6 +50,18 @@ void ui_host_page(const host_page_t *p);
 void ui_host_page_clear(void);
 /* Vix at the screen's edges on the idle screen (ui_peek.c): kind 0 right, 1 left, 2 top, -1 any. */
 bool ui_peek_now(int kind);
+/* Vix by the time of day and the season (ui_vix.c): force them for a demo (names, or "auto"), and the state. */
+void ui_vix_force(const char *a, const char *b);
+void ui_vix_info(char *out, unsigned max);
+/* Focus timer (ui_focus.c), for the console. */
+void ui_focus_start(void);
+void ui_focus_pause(bool pause);
+void ui_focus_skip(void);
+void ui_focus_stop(void);
+bool ui_focus_set(unsigned work, unsigned brk, unsigned lng);   /* only while no part runs */
+void ui_focus_fast(bool on);                                     /* a minute lasts 5 s (demo); only while ready */
+void ui_focus_info(char *out, unsigned max);
+bool ui_focus_open_menu(void);                                   /* only while unlocked */
 void ui_peek_info(char *out, unsigned max);
 bool ui_host_page_active(void);           /* the idle screen shows it now (fresh, unlocked, both settings on) */
 void ui_host_page_info(bool *have, uint8_t *gauges, uint32_t *age_ms, bool *note, uint8_t *page, uint8_t *pages);
