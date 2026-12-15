@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-12-15
+
+Firmware and desktop app 1.6.0. A vault made with an earlier version opens unchanged; paired computers stay paired;
+the new settings start as before (pc text off, clean time 10 h). A device with 1.3.0 or later updates over USB
+(`release/inkvault-1.6.0.ivfw`); the bootloader is the same as in 1.5.0. From 1.2.0 or earlier, flash the `_full.hex`
+once with the ST-LINK. The desktop app 1.6 still works with older firmware; it sends the status page only to 1.6 or
+later.
 
 ### New
 
@@ -30,6 +36,11 @@
 ### Changed
 
 - HOST_STATUS inside the encrypted link no longer counts as activity on the device (it did only as a plain frame).
+
+### Fixed
+
+- Two changes from the computer in a row (a setting, then a link request) no longer leave the device on the
+  "setting changed" message: a message screen never names itself as the screen to go back to.
 
 ## 1.5.0 — 2026-12-14
 

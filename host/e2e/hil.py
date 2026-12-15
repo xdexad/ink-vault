@@ -10,6 +10,8 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
   e2e       host/e2e/run.py --backend board (the fill cases on the real device)
   hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
             order, pin, notes, pwage, fp, settings, gate, secure (secure forgets and re-pairs the computers),
+            page (the status page from the computer; pairs over the encrypted link and forgets it again),
+            vdrive, files (the file manager), drivewrite (files copied onto the drive from the computer),
             signed (the bootloader refuses a bad signature, an unknown key, a damaged page and an interrupted
             transfer, then installs the signed file), update (settings -> update with the PIN, the bootloader's
             update mode, the same development build sent again over USB as a signed .ivfw)
@@ -31,7 +33,8 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings",
-          "gate", "secure", "kconfirm", "isolation", "band", "listbuild", "vdrive", "bootupd", "migrate", "clean",
+          "gate", "secure", "page", "kconfirm", "isolation", "band", "listbuild", "vdrive", "files", "drivewrite",
+          "bootupd", "migrate", "clean",
           "signed", "update"]
 SLOW = {"lockcycle", "usbloss", "secure", "bootupd", "migrate", "signed", "update"}
 BUILD_PREFIX = os.environ.get("IV_HIL_BUILD", "/tmp/ivhil")   # build directories <prefix>_dev / <prefix>_demo
