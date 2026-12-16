@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 — 2026-12-16
+
+Firmware and desktop app 1.7.0. A vault made with an earlier version opens unchanged; paired computers stay paired;
+the link protocol is the same as in 1.6.0. A device with 1.3.0 or later updates over USB
+(`release/inkvault-1.7.0.ivfw`); the bootloader is the same as in 1.5.0. From 1.2.0 or earlier, flash the `_full.hex`
+once with the ST-LINK. The new status page gauges work with firmware 1.6.0 too.
+
+### New
 
 - **Focus timer** (menu → focus timer): four rounds of work with short breaks and a long one at the end
   (25/5/15, 50/10/20 or 15/3/10 minutes); pause, skip, stop; the screen changes once a minute. Vix works with a
