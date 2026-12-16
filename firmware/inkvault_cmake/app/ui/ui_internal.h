@@ -82,6 +82,16 @@ int ui_peek_side(void);                   /* the edge Vix peeks from now: 0 righ
 void ui_vix_idle(int x, int y);           /* the 40x32 head at (x, y) with its face, hat and props */
 const char *ui_vix_idle_line(void);       /* the line under it on the idle screen */
 void ui_vix_lock(int x, int y);           /* the season's prop on the lock screen at (x, y) */
+/* Vix's mood, the poke and the status page (ui_vix.c). */
+void ui_vix_page_head(int x, int y);      /* the head beside the clock while the computer's page is up */
+const char *ui_vix_page_line(void);       /* the poke's word for the line under the page, or NULL */
+void ui_vix_tick(uint32_t now);           /* a poke's face goes back after a few seconds */
+void ui_vix_scan(void);                   /* the password check's counts for the mood (on the way to the idle screen) */
+void ui_vix_unlocked(uint8_t wrong_pins); /* wrong PINs typed before this unlock */
+void ui_vix_forget(void);                 /* at a lock: the mood's facts end with the session */
+uint8_t ui_host_notice(void);             /* the notice on the idle screen (0 none, 2 fill blocked, 4 expires, 5 backup) */
+int ui_host_page_worry(void);             /* 0 fine, 1 a gauge over 75 %, 2 over 90 % or a text saying it failed */
+bool ui_pwcheck_counts(uint16_t *bad, uint16_t *old);  /* reused + weak, and old passwords; false while locked */
 bool ui_is_geek(void);
 
 /* Device fingerprint (devfp.h, fp_art.h): "fp 7K3Q-9XAB" ("fp ----" if the engines failed), and the

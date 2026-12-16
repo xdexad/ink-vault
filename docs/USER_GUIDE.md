@@ -179,6 +179,17 @@ from the app (fixed texts such as "fill done", "fill blocked", "clock synced", "
 **LOCK** (B3) locks; any other button returns to the entry list. The idle screen never interrupts typing, a
 running fill or a request, and the auto-lock keeps counting.
 
+**Vix's mood (geek mode).** On the idle screen the fox says what she makes of the vault's safety, the most urgent
+thing first: "fill blocked!" (the app's notice), "2 wrong PINs" (wrong PINs were typed before this unlock),
+"weaker settings" (a later or no auto-lock, or the USB-loss lock off, compared with a new vault), "backup due",
+"check passwords" (the password check would list reused or weak ones; it runs on the way to the idle screen),
+"entry expires", "old passwords" (set over a year ago). Her face changes with it; for the first three at any hour
+and without her props, for the others only by day (at night she sleeps on, and the line still says it). With nothing of that she follows
+the time of day and says "all safe". She never names an entry or counts passwords; everything is forgotten at the
+lock. **POKE** (B1) pokes her: a face and a word for each poke, crosser the more pokes in a row, then dizzy; a few
+seconds later she is herself again. A poke is not use: the auto-lock keeps counting and the notice stays. Console:
+`ui mood [good|old|expires|passwords|backup|weaker|pins|blocked|auto]`, `ui poke`.
+
 **Status page from the computer.** With **pc text** on as well (off by default; switching it on needs a hold of
 B4, like other settings that protect less), a paired computer may put its own page on the idle screen: up to six
 gauges (CPU, memory, temperature, disk, usage limits such as a 5-hour and a weekly window with the time to their
@@ -187,7 +198,9 @@ reset) and one note, for example "build finished". Everything from the computer 
 link, only while unlocked, and is dropped on lock. A long note turns its page every 6 s. The desktop app sends the
 page every 30 s (setting "Send the status page"); the note comes from `python3 -m inkvault_app ctl note "text"` (empty text clears
 it), and usage limits from `~/.config/inkvault/limits.json` (`{"windows": [{"label": "5h", "used_pct": 23,
-"resets_at": <unix>}]}`), which any tool may write. Console: `ui page`, `ui hosttext on|off`.
+"resets_at": <unix>}]}`), which any tool may write. In geek mode Vix sits beside the clock and reads the page:
+alert when a gauge is over 90 % or its text says it failed ("FAIL", "error", "down"), suspicious over 75 %, else
+the face of the time of day; POKE works here too. Console: `ui page [demo|alert]`, `ui hosttext on|off`.
 
 The gauges and their order are the setting **Gauges, in order** on the Settings page (`page_gauges` in
 `~/.config/inkvault/settings.json`; default `cpu,ram,temp,limits`). At most six are shown. Besides `cpu`, `ram`,

@@ -27,6 +27,7 @@ static struct {
   uint32_t drawn_ms;
   bool drawn_active;
   bool pending;                   /* a redraw waits for the rate limit */
+  bool pending_note;              /* ... for a new note (the shorter limit) */
   uint8_t note_page;
   uint32_t flip_ms;
   uint8_t note_pages;             /* pages of the last drawn note (1 = fits) */
@@ -79,8 +80,8 @@ void ui_host_page(const host_page_t *p)
     hp.flip_ms = now;
   }
   if (ui_current() != UI_IDLE) return;
-  if (!hp.drawn_active || note_changed) hp.pending = true;
-  else if (moved && (now - hp.drawn_ms) >= PAGE_REDRAW_MS) hp.pending = true;
+  if (!hp.drawn_active || note_changed) hp.pending = hp.pending_note = true;
+  else if (moved) hp.pending = true;              /* drawn once the 10 s since the last redraw are over */
 }
 
 /* Word wrap into lines of at most `cols` characters; returns the number of lines. */
@@ -159,7 +160,7 @@ void ui_host_page_render(int y0, int y1)
   }
   hp.drawn_ms = HAL_GetTick();
   hp.drawn_active = true;
-  hp.pending = false;
+  hp.pending = hp.pending_note = false;
 }
 
 /* Main loop: the idle screen follows the page (comes, goes stale, turns a long note's page). */
@@ -177,7 +178,7 @@ void ui_host_page_tick(uint32_t now)
     return;
   }
   if (!active) return;
-  if (hp.pending && (now - hp.drawn_ms) >= NOTE_REDRAW_MS) {
+  if (hp.pending && (now - hp.drawn_ms) >= (hp.pending_note ? NOTE_REDRAW_MS : PAGE_REDRAW_MS)) {
     ui_redraw();
     return;
   }
@@ -186,6 +187,28 @@ void ui_host_page_tick(uint32_t now)
     hp.note_page = (uint8_t)((hp.note_page + 1u) % hp.note_pages);
     ui_redraw();
   }
+}
+
+/* A gauge text that says something failed ("FAIL", "error", "down", "!..."). */
+static bool says_failed(const char *t)
+{
+  char b[5] = { 0 };
+  for (unsigned i = 0; i < 4u && t[i]; i++) b[i] = (char)((t[i] >= 'A' && t[i] <= 'Z') ? t[i] + 32 : t[i]);
+  return t[0] == '!' || strncmp(b, "fail", 4) == 0 || strncmp(b, "err", 3) == 0 || strncmp(b, "down", 4) == 0;
+}
+
+/* What Vix makes of the page (ui_vix.c): 2 a gauge over 90 % or failed, 1 over 75 %, 0 fine. */
+int ui_host_page_worry(void)
+{
+  if (!ui_host_page_active()) return 0;
+  int w = 0;
+  for (uint8_t i = 0; i < hp.pg.n; i++) {
+    const host_gauge_t *g = &hp.pg.g[i];
+    bool bar = g->pct != HOST_PAGE_NO_BAR;
+    if ((bar && g->pct >= 90u) || says_failed(g->text)) return 2;
+    if (bar && g->pct >= 75u) w = 1;
+  }
+  return w;
 }
 
 /* For the console: what the page holds (never secret: the computer's own words). */

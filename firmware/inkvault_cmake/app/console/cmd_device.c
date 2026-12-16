@@ -857,7 +857,8 @@ void cmd_ui(int argc, char **argv)
   }
   else if (strcmp(sub, "page") == 0) {                 /* the computer's status page (HOST_PAGE) */
 #if INKVAULT_DEV_COMMANDS
-    if (argc > 2 && strcmp(argv[2], "demo") == 0) {   /* emulation: a page as a paired computer sends it */
+    bool alert = argc > 2 && strcmp(argv[2], "alert") == 0;   /* the same with a usage limit at 93 % */
+    if (argc > 2 && (strcmp(argv[2], "demo") == 0 || alert)) {   /* emulation: a page as a paired computer sends it */
       static host_page_t pg;
       memset(&pg, 0, sizeof(pg));
       static const char *const lab[4] = { "cpu", "ram", "5h", "week" }, *const txt[4] = { "17%", "6.1G", "2h10", "Mon" };
@@ -867,6 +868,10 @@ void cmd_ui(int argc, char **argv)
         pg.g[i].pct = pct[i];
         snprintf(pg.g[i].label, sizeof(pg.g[i].label), "%s", lab[i]);
         snprintf(pg.g[i].text, sizeof(pg.g[i].text), "%s", txt[i]);
+      }
+      if (alert) {
+        pg.g[2].pct = 93;
+        snprintf(pg.g[2].text, sizeof(pg.g[2].text), "93%%");
       }
       pg.flags = HOST_PAGE_F_NOTE;
       snprintf(pg.note, sizeof(pg.note), "%s", argc > 3 ? argv[3]
@@ -883,9 +888,25 @@ void cmd_ui(int argc, char **argv)
                    ui_host_page_active() ? "yes" : "no");
     return;
   }
+  else if (strcmp(sub, "poke") == 0) {                 /* B1 on the idle screen */
+    if (!ui_vix_poke()) console_puts("poke: only on the idle screen with the geek theme\n");
+    char vi[112];
+    ui_vix_info(vi, sizeof(vi));
+    console_printf("vix      %s\n", vi);
+    return;
+  }
+  else if (strcmp(sub, "mood") == 0) {                 /* Vix's mood on the idle screen */
+    if (argc > 2 && !ui_vix_mood_force(argv[2])) {
+      console_puts("mood: auto|good|old|expires|passwords|backup|weaker|pins|blocked\n");
+    }
+    char vi[112];
+    ui_vix_info(vi, sizeof(vi));
+    console_printf("vix      %s\n", vi);
+    return;
+  }
   else if (strcmp(sub, "vix") == 0) {                  /* Vix by the time of day and the season */
     if (argc > 2) ui_vix_force(argv[2], argc > 3 ? argv[3] : NULL);
-    char vi[64];
+    char vi[112];
     ui_vix_info(vi, sizeof(vi));
     console_printf("vix      %s\n", vi);
     return;

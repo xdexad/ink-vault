@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Vix's mood** (geek theme): on the idle screen the fox shows what she makes of the vault's safety, the most
+  urgent first, in her face and one line: "fill blocked!", wrong PINs typed before this unlock, "weaker settings"
+  (a later or no auto-lock, the USB-loss lock off), "backup due", "check passwords" (reused or weak; the password
+  check runs on the way to the idle screen), "entry expires", "old passwords"; otherwise "all safe". No entry names
+  and no counts of passwords; the facts end at the lock. Console: `ui mood`.
+- **Poke Vix**: POKE (B1) on the idle screen; a face and a word for each poke, crosser the more pokes in a row,
+  then dizzy. Not activity: the auto-lock keeps counting. Console: `ui poke`.
+- **Vix reads the status page**: while the computer's page is up she sits beside the clock, alert when a gauge is
+  over 90 % or says it failed, suspicious over 75 %. Console: `ui page alert`.
+
 ## 1.7.0 — 2026-12-16
 
 Firmware and desktop app 1.7.0. A vault made with an earlier version opens unchanged; paired computers stay paired;

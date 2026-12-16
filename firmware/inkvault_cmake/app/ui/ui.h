@@ -53,6 +53,9 @@ bool ui_peek_now(int kind);
 /* Vix by the time of day and the season (ui_vix.c): force them for a demo (names, or "auto"), and the state. */
 void ui_vix_force(const char *a, const char *b);
 void ui_vix_info(char *out, unsigned max);
+/* Poke Vix (B1 on the idle screen, geek theme); false on another screen. Force a mood for a demo ("auto" ends it). */
+bool ui_vix_poke(void);
+bool ui_vix_mood_force(const char *name);
 /* Focus timer (ui_focus.c), for the console. */
 void ui_focus_start(void);
 void ui_focus_pause(bool pause);

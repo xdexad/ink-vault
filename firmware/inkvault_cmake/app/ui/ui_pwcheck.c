@@ -20,6 +20,15 @@ static pwscan_t r;
 static uint16_t sel, first;
 static bool ok;
 
+/* Vix's mood (ui_vix.c): whether the check would list anything, without the screen. Ids and flags only. */
+bool ui_pwcheck_counts(uint16_t *bad, uint16_t *old)
+{
+  if (!pwscan_run(&r)) return false;
+  *bad = (uint16_t)(r.reused + r.weak);
+  *old = r.old;
+  return true;
+}
+
 void ui_pwcheck_open(void)
 {
   ok = pwscan_run(&r);

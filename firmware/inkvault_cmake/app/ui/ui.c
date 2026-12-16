@@ -542,13 +542,17 @@ static void render_idle(bool full)
     rtc_datetime_t dt;
     local_time(t, &dt);
     snprintf(s, sizeof(s), "%02u:%02u", dt.hour, dt.min);
-    ui_text_center(page ? 19 : 22, s, page ? UF_24B : UF_32B, GFX_BLACK);
+    if (page && u.set.geek) ui_text(6, 19, s, UF_24B, GFX_BLACK);   /* Vix sits right of it */
+    else ui_text_center(page ? 19 : 22, s, page ? UF_24B : UF_32B, GFX_BLACK);
     u.drawn_minute = (uint32_t)((int32_t)t + (int32_t)u.set.tz_min * 60) / 60u;
   }
   if (page) {                                   /* the computer's page instead of the fox and the host bars */
     ui_host_page_render(46, 224);
-    ui_text_center(228, "other keys: continue", UF_12, GFX_BLACK);
+    const char *w = u.set.geek ? ui_vix_page_line() : NULL;
+    if (u.set.geek) ui_vix_page_head(84, 13);   /* reads the page: worried by a full or failed gauge */
+    ui_text_center(228, w ? w : "other keys: continue", UF_12, GFX_BLACK);
     ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
+    if (u.set.geek) k[1] = (ui_key_t){ "POKE", UK_NORMAL, -1 };
     ui_softkeys(k);
     return;
   }
@@ -593,6 +597,7 @@ static void render_idle(bool full)
   }
   ui_text_center(228, "other keys: continue", UF_12, GFX_BLACK);
   ui_key_t k[5] = { K_NONE, K_NONE, K_NONE, { "LOCK", UK_NORMAL, -1 }, { "OPEN", UK_NORMAL, -1 } };
+  if (u.set.geek) k[1] = (ui_key_t){ "POKE", UK_NORMAL, -1 };   /* B1 pokes Vix (ui_vix.c) */
   ui_softkeys(k);
   ui_peek_render();                             /* the fox at the screen's edge, now and then (geek theme) */
 }
@@ -607,6 +612,11 @@ static bool host_fresh_for(ui_screen_t s, uint32_t now)
 
 /* Host status (link_vault.c checked it: unlocked, setting on, values in range, rate limit). Never touches
  * last_input_ms / entered_ms: a status packet is not activity. Redraws only the idle screen. */
+uint8_t ui_host_notice(void)
+{
+  return u.set.host_info ? hs.code : 0u;
+}
+
 void ui_host_status(uint8_t cpu, uint8_t ram, uint8_t code)
 {
   uint32_t now = HAL_GetTick();
@@ -772,6 +782,7 @@ static void lock_all(bool commit_settings)
   usb_kbd_abort();           /* nothing more is typed after a lock ... */
   link_fill_cancel();        /* ... and an active fill ends now (its value is wiped), not at the next poll */
   ui_vault_on_lock();
+  ui_vix_forget();
   ui_gen_wipe();
   ui_backup_wipe();
   ui_pin_cancel();
@@ -802,6 +813,8 @@ static void unlock_flow(ui_screen_t after)
 
 void ui_event(const button_evt_t *e)
 {
+  /* Poking Vix is play, not use: the auto-lock keeps counting and the notice stays. */
+  if (u.screen == UI_IDLE && u.set.geek && e->type == BTN_EVT_SHORT && e->button == 1 && ui_vix_poke()) return;
   u.last_input_ms = HAL_GetTick();
   hs.code = 0;                               /* a notice is cleared by any key */
   power_note_activity();
@@ -947,8 +960,12 @@ static void go_idle(void)
   if (u.screen == UI_BACKUP) ui_backup_wipe();
   ui_vault_hide_secrets();
   ui_pin_cancel();
-  if (vault_state() == VAULT_UNLOCKED) ui_go_clean(UI_IDLE);
-  else ui_go_clean(home());
+  if (vault_state() == VAULT_UNLOCKED) {
+    if (u.set.geek) ui_vix_scan();          /* the password check's verdict for Vix's mood */
+    ui_go_clean(UI_IDLE);
+  } else {
+    ui_go_clean(home());
+  }
 }
 
 /* Lock when the USB host goes away (unplugged, unconfigured or suspended for USB_LOST_LOCK_MS),
@@ -1098,15 +1115,25 @@ void ui_tick(void)
   ui_host_page_tick(now);
   ui_drive_tick();
   ui_peek_tick(now);
+  ui_vix_tick(now);
   ui_focus_tick();
   ui_qr_tick();
 #if INKVAULT_GAMES
   games_tick();
 #endif
   static bool was_unlocked;
+  static uint8_t fewest = VAULT_MAX_ATTEMPTS;              /* attempts left, lowest seen while locked */
   bool unlocked = (vault_state() == VAULT_UNLOCKED);
-  if (unlocked && !was_unlocked) u.last_input_ms = now;   /* the auto-lock time counts from the unlock */
-  if (!unlocked && was_unlocked) ui_host_page_clear();     /* the computer's words do not outlive the session */
+  if (vault_state() == VAULT_LOCKED && vault_attempts_left() < fewest) fewest = vault_attempts_left();
+  if (unlocked && !was_unlocked) {
+    u.last_input_ms = now;                                 /* the auto-lock time counts from the unlock */
+    ui_vix_unlocked((uint8_t)(VAULT_MAX_ATTEMPTS - fewest));   /* wrong PINs since the last unlock, any way in */
+    fewest = VAULT_MAX_ATTEMPTS;
+  }
+  if (!unlocked && was_unlocked) {
+    ui_host_page_clear();                                  /* the computer's words do not outlive the session */
+    ui_vix_forget();
+  }
   was_unlocked = unlocked;
   uint32_t autolock_s = settings_autolock_s[u.set.autolock];
   if (unlocked && autolock_s != 0u &&

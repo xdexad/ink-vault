@@ -208,7 +208,7 @@ static const console_cmd_t commands[] = {
   { "backup","[status|words|testkey <6 numbers>|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim|peek|vix] UI", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim|peek|vix|poke|mood] UI", cmd_ui },
   { "sleep", "[now|<s>] standby status / sleep now (BTN4 or the RTC after <s> wakes)", cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 #endif

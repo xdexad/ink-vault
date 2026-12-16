@@ -2962,6 +2962,7 @@ def check_vix(uart):
         uart.cmd("press 3", 1.5)                                      # the focus screen never turns idle: leave it
     was_geek = "mode geek" in uart.cmd("ui", 0.6)
     uart.cmd("ui geek", 2.0)
+    uart.cmd("ui mood good", 0.6)                                      # her mood (check_vixmood) would hide it
     shots = {}
     cases = [(t, "plain") for t in ("night", "morning", "day", "evening")] + [("day", "winter"), ("evening", "newyear")]
     for tod, season in cases:
@@ -2994,6 +2995,7 @@ def check_vix(uart):
         time.sleep(2.0)
         _fb(uart, os.path.expanduser("~/iv-tmp/vix_lock_winter.png"), wait=1.0)
     ensure_unlocked(uart)
+    uart.cmd("ui mood auto", 0.6)
     out = uart.cmd("ui vix auto", 0.8)
     if "forced" in out:
         bad.append("ui vix auto left it forced: %s" % out.strip()[-80:])
@@ -3001,6 +3003,168 @@ def check_vix(uart):
     if not was_geek:
         uart.cmd("ui strict", 2.0)
     print("vix by time and season:", "ok" if not bad else "%d problem(s)" % len(bad))
+    for b in bad:
+        print("FAIL", b)
+    return 1 if bad else 0
+
+
+def _vix_line(uart):
+    out = uart.cmd("ui vix", 0.8)
+    return next((x for x in out.splitlines() if x.startswith("vix ")), out.strip()[-160:])
+
+
+def check_vixmood(uart):
+    """Vix's mood, the poke and the status page (ui_vix.c, geek theme). Mood: one wrong PIN before an unlock makes
+    her say so (console unlock, only with all 3 attempts left; the right PIN follows at once); the USB-loss lock off is
+    "weaker settings"; every forced mood looks different. Poke: B1 on the idle screen keeps it up and changes her
+    face, six pokes make her dizzy, a few seconds later she is herself again; B2 still continues. Page: beside the
+    clock she is calm on the demo page and alert when a gauge is over 90 %. PNGs in ~/iv-tmp/mood_*.png."""
+    bad = []
+    v = uart.cmd("vault", 0.8)
+    if "UNLOCKED" not in v and "attempts left 3" not in v:
+        print("FAIL the vault is locked with an attempt used (%s): no PIN typed" % v.strip()[-80:])
+        return 1
+    uart.cmd("focus stop", 0.6)
+    ensure_unlocked(uart)
+    if ui_screen(uart) in ("focus", "menu"):
+        uart.cmd("press 3", 1.5)
+    info = uart.cmd("ui", 0.8)
+    was_geek = "mode geek" in info
+    uart.cmd("ui geek", 2.0)
+    uart.cmd("ui mood auto", 0.6)
+    uart.cmd("ui vix auto", 0.6)
+
+    def idle():
+        v = uart.cmd("vault", 0.6)
+        if "UNLOCKED" not in v:
+            if "attempts left 3" not in v:                       # never type a PIN once an attempt is used
+                return False
+            ensure_unlocked(uart)
+        elif ui_screen(uart) in ("lock", "sleep"):                # unlocked on the console: B4 goes to the list
+            uart.cmd("press 4", 1.5)
+        if ui_screen(uart) != "idle":
+            uart.cmd("ui idle now", 1.0)
+        return wait_screen(uart, "idle", 20)
+
+    def shot(name, box=None):
+        img = _fb(uart, os.path.expanduser("~/iv-tmp/mood_%s.png" % name), wait=1.0)
+        kk = img.width // 128
+        x0, y0, x1, y1 = box or (0, 56, 128, 112)               # the fox, its props and the line under it
+        return img.crop((x0 * kk, y0 * kk, x1 * kk, y1 * kk)).tobytes()
+
+    # 1. the facts: wrong PIN, weaker settings. The wrong PIN goes through the console, never the PIN pad, and only
+    # with all 3 attempts left; the right PIN follows on the console at once. Anything unexpected ends the check
+    # before any other PIN is tried (a third wrong PIN would wipe the vault).
+    pin = os.environ.get("IV_PIN", "")
+    v = uart.cmd("vault", 0.8)
+    if pin and "UNLOCKED" in v and "attempts left 3" in v:
+        wrong = pin[:-1] + ("1" if pin[-1] != "1" else "2")
+        uart.cmd("ui lock", 2.0)
+        uart.cmd("vault unlock " + wrong, 3.0)
+        v = uart.cmd("vault", 0.8)
+        if "attempts left 2" not in v or "UNLOCKED" in v:
+            print("FAIL one wrong PIN: %s; stopped, no more PINs tried" % v.strip()[-90:])
+            return 1
+        uart.cmd("vault unlock " + pin, 3.0)
+        v = uart.cmd("vault", 0.8)
+        if "UNLOCKED" not in v or "attempts left 3" not in v:
+            print("FAIL the right PIN after the wrong one: %s; stopped, no more PINs tried" % v.strip()[-90:])
+            return 1
+        time.sleep(1.0)
+        if idle():
+            line = _vix_line(uart)
+            if "mood pins" not in line:
+                bad.append("after a wrong PIN: %s" % line)
+            time.sleep(2.0)
+            shot("pins")
+    else:
+        print("wrong PIN step skipped (%s)" % ("no IV_PIN" if not pin else v.strip()[-60:]))
+    usb_was_on = "usb lock on" in uart.cmd("ui", 0.8)
+    uart.cmd("ui usblock off", 1.0)
+    if idle():
+        line = _vix_line(uart)
+        if "mood pins" not in line and "mood weaker" not in line and "mood blocked" not in line:
+            bad.append("usb lock off: %s" % line)
+    uart.cmd("ui usblock %s" % ("on" if usb_was_on else "off"), 1.0)
+    print("mood now  %s" % _vix_line(uart))
+
+    # 2. every mood looks different
+    shots = {}
+    for m in ("good", "old", "expires", "passwords", "backup", "weaker", "pins", "blocked"):
+        if not idle():
+            bad.append("idle screen not reached for mood %s" % m)
+            continue
+        out = uart.cmd("ui mood %s" % m, 0.8)
+        if "mood %s (forced)" % m not in out:
+            bad.append("ui mood %s: %s" % (m, out.strip()[-100:]))
+        time.sleep(2.5)
+        shots[m] = shot(m)
+    names = list(shots)
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if shots[names[i]] == shots[names[j]]:
+                bad.append("moods %s and %s look the same" % (names[i], names[j]))
+    uart.cmd("ui mood good", 0.8)
+
+    # 3. poke
+    if idle():
+        time.sleep(1.5)
+        calm = shot("calm")
+        uart.cmd("press 1", 1.5)
+        line = _vix_line(uart)
+        if ui_screen(uart) != "idle" or "pokes 1 (showing)" not in line:
+            bad.append("one poke: screen %s, %s" % (ui_screen(uart), line))
+        time.sleep(1.0)
+        p1 = shot("poke1")
+        if p1 == calm:
+            bad.append("a poke changed nothing on the screen")
+        for _ in range(5):
+            uart.cmd("press 1", 1.3)
+        line = _vix_line(uart)
+        if "pokes 6 (showing)" not in line:
+            bad.append("six pokes: %s" % line)
+        time.sleep(1.0)
+        p6 = shot("poke6")
+        if p6 == p1:
+            bad.append("the sixth poke looks like the first")
+        time.sleep(7.0)
+        line = _vix_line(uart)
+        if "showing" in line or ui_screen(uart) != "idle":
+            bad.append("after the poke: screen %s, %s" % (ui_screen(uart), line))
+        uart.cmd("press 2", 1.5)
+        if not wait_screen(uart, "list", 20):
+            bad.append("B2 on the idle screen did not continue (%s)" % ui_screen(uart))
+
+    # 4. the status page
+    uart.cmd("ui hostinfo on", 0.6)
+    uart.cmd("ui hosttext on", 1.0)
+    uart.cmd("ui page demo", 0.8)
+    if idle():
+        time.sleep(3.0)
+        line = _vix_line(uart)
+        if "page worry 0" not in line:
+            bad.append("demo page: %s" % line)
+        head = (84, 13, 124, 45)
+        h0 = shot("page_calm", head)
+        uart.cmd("ui page alert", 0.8)
+        time.sleep(13.0)                                          # changed gauges redraw at most every 10 s
+        line = _vix_line(uart)
+        if "page worry 2" not in line:
+            bad.append("page with a gauge at 93 %%: %s" % line)
+        h1 = shot("page_alert", head)
+        if h1 == h0:
+            bad.append("Vix beside the page looks the same at 93 %")
+        uart.cmd("press 1", 1.5)
+        time.sleep(1.0)
+        shot("page_poke", (0, 224, 128, 240))
+    uart.cmd("ui hosttext off", 0.8)
+    uart.cmd("ui mood auto", 0.6)
+    idle()
+    if ui_screen(uart) == "idle":
+        uart.cmd("press 4", 1.0)
+    if not was_geek:
+        uart.cmd("ui strict", 2.0)
+    print("vix mood, poke and page:", "ok" if not bad else "%d problem(s)" % len(bad))
     for b in bad:
         print("FAIL", b)
     return 1 if bad else 0
@@ -3195,7 +3359,7 @@ def check_page(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"vix": check_vix, "focus": check_focus, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+CHECKS = {"vix": check_vix, "focus": check_focus, "vixmood": check_vixmood, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,
