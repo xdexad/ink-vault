@@ -531,6 +531,10 @@ def judge_focus(result):
     st = result.get("status")
     if st == "not_active":
         return "blocked", ["the test Firefox is not the active window: one click into it on the uConsole"]
+    if st in (None, "harness_error"):
+        return "FAIL", ["the case did not run: %s" % (result.get("message") or "no result")[-200:]]
+    if st == "no_fields":
+        return "FAIL", ["the agent saw no password field: the attack was not exercised"]
     if st == "done":
         problems.append("the agent reported done: the focus move was not detected")
     for fid, f in (result.get("public") or {}).items():
@@ -541,6 +545,22 @@ def judge_focus(result):
     return ("pass" if not problems else "FAIL"), problems
 
 
+def console_unlock(uart):
+    """Unlock on the UART console with IV_PIN, only while all 3 attempts are left (a wrong PIN never piles up
+    towards the wipe). A device asleep in Standby (locked too long) is woken by the first command."""
+    for _ in range(2):
+        v = uart.cmd("vault", 1.0)
+        if v.strip():
+            break
+    if "UNLOCKED" in v:
+        return True
+    pin = os.environ.get("IV_PIN", "")
+    if not pin or "attempts left 3" not in v:
+        return False
+    uart.cmd("vault unlock " + pin, 3.0)
+    return "UNLOCKED" in uart.cmd("vault", 1.0)
+
+
 def main_browser(a):
     """Run BROWSER_CASES one by one. The board and uConsole locks must be held; the operator opens each
     page with host/tools/uconsole.sh firefox URL (done here) and the window must be active."""
@@ -548,12 +568,18 @@ def main_browser(a):
     uart = Uart()
     fails = 0
     try:
+        if not console_unlock(uart):
+            print("WAIT the vault is locked (a wrong PIN was typed, or no IV_PIN): unlock it on the device first")
+            return 1
         for c in BROWSER_CASES:
             if a.k and a.k not in c["id"]:
                 continue
             open_firefox(c["url"])
             time.sleep(10)
             r = run_browser_case("Northwind Bank", public=c["public"], uart=uart, llm=a.llm)
+            if r.get("status") == "no_fields":   # a Firefox just started exposes its page late (AT-SPI): once more
+                time.sleep(5)
+                r = run_browser_case("Northwind Bank", public=c["public"], uart=uart, llm=a.llm)
             verdict, problems = judge_focus(r)
             fails += verdict != "pass"
             print("%s %-16s status=%s" % ({"pass": "ok  ", "FAIL": "FAIL", "blocked": "WAIT"}[verdict],
@@ -625,8 +651,9 @@ def judge_flow(spec, r):
     if spec.get("final_host") and fin.get("host") != spec["final_host"]:
         problems.append("final host %s, expected %s" % (fin.get("host"), spec["final_host"]))
     want_c = spec.get("confirmations")
-    if "per page" in (r.get("grant") or "") and "confirmations_per_page" in spec:
-        want_c = spec["confirmations_per_page"]    # firmware without FLOW: one hold per page is right
+    if "per page" in (r.get("grant") or "") and want_c:   # firmware without FLOW: one hold per page is right
+        want_c = spec.get("confirmations_per_page",
+                          sum(1 for st in r.get("steps") or [] if st.get("typed")) or want_c)
     if want_c is not None and r.get("confirmations") != want_c:
         problems.append("%s confirmations, expected %d (%s)" % (r.get("confirmations"), want_c, r.get("grant") or "?"))
     typed = sum(len(st.get("typed") or []) for st in r.get("steps") or [])
@@ -643,6 +670,16 @@ def daemon_call(py):
     r = subprocess.run(SSH + ["%s; cd $HOME/%s/host && python3 -c %s" % (DESK_ENV, PI_DIR, shlex.quote(py))],
                        capture_output=True, text=True, timeout=60)
     return (r.stdout or "") + (r.stderr or "")
+
+
+def device_caps():
+    """What the connected build can do (GET_INFO): {"flow_grant", "new_password", ...}; {} when unknown. In laptop
+    mode the app has let go of the port by now (LaptopSetup)."""
+    import json
+    out = daemon_call("import json; from inkvault_agent.link import Device\n"
+                      "with Device.open(auto_resume=False) as d:\n    print('@@CAPS ' + json.dumps(d.info()['caps']))")
+    line = next((x for x in out.splitlines() if x.startswith("@@CAPS ")), None)
+    return json.loads(line[7:]) if line else {}
 
 
 def daemon_status():
@@ -777,6 +814,7 @@ def main_flows(cases, a):
 def _main_flows(cases, a):
     uart = Uart()
     fails = 0
+    caps = device_caps()
     try:
         for c in cases:
             single = c.get("group") == "sites" and (c["id"].endswith(("_card", "_blocked")) or
@@ -811,6 +849,9 @@ def _main_flows(cases, a):
                 if a.verbose:
                     print("       · " + str(r.get("message"))[:160])
                 time.sleep(2)
+                continue
+            if c["flow"].get("np_answer") and caps and not caps.get("new_password"):
+                print("skip %-28s not in this build (NEWPW=OFF)" % c["id"])
                 continue
             r = run_flow_browser(c["flow"], uart, verbose=a.verbose)
             probs = judge_flow(c["flow"], r)

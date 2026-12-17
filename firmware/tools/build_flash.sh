@@ -84,7 +84,7 @@ fi
 MODE="${1:-}"
 [ -z "$MODE" ] && exit 0
 # A shared test board (several users or sessions) needs the lock (firmware/tools/board_lock.sh) held by $IV_LOCK_OWNER;
-# a single user without <repo>/.board_lock/ and without IV_LOCK_OWNER just flashes.
+# a single user without a lock directory (board_lock.sh) and without IV_LOCK_OWNER just flashes.
 "$HERE/board_lock.sh" check "${IV_LOCK_OWNER:-}" || exit 1
 PROG=$(command -v STM32_Programmer_CLI || true)
 [ -n "$PROG" ] || PROG=$(ls -d "$HOME"/.local/share/stm32cube/bundles/programmer/*/bin/STM32_Programmer_CLI 2>/dev/null | sort -V | tail -1 || true)

@@ -5,19 +5,19 @@
 #   firmware/tools/board_lock.sh release <name>               [RES=...]  (release --force <name>)
 #   firmware/tools/board_lock.sh status
 #   firmware/tools/board_lock.sh check <name>                 [RES=...]  exit 0 only if <name> holds it
-#                                  (no <repo>/.board_lock/ and no name = single user: always exit 0)
+#                                  (no lock directory and no name = single user: always exit 0)
 #
 # Resources: "board" (ST-LINK flash, UART console, the device's USB link and typing) and
-# "uconsole" (hid_capture, browser runs). The lock lives in <repo>/.board_lock/<res>/ (not in git)
-# with holder and `date` time. If BOARD_LOCK_MIRROR names a local Markdown status table, its "Shared hardware"
+# "uconsole" (hid_capture, browser runs). The lock belongs to the hardware of this computer, so every working tree
+# on it shares one: /tmp/inkvault-board-lock-<uid>/<res>/ (IV_LOCK_DIR overrides) with holder and `date` time. If BOARD_LOCK_MIRROR names a local Markdown status table, its "Shared hardware"
 # row is updated as a readable mirror (optional).
 # Tools that touch the board (build_flash.sh flash*/reset, pi.sh run/hid, uart.py cmd) refuse to run
 # unless IV_LOCK_OWNER=<name> holds the "board" lock. Always chain: `board_lock.sh acquire … && …`.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
-LOCKS="$ROOT/.board_lock"
+
+LOCKS="${IV_LOCK_DIR:-/tmp/inkvault-board-lock-$(id -u)}"
 RES="${RES:-board}"
 case "$RES" in board|uconsole) ;; *) echo "unknown resource $RES (board|uconsole)" >&2; exit 2 ;; esac
 DIR="$LOCKS/$RES"
