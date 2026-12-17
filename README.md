@@ -12,7 +12,7 @@ confirm on its own screen.
 <p>
   <img alt="MCU: STM32C5A3" src="https://img.shields.io/badge/MCU-STM32C5A3-03234B?style=flat-square">
   <img alt="Screen: e-paper B/W/R" src="https://img.shields.io/badge/screen-e--paper%20B%2FW%2FR-c0392b?style=flat-square">
-  <img alt="Firmware: 1.2" src="https://img.shields.io/badge/firmware-1.2-555?style=flat-square">
+  <img alt="Firmware: 1.8" src="https://img.shields.io/badge/firmware-1.8-555?style=flat-square">
   <img alt="Cloud: none" src="https://img.shields.io/badge/cloud-none-black?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square">
 </p>
@@ -35,7 +35,7 @@ second to load, then they loop. ↓
 </tr>
 </table>
 
-🦊 **Geek mode** with Vix the fox, animated on the e-paper ↓
+🦊 **Geek mode** with Vix, the InkVault fox, animated on the e-paper ↓
 
 <table>
 <tr>
@@ -59,14 +59,15 @@ second to load, then they loop. ↓
 - 🔑 **Stores** up to 446 passwords, 2FA (TOTP) secrets, notes, identities and payment cards (never a CVV),
   encrypted in the chip's flash. Warns before VPN, SSH and card entries expire. A password or note is shown only
   while a button is held, then wiped from the screen.
-- 🔏 **Shows its own fingerprint** on the lock screen, so you can tell your device from a look-alike
-  ([below](#is-it-really-your-device)).
+- 🔏 **Shows its own fingerprint** on the lock screen, so you can tell your device from a look-alike, and proves
+  it to a paired computer with a signature only this chip can make ([below](#is-it-really-your-device)).
 - ⌨️ **Types** a password into any computer as a USB keyboard: pick an entry, press TYPE, click into the
   field; typing starts three seconds later.
 - ⏱️ **Shows 2FA codes** from its own real-time clock.
 - 🎲 **Generates** passwords and passphrases with the hardware random number generator.
-- 🔒 **Unlocks** with a 6-symbol PIN on a shuffled grid. Three wrong PINs erase the vault. Locks when idle,
-  when USB is unplugged, or by hand.
+- 🔒 **Unlocks** with a 6-symbol PIN on a shuffled grid. Three wrong PINs erase the vault. An optional
+  **duress PIN**, typed instead of the PIN, erases it on purpose and opens an empty one. Locks when idle, when USB
+  is unplugged, or by hand.
 - 🕰️ **Knows how old each password is** and lists weak, reused and over-a-year-old passwords; the comparison
   stays in the privileged part of the firmware, the screen shows titles only.
 - 📌 **Finds entries fast**: pinned favourites on top, the list A-Z or as added, a jump to the next letter, and a
@@ -76,8 +77,12 @@ second to load, then they loop. ↓
 - 🗝️ **Signs in with passkeys** as a FIDO2 security key (build option): Firefox, Chrome and other WebAuthn
   clients find it by themselves. Each sign-in waits for a button hold with the site's name on the screen; the keys
   are derived inside the chip and never leave it.
-- 🎮 **Five small games** for a break, made for its four buttons.
-- 💤 **Sleeps** when idle. The e-paper keeps its picture without power.
+- 🍅 **A focus timer**: rounds of work with short breaks and a long one at the end; the lock screen shows it
+  while it runs.
+- 🎮 **Five small games** for the break, made for its four buttons.
+- 💤 **Saves power**: it sleeps between events, drops into Stop mode on a power bank with nothing to do (still
+  unlocked, awake again at a button press), and sleeps fully when idle. The e-paper keeps its picture without
+  power.
 
 **With a computer** (Linux desktop app, all local):
 
@@ -87,13 +92,18 @@ second to load, then they loop. ↓
 - 📥 **Imports passwords** from the CSV export of a browser (Chrome, Edge, Firefox, Safari) or a password manager
   (Bitwarden, KeePassXC, 1Password, Proton Pass, Dashlane, LastPass) with one confirmation on the device for up
   to 250 new entries.
-- 🪪 **Acts as a smart card for SSH**: a USB smart-card reader with a P-256 key generated on the device
-  (build option). Every signature waits for a button hold.
+- 🪪 **Acts as a smart card** (build option): three keys made on the device, P-256 or P-384, for SSH and
+  sign-in, signatures and decryption, with a PIN and a PUK. Every operation waits for a button hold.
+- 📁 **Carries files**: a VPN profile or a config file stored in the vault appears on the device's small USB
+  drive while it is unlocked and you allow it; a file copied onto the drive can be kept in the vault with one hold.
 - 🔐 **Encrypted, paired link** to the app: a six-digit code is compared on the e-paper once per computer;
-  after that the computer reopens the encrypted link by itself after every unlock.
+  after that the computer reopens the encrypted link by itself after every unlock, and first checks that it is
+  talking to the same chip.
 - 📜 **Fill history** on the device (64 records, never a secret), and a QR code of a site's address for
   your phone.
-- 📊 **Idle screen** with the computer's CPU and memory load while the app is connected.
+- 📊 **Status page** on the idle screen, if you allow it: the computer's CPU and memory, a build's result, the
+  next calendar event, unread mail, or gauges from your own script. Off by default; switching it on is a hold of
+  the button, because it lets the computer write on the screen.
 - ⬆️ **Signed firmware, updated over its own USB.** The device's own bootloader:
   - checks the firmware's ECDSA signature at every start;
   - over USB, takes only files signed with the release key, checking them before it erases anything;
@@ -119,8 +129,12 @@ running the same firmware, gets a different code (and almost surely a different 
 a board compute yours.
 
 Write the code down once (the About screen shows it too). Before you type the PIN, glance at the picture:
-a different one means a different device. A paired computer notices a swap as well: the new device cannot
-reopen the encrypted link.
+a different one means a different device.
+
+A picture can be copied, so a paired computer checks more. From the same hardware key the kernel derives a
+signing key, and at every connect, before the PIN, it signs a fresh random challenge from the computer; a
+look-alike cannot answer. The desktop app then names the fingerprint code the lock screen must show, so you
+compare it with what you see before you type the PIN.
 
 </td>
 <td valign="top" align="center" width="160">
@@ -198,7 +212,9 @@ The device stamps the date itself whenever a password changes; a computer can ne
 **Moving in and out.** Passwords come in from the CSV export of ten browsers and password managers, and the
 SSH keys of `~/.ssh` come in as notes, all with one hold of the button. Going the other way, the device's
 encrypted backup is opened on a computer with the six backup words and turns into a CSV for any browser,
-Bitwarden or KeePassXC, a printable text, or the key files again, byte for byte.
+Bitwarden or KeePassXC, a printable text, the key files again, byte for byte, or a page of QR codes that moves
+the 2FA secrets to a phone. A backup can also be merged into a device: it adds what is missing and deletes
+nothing. The desktop app keeps the device's settings next to every backup it makes.
 
 ## Made for everyday use
 
@@ -243,6 +259,17 @@ Five games for the four buttons, storing nothing: **stack** (falling blocks), **
 </tr>
 </table>
 
+## Vix, the InkVault fox
+
+In geek mode a small fox lives on the screen and keeps an eye on the vault. On the idle screen she says what she
+makes of it, the most urgent first: "all safe", "backup due", "check passwords", "weaker settings", "entry
+expires". She never names an entry or counts passwords, and she forgets it all at the lock.
+
+She also keeps the time of day and the season: asleep under the moon at night, coffee in the morning, tea in the
+evening, a knitted hat and snow in winter. Now and then she peeks in from the screen's edges, works with a tomato
+in the focus timer, gets cross when you poke her (and dizzy if you keep going), looks scared on the first unlock
+after a tamper event, and lights her fox-fire when a backup is safe.
+
 ## The desktop app
 
 Terminal style like the device, light and dark, the entry editor beside the list. It shows which passwords are
@@ -261,8 +288,11 @@ old and fills sites with one hotkey; it never sees a stored password.
   device.
 - **Approvals only by a real finger.** The privileged kernel watches the confirm button itself and locks its
   pins' configuration, so even a bug in the USB code cannot press it: deleting or changing an entry, pairing a
-  computer, moving the clock, restoring a backup or starting a firmware update goes through only after you
-  hold the button on that request's screen.
+  computer, moving the clock, restoring a backup, signing with a passkey or a smart-card key or starting a
+  firmware update goes through only after you hold the button on that request's screen.
+- **The kernel has the last word on the screen.** The e-paper driver is part of the privileged kernel. While it
+  waits for a hold it writes its own band over the top of the picture, with what the hold will really allow,
+  so a confused or hostile screen cannot ask for one thing and approve another.
 - Secrets are wiped from the screen and memory when the vault locks; a firmware crash erases all RAM in
   hardware before the chip restarts. The memory protection unit keeps code read-only and RAM
   non-executable, the USB stack, link protocol and user interface run unprivileged and reach the vault
@@ -278,9 +308,9 @@ old and fills sites with one hotkey; it never sees a stored password.
 |---|---|
 | Screen | 2.9" e-paper, 296 × 128, black / white / red; keeps the picture without power |
 | Controls | four buttons beside the screen |
-| Processor | STM32C5A3 (Arm Cortex-M33, 144 MHz) with hardware AES, SAES, HASH, PKA and random number generator |
+| Processor | STM32C5A3 (Arm Cortex-M33, 144 MHz) with hardware AES, SAES, HASH, PKA (P-256, P-384) and random number generator |
 | Vault | up to 446 entries, AES-256-GCM per record, key wrapped by the chip's hardware unique key |
-| Unlock | 6-symbol PIN on a shuffled grid; three wrong PINs erase the vault |
+| Unlock | 6-symbol PIN on a shuffled grid; three wrong PINs erase the vault; optional duress PIN |
 | 2FA | TOTP (RFC 6238; SHA-1, SHA-256, SHA-512) from the device's own clock |
 | USB | keyboard, a small drive while unlocked, the link to the desktop app, optional smart-card reader and FIDO2 security key; firmware update after a confirmation on the device |
 | Computer | Linux desktop app and command line, all local, no cloud |
