@@ -3579,7 +3579,116 @@ def check_merge(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"merge": check_merge, "vix": check_vix, "vixscene": check_vixscene, "power": check_power, "focus": check_focus, "vixmood": check_vixmood, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+
+CCID_RAW = "cd $HOME/%s/firmware/tools && python3 -u ccid_raw.py" % PI
+
+
+def _ccid_iface():
+    """CCID interface number of the board (class 0x0B), None = no smart-card interface."""
+    num = None
+    for ln in ssh("lsusb -v -d 1209:0001 2>/dev/null | grep -E 'bInterfaceNumber|bInterfaceClass'").splitlines():
+        if "bInterfaceNumber" in ln:
+            num = int(ln.split()[1])
+        elif "bInterfaceClass" in ln and ln.split()[1] == "11":
+            return num
+    return None
+
+
+def _ccid_run(uart, args, timeout=120):
+    """Run ccid_raw.py on the uConsole; hold B4 (console `long 4`) when it asks. -> (rc, output lines)."""
+    p = subprocess.Popen(SSH + ["%s %s" % (CCID_RAW, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = []
+    end = time.time() + timeout
+    for ln in p.stdout:
+        ln = ln.rstrip("\n")
+        lines.append(ln)
+        if "hold B4 on the device" in ln:
+            time.sleep(2.5)                               # the screen is up
+            uart.cmd("long 4", 1.6)
+        if time.time() > end:
+            p.kill()
+            break
+    p.wait()
+    return p.returncode, lines
+
+
+def _ccid_gen(uart, slot, curve):
+    """New key in a slot made on the device (`ccid gen`, B4); True when `ccid status` shows it."""
+    uart.cmd("ccid gen %s %s" % (slot, curve), 1.2)
+    time.sleep(1.5)
+    uart.cmd("long 4", 1.6)
+    want = "key %s %s" % (slot.upper(), "P-384" if curve == "p384" else "P-256")
+    st = ""
+    for _ in range(30):                                   # a full e-paper refresh holds the console ~20 s
+        time.sleep(2.0)
+        st = uart.cmd("ccid status", 2.0)
+        if want in st and "pending no" in st:
+            return True, ""
+    return False, next((x for x in st.splitlines() if x.startswith("ccid:")), "no answer")
+
+
+def check_piv(uart):
+    """Smart card (build option CCID): the PKA self-test for P-256 and P-384; new keys in slots 9C (P-384) and 9D
+    (P-256, then P-384) made on the device with B4; a 9C signature (SHA-384, PIN right before it) and 9D key
+    agreements over the real USB CCID interface, each with B4, checked against the slot certificates with the
+    computer's own crypto; with the default PIV PIN, the PIN blocked by three wrong tries and unblocked with the
+    default PUK (RESET RETRY COUNTER, B4). Slot 9A is not touched. Skipped without CCID."""
+    bad = []
+    st = uart.cmd("ccid status", 2.0)
+    if "ccid:" not in st:
+        print("piv: not in this build (CCID=OFF) - skipped")
+        return 0
+    if not _unlock_console(uart):
+        print("piv: device locked and the console PIN is not usable - FAIL")
+        return 1
+    iface = _ccid_iface()
+    if iface is None:
+        print("piv: no CCID interface on USB - FAIL")
+        return 1
+    for _ in range(40):                                   # pcscd holds the reader while a PC/SC client runs
+        if ssh("systemctl is-active pcscd 2>/dev/null || true").strip() != "active":
+            break
+        time.sleep(3.0)
+    out = uart.cmd("ccid selftest", 20.0)
+    print("selftest       %s" % " | ".join(x.strip() for x in out.splitlines() if "ccid selftest" in x))
+    if "ECDSA P-256" not in out or "ECDSA P-384" not in out or "ccid selftest: PASS" not in out:
+        bad.append("selftest: %s" % out.strip()[-200:])
+    for slot, curve in (("9c", "p384"), ("9d", "p256")):
+        ok, line = _ccid_gen(uart, slot, curve)
+        print("gen %s %s    %s" % (slot, curve, "ok" if ok else line))
+        if not ok:
+            bad.append("gen %s %s: %s" % (slot, curve, line))
+    rc, lines = _ccid_run(uart, "sign --slot 9c --interface %d" % iface)
+    print("sign 9C        %s" % " | ".join(x for x in lines if x.startswith(("key:", "GENERAL AUTHENTICATE ", "signature"))))
+    if rc != 0 or not any("P-384" in x for x in lines) or not any("VERIFIED" in x for x in lines):
+        bad.append("9C signature: %s" % lines[-3:])
+    for curve in ("p256", "p384"):
+        if curve == "p384":
+            ok, line = _ccid_gen(uart, "9d", "p384")
+            if not ok:
+                bad.append("gen 9d p384: %s" % line)
+        rc, lines = _ccid_run(uart, "ecdh --slot 9d --interface %d" % iface)
+        print("ecdh 9D %s   %s" % (curve, " | ".join(x for x in lines if x.startswith(("key:", "GENERAL AUTHENTICATE ", "shared")))))
+        if rc != 0 or not any("MATCHES" in x for x in lines):
+            bad.append("9D key agreement %s: %s" % (curve, lines[-3:]))
+    rc, lines = _ccid_run(uart, "apdu --interface %d 00A4040009A00000030800001000 0020008008313233343536FFFF" % iface)
+    if not (lines and lines[-1].endswith("9000")):          # VERIFY with the published default PIN 123456
+        print("unblock        skipped: the PIV PIN is not the default (left as it is)")
+    else:
+        rc, lines = _ccid_run(uart, "unblock --interface %d" % iface)
+        print("unblock        %s" % " | ".join(x for x in lines if x.startswith(("three", "RESET RETRY COUNTER ", "VERIFY with", "PIN UNBLOCKED"))))
+        if rc != 0 or not any("PIN UNBLOCKED" in x for x in lines):
+            bad.append("PUK unblock: %s" % lines[-3:])
+    st = uart.cmd("ccid status", 2.0)
+    print("status         %s" % next((x for x in st.splitlines() if x.startswith("ccid:")), "no answer"))
+    if "PIN tries 3" not in st or "PUK tries 3" not in st:
+        bad.append("tries after the run: %s" % st.strip()[:160])
+    for x in bad:
+        print("FAIL", x)
+    print("smart card (9C / 9D, P-384, PUK):", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+CHECKS = {"piv": check_piv, "merge": check_merge, "vix": check_vix, "vixscene": check_vixscene, "power": check_power, "focus": check_focus, "vixmood": check_vixmood, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

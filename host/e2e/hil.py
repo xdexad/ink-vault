@@ -9,7 +9,7 @@ Steps (each one PASS / FAIL / SKIP with its time and last lines):
   flash     dev build with GAMES=ON FIDO=ON (skipped with --no-flash), wait for the boot screen, set the clock
   e2e       host/e2e/run.py --backend board (the fill cases on the real device)
   hw:<name> host/e2e/hw_checks.py <name> for usb, msc, lockcycle, usbloss, put, import, pwcheck, games,
-            order, pin, notes, pwage, fp, settings, merge (restore with merge: adds only what is missing), gate, secure (secure forgets and re-pairs the computers),
+            order, pin, notes, pwage, fp, settings, merge (restore with merge: adds only what is missing), piv (smart card: slots 9C / 9D, P-384, PUK; CCID builds), gate, secure (secure forgets and re-pairs the computers),
             page (the status page from the computer; pairs over the encrypted link and forgets it again),
             vdrive, files (the file manager), drivewrite (files copied onto the drive from the computer),
             vix (Vix by the time of day and the season), vixmood (her mood, the poke, the page), vixscene (unknown computer, scared, fox-fire),
@@ -34,7 +34,7 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings", "merge",
+CHECKS = ["usb", "msc", "lockcycle", "usbloss", "put", "import", "pwcheck", "games", "order", "pin", "notes", "pwage", "fp", "proof", "fido", "settings", "merge", "piv",
           "gate", "secure", "page", "kconfirm", "isolation", "band", "listbuild", "vdrive", "files", "drivewrite", "vix", "vixmood", "vixscene", "power", "focus",
           "bootupd", "migrate", "clean",
           "signed", "update"]

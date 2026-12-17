@@ -181,6 +181,22 @@ also built with GCC 12.2 on ARM64 Linux), ST's OpenOCD fork with the `stm32c5x` 
   On a final device with RDP the source should be re-tested before relying on it.
 - Reported to ST: no
 
+## IV-ERR-015 — HAL2 PKA: `HAL_PKA_GetResultMontgomery` returns the parameter shortened and left-aligned
+- Component / version: HAL2 PKA 2.0.1, `stm32c5xx_hal_pka.c` (`HAL_PKA_GetResultMontgomery`,
+  `PKA_GetResultSize`); STM32C5A3ZGT6 rev Z
+- Status: confirmed (P-384 point check); cause found by reading the HAL source. Not in ES0677 (silicon only).
+- Found: 2026-12-17, smart-card P-384 keys: `HAL_PKA_ECC_SetConfigPointCheck` with the Montgomery parameter
+  read through `HAL_PKA_GetResultMontgomery` refused every point, the curve generator included, so P-384
+  key agreement failed; ECDSA P-384 (no Montgomery parameter needed) worked. P-256 is not affected.
+- Description: the result length is found by scanning up to 520 bytes of PKA RAM for the last non-zero byte,
+  and only that many bytes are copied, starting at the start of the caller's buffer. A parameter with leading
+  zero bytes therefore comes out shifted, and a caller that passes it on at the modulus size gets the wrong
+  value. A buffer shorter than 520 bytes may also be overrun if the PKA RAM after the result is not clear.
+- Workaround in InkVault: `app/crypto/ecc_p384.c` mass-erases the PKA RAM, runs the Montgomery operation and
+  reads exactly the modulus size (48 bytes) from `PKA->RAM[PKA_MONTGOMERY_PARAM_OUT_PARAMETER * 4]`
+  (little-endian words) itself; `ccid selftest` checks G on the curve, a changed G off it and an ECDH pair.
+- Reported to ST: no
+
 ## Not ST (kept here for reference)
 
 - WeAct 2.9" B/W/R e-paper: the vendor's black/white partial-refresh LUT erases red pixels on the B/W/R

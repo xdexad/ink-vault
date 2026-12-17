@@ -44,8 +44,11 @@ uint32_t piv_scan_put_data(void *arg)
   const uint8_t *tv, *obj, *cert, *comp, *in = NULL;
   uint16_t tl, ol, cl, compl_, inl = 0, t = 0;
   if (!der_find(d, lc, 0x5Cu, &tv, &tl) || !der_find(d, lc, 0x53u, &obj, &ol)) return SW_WRONG_DATA;
-  static const uint8_t cert9a[] = { 0x5F, 0xC1, 0x05 };
-  if (tl != 3u || memcmp(tv, cert9a, 3) != 0) return SW_FUNC_NOT_SUPP;
+  if (tl != 3u || tv[0] != 0x5Fu || tv[1] != 0xC1u) return SW_FUNC_NOT_SUPP;
+  if (tv[2] == 0x05u) sc->which = 0;                     /* 9A */
+  else if (tv[2] == 0x0Au) sc->which = 1;                /* 9C */
+  else if (tv[2] == 0x0Bu) sc->which = 2;                /* 9D */
+  else return SW_FUNC_NOT_SUPP;
   if (!der_find(obj, ol, 0x70u, &cert, &cl) || cl == 0u || cl > PIV_CERT_MAX) return SW_WRONG_DATA;
   if (der_get(cert, cl, &t, &in, &inl) != cl || t != 0x30u) return SW_WRONG_DATA;   /* one DER SEQUENCE */
   if (der_find(obj, ol, 0x71u, &comp, &compl_) && compl_ == 1u && comp[0] != 0u) return SW_WRONG_DATA;  /* gzip */
@@ -65,7 +68,8 @@ uint32_t piv_scan_auth(void *arg)
   uint16_t dl = 0;
   /* der_get() returns 0 for no data, so lc == 0 must be refused first */
   if (lc == 0u || der_get(d, lc, &t, &dyn, &dl) != lc || t != 0x7Cu) return SW_WRONG_DATA;
-  const uint8_t *chal = NULL;
+  const uint8_t *chal = NULL, *peer = NULL;
+  uint16_t cl = 0;
   int have82 = 0;
   uint16_t off = 0;
   while (off < dl) {
@@ -74,12 +78,14 @@ uint32_t piv_scan_auth(void *arg)
     uint16_t sz = der_get(dyn + off, (uint16_t)(dl - off), &t, &v, &vl);
     if (sz == 0u) return SW_WRONG_DATA;
     if (t == 0x82u && vl == 0u && !have82) have82 = 1;
-    else if (t == 0x81u && vl == 32u && chal == NULL) chal = v;
+    else if (t == 0x81u && (vl == 32u || vl == 48u) && chal == NULL && peer == NULL) { chal = v; cl = vl; }
+    else if (t == 0x85u && (vl == 65u || vl == 97u) && v[0] == 0x04u && chal == NULL && peer == NULL) { peer = v; cl = vl; }
     else return SW_WRONG_DATA;
     off = (uint16_t)(off + sz);
   }
-  if (!have82 || chal == NULL) return SW_WRONG_DATA;
-  sc->off = (uint16_t)(chal - d);
-  sc->vlen = 32u;
+  if (!have82 || (chal == NULL && peer == NULL)) return SW_WRONG_DATA;
+  sc->off = (uint16_t)((chal ? chal : peer) - d);
+  sc->vlen = cl;
+  sc->which = chal ? 1u : 2u;
   return 0;
 }

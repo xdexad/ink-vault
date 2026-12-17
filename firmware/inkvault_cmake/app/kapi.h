@@ -234,16 +234,18 @@ KAPI(150, kband_copy,               2, K_WL(0, 1, 0))  /* the kernel's band for 
 /* smart card (PIV applet and its key store) */
 KAPI(160, piv_apdu,                 4, K_RL(0, 1, 0), K_W(2, PIV_RSP_MAX), K_W(3, 2))
 KAPI(161, piv_cancel,               0)
-KAPI(162, piv_generate_now,         0)
-KAPI(163, piv_has_key,              0)
+KAPI(162, piv_generate_now,         2)
+KAPI(163, piv_key_slots,            0)
 KAPI(164, piv_pending,              0)
 KAPI(165, piv_pin_reset,            0)
 KAPI(166, piv_pin_tries,            0)
-KAPI(167, piv_public_key,           1, K_W(0, ECC_P256_PUB))
+KAPI(167, piv_public_key,           2, K_W(1, 97))   /* up to a P-384 point */
 KAPI(168, piv_reset,                0)
 KAPI(169, piv_resume,               3, K_W(1, PIV_RSP_MAX), K_W(2, 2))
 KAPI(170, piv_port_present,         0)
 KAPI(171, piv_port_selftest,        0)
+KAPI(213, piv_confirm_arg,          0)
+KAPI(214, piv_puk_tries,            0)
 #endif
 
 #if INKVAULT_FIDO

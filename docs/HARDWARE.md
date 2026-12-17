@@ -139,7 +139,7 @@ Inside the MCU (peripheral → firmware module in `firmware/inkvault_cmake/app/`
  │  SAES + DHUK ───────── crypto/: PIN key bound to this chip                             │
  │  AES ───────────────── crypto/: AES-256-GCM vault records and link frames              │
  │  HASH ──────────────── crypto/, otp/, backup/: SHA-256, HMAC, TOTP, PBKDF2             │
- │  PKA ───────────────── crypto/ecc_p256.c: ECDH / ECDSA P-256 (pairing, smart card)     │
+ │  PKA ───────────────── crypto/ecc_p256.c, ecc_p384.c: ECDH, ECDSA (pairing, smart card)│
  │  RNG ───────────────── keys, nonces, PIN grid, generator (gen/), backup words          │
  │  Flash bank 1 ──────── firmware, 0x0800 0000                                           │
  │  Flash bank 2 ──────── vault log: storage/nvm.c, vault/vlog.c; 64 × 8 KB, 0x0808 0000  │

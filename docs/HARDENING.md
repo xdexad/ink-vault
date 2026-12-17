@@ -296,7 +296,7 @@ refuse an application call without that grant:
 | `vlog_delete` | deleting an entry (that entry) |
 | `entry_write`, `entry_update` | changing an existing entry (that entry); new entries, pinning and staging a new password are free |
 | `backup_restore_record` | the records of a restore after RESTORE ALL? |
-| `piv_resume`, `piv_generate_now`, `piv_pin_reset` | smart-card signature, new key, PIN reset |
+| `piv_resume`, `piv_generate_now`, `piv_pin_reset` | smart-card signature or key agreement, new key, certificate, PIN / PUK change, PIN unblock and reset; bound to the operation and the slot |
 | `vault_save_settings2` | storing settings that protect less: a later auto-lock or none, the USB-loss lock off (the values shown) |
 
 `kc test` (development console) runs these calls from the application without a hold and checks that each is

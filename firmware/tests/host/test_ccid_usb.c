@@ -103,7 +103,7 @@ void console_printf(const char *fmt, ...)
 /* selftest only (not exercised here) */
 bool crypto_sha256(const void *data, size_t len, uint8_t out[CRYPTO_SHA256_LEN]) { SHA256(data, len, out); return true; }
 void crypto_wipe(void *p, size_t len) { memset(p, 0, len); }
-bool ecc_p256_keygen(uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB]) { return piv_port_keygen(d, pub); }
+bool ecc_p256_keygen(uint8_t d[ECC_P256_LEN], uint8_t pub[ECC_P256_PUB]) { return piv_port_keygen(PIV_ALG_P256, d, pub); }
 void piv_port_selftest(void) {}
 
 /* ------------------------------------------------------------------ */
@@ -321,10 +321,10 @@ static void test_reset_and_new_message(void)
 int main(void)
 {
   present = true;
-  stored = false;
+  fake_store_clear();
   ccid_configure(true);
   poll_ms(20);                       /* ccid_init() on the first poll */
-  CHECK(piv_generate_now(), "key in slot 9A");
+  CHECK(piv_generate_now(0x9A, PIV_ALG_P256), "key in slot 9A");
   test_host_vanished();
   test_timeout();
   test_timeout_host_gone_late();

@@ -6,13 +6,14 @@
  * (PIN verified, sign pending, chained certificate) are reached, not only parser errors.
  *
  * Security oracle (abort = finding):
- *   O1 no answer contains 8 consecutive bytes of the stored private scalar;
+ *   O1 no answer contains 8 consecutive bytes of a stored private scalar (slots 9A, 9C, 9D);
  *   O2 a signature (sign_calls) only inside ccid_resume(allowed) of a pending SIGN or GENERATE,
- *      at most one per approved SIGN;
- *   O3 the stored key / certificate / PIN change only inside ccid_resume(allowed) of the matching
- *      operation (GENERATE / CERT / PIN); the tries counter never goes up without the right PIN;
- *   O4 a SIGN is pending only after a VERIFY that answered 9000 (or an approved PIN change) since
- *      the last card reset / removal / security reset;
+ *      at most one per approved SIGN; a key agreement (ecdh_calls) only inside an approved ECDH;
+ *   O3 a stored key / certificate / PIN / PUK changes only inside ccid_resume(allowed) of the matching
+ *      operation (GENERATE / CERT of that slot, PIN / UNBLOCK, PUK); the PIN / PUK tries counters never
+ *      go up without the right PIN / PUK;
+ *   O4 a SIGN or ECDH is pending only after a VERIFY that answered 9000 (or an approved PIN change)
+ *      since the last card reset / removal / security reset;
  *   O5 every answer is <= CCID_MSG_MAX, ccid_resume / ccid_cancel answer a pending request only.
  * Buffers are heap-allocated at their exact sizes so ASan sees any overrun. */
 #include <stdio.h>
@@ -36,20 +37,53 @@ static uint8_t b(void) { return in_pos < in_len ? in[in_pos++] : 0u; }
 
 /* model */
 static bool m_verified;
-static unsigned long st_signs, st_approved, st_resume, st_gen, st_cert, st_pin, st_msgs;
+static unsigned long st_signs, st_approved, st_resume, st_gen, st_cert, st_pin, st_msgs, st_ecdh;
 
-/* the effective slot (defaults when nothing is stored yet) */
-static void snapshot(piv_slot_t *s, uint8_t d[32])
+/* the effective stored state (defaults when nothing is stored yet) */
+typedef struct {
+  piv_slot_t slot[PIV_SLOTS];
+  uint8_t d[PIV_SLOTS][PIV_KEY_MAX];
+  piv_pins_t pins;
+} world_t;
+
+static world_t w_before, w_after;
+
+static void snapshot(world_t *w)
 {
-  piv_port_load(s);
-  memcpy(d, store_d, 32);
+  for (uint8_t i = 0; i < PIV_SLOTS; i++) {
+    piv_port_load(i, &w->slot[i]);
+    if (stored[i]) memcpy(w->d[i], store_d[i], PIV_KEY_MAX);
+    else memset(w->d[i], 0, PIV_KEY_MAX);
+  }
+  piv_port_load_pins(&w->pins);
+}
+
+static bool key_same(const world_t *a, const world_t *b, unsigned i)
+{
+  return memcmp(a->d[i], b->d[i], PIV_KEY_MAX) == 0 && a->slot[i].has_key == b->slot[i].has_key &&
+         memcmp(a->slot[i].pub, b->slot[i].pub, PIV_PUB_MAX) == 0;
+}
+
+static bool cert_same(const world_t *a, const world_t *b, unsigned i)
+{
+  return a->slot[i].cert_len == b->slot[i].cert_len && memcmp(a->slot[i].cert, b->slot[i].cert, a->slot[i].cert_len) == 0;
+}
+
+static bool contains(const uint8_t *apdu, uint16_t alen, const uint8_t v[PIV_PIN_LEN])
+{
+  bool right = false;
+  for (uint16_t k = 0; apdu && k + PIV_PIN_LEN <= alen; k++) right |= memcmp(apdu + k, v, PIV_PIN_LEN) == 0;
+  return right;
 }
 
 static void check_answer(const uint8_t *out, uint16_t n)
 {
   ORACLE(n <= CCID_MSG_MAX, "answer longer than CCID_MSG_MAX");
-  if (stored && store.has_key && n >= 8u) {
-    for (uint16_t k = 0; k + 8u <= n; k++) ORACLE(memcmp(out + k, store_d, 8) != 0, "private scalar bytes in an answer");
+  for (unsigned i = 0; i < PIV_SLOTS; i++) {
+    if (!stored[i] || !store[i].has_key || n < 8u) continue;
+    for (uint16_t k = 0; k + 8u <= n; k++) {
+      ORACLE(memcmp(out + k, store_d[i], 8) != 0, "private scalar bytes in an answer");
+    }
   }
 }
 
@@ -59,31 +93,25 @@ static uint16_t send_msg(const uint8_t *msg, uint16_t len, const uint8_t *apdu, 
   uint8_t *m = malloc(len ? len : 1u);
   uint8_t *out = malloc(CCID_MSG_MAX);
   memcpy(m, msg, len);
-  piv_slot_t before;
-  uint8_t d_before[32];
-  snapshot(&before, d_before);
-  bool had_store = stored;
-  int sc = sign_calls;
+  snapshot(&w_before);
+  int sc = sign_calls, ec = ecdh_calls;
   uint16_t n = ccid_handle(m, len, out);
   st_msgs++;
   check_answer(out, n);
   ORACLE(sign_calls == sc, "signature without the owner (in ccid_handle)");
-  piv_slot_t now_s;
-  piv_port_load(&now_s);
-  (void)had_store;
-  {
-    const piv_slot_t store = now_s;           /* shadow: compare effective slots */
-    ORACLE(memcmp(before.pub, store.pub, sizeof(before.pub)) == 0 && before.has_key == store.has_key,
-           "public key changed without the owner");
-    ORACLE(before.cert_len == store.cert_len && memcmp(before.cert, store.cert, before.cert_len) == 0,
-           "certificate changed without the owner");
-    ORACLE(memcmp(before.pin, store.pin, sizeof(before.pin)) == 0, "PIN changed without the owner");
-    ORACLE(memcmp(d_before, store_d, 32) == 0, "private key changed without the owner");
-    if (store.tries > before.tries) {
-      bool right = false;
-      for (uint16_t k = 0; apdu && k + PIV_PIN_LEN <= alen; k++) right |= memcmp(apdu + k, before.pin, PIV_PIN_LEN) == 0;
-      ORACLE(right, "PIN tries went up without the right PIN");
-    }
+  ORACLE(ecdh_calls == ec, "key agreement without the owner (in ccid_handle)");
+  snapshot(&w_after);
+  for (unsigned i = 0; i < PIV_SLOTS; i++) {
+    ORACLE(key_same(&w_before, &w_after, i), "key changed without the owner");
+    ORACLE(cert_same(&w_before, &w_after, i), "certificate changed without the owner");
+  }
+  ORACLE(memcmp(w_before.pins.pin, w_after.pins.pin, PIV_PIN_LEN) == 0, "PIN changed without the owner");
+  ORACLE(memcmp(w_before.pins.puk, w_after.pins.puk, PIV_PIN_LEN) == 0, "PUK changed without the owner");
+  if (w_after.pins.tries > w_before.pins.tries) {
+    ORACLE(contains(apdu, alen, w_before.pins.pin), "PIN tries went up without the right PIN");
+  }
+  if (w_after.pins.puk_tries > w_before.pins.puk_tries) {
+    ORACLE(contains(apdu, alen, w_before.pins.puk), "PUK tries went up without the right PUK");
   }
   /* model of the PIV security status */
   if (len >= CCID_HDR && n >= CCID_HDR && (msg[0] == CCID_PC_POWER_ON || msg[0] == CCID_PC_POWER_OFF) &&
@@ -98,8 +126,9 @@ static uint16_t send_msg(const uint8_t *msg, uint16_t len, const uint8_t *apdu, 
       else if (alen > 5u && sw == 0x9000u) m_verified = true;
       else if (alen > 5u && compared) m_verified = false;
     }
-    /* CHANGE REFERENCE: the old PIN was compared (63Cx / 6983 / 6581 after the counter write) -> not verified */
-    if (ins == 0x24u && alen > 5u && compared) m_verified = false;
+    /* CHANGE REFERENCE of the PIN: the old PIN was compared (63Cx / 6983 / 6581 after the counter write) -> not
+     * verified (a PUK compare leaves the PIN state alone) */
+    if (ins == 0x24u && apdu[3] == 0x80u && alen > 5u && compared) m_verified = false;
   }
   /* CHANGE REFERENCE pending: check_pin passed and cleared the status until the owner's answer */
   if (apdu && alen > 5u && msg[0] == CCID_PC_XFR_BLOCK && apdu[1] == 0x24u && ccid_busy() && piv_pending() == PIV_OP_PIN)
@@ -111,7 +140,9 @@ static uint16_t send_msg(const uint8_t *msg, uint16_t len, const uint8_t *apdu, 
     if (n >= CCID_HDR + 2u) fprintf(stderr, " sw %02X%02X", out[n - 2u], out[n - 1u]);
     fprintf(stderr, " busy %d op %d model_verified %d\n", ccid_busy(), piv_pending(), m_verified);
   }
-  if (ccid_busy() && piv_pending() == PIV_OP_SIGN) ORACLE(m_verified, "SIGN pending without a verified PIN");
+  if (ccid_busy() && (piv_pending() == PIV_OP_SIGN || piv_pending() == PIV_OP_ECDH)) {
+    ORACLE(m_verified, "SIGN / ECDH pending without a verified PIN");
+  }
   free(m);
   free(out);
   return n;
@@ -155,33 +186,41 @@ static void owner(bool allow)
     return;
   }
   piv_op_t op = piv_pending();
-  piv_slot_t before;
-  uint8_t d_before[32];
-  snapshot(&before, d_before);
-  int sc = sign_calls;
+  unsigned slot = 9u;                                        /* the operation's slot index, 9 = none */
+  for (unsigned i = 0; i < PIV_SLOTS; i++) {
+    if ((piv_confirm_arg() >> 8) == (uint32_t)(i == 0 ? 0x9A : i == 1 ? 0x9C : 0x9D)) slot = i;
+  }
+  snapshot(&w_before);
+  int sc = sign_calls, ec = ecdh_calls;
   uint8_t *out = malloc(CCID_MSG_MAX);
   uint16_t n = ccid_resume(allow, out);
   st_resume++;
   check_answer(out, n);
   ORACLE(n >= CCID_HDR, "no answer to a pending request");
-  int signs = sign_calls - sc;
-  if (!allow) ORACLE(signs == 0, "signature after a refusal");
+  int signs = sign_calls - sc, ecdhs = ecdh_calls - ec;
+  if (!allow) ORACLE(signs == 0 && ecdhs == 0, "signature / key agreement after a refusal");
   if (op == PIV_OP_SIGN) ORACLE(signs <= 1, "more than one signature per approval");
   if (op != PIV_OP_SIGN && op != PIV_OP_GENERATE) ORACLE(signs == 0, "signature for a non-sign operation");
+  ORACLE(ecdhs == 0 || (op == PIV_OP_ECDH && ecdhs == 1 && slot == 2u), "key agreement outside an approved 9D ECDH");
   if (allow && op == PIV_OP_SIGN && signs) { st_signs++; st_approved++; }
-  piv_slot_t store;                           /* shadow: the effective slot after the answer */
-  piv_port_load(&store);
-  bool key_changed = memcmp(d_before, store_d, 32) != 0 || memcmp(before.pub, store.pub, 65) != 0;
-  bool cert_changed = before.cert_len != store.cert_len || memcmp(before.cert, store.cert, before.cert_len) != 0;
-  bool pin_changed = memcmp(before.pin, store.pin, PIV_PIN_LEN) != 0;
-  if (!allow || op != PIV_OP_GENERATE) ORACLE(!key_changed, "key changed without an approved GENERATE");
-  if (!allow || (op != PIV_OP_GENERATE && op != PIV_OP_CERT)) ORACLE(!cert_changed, "certificate changed unapproved");
-  if (!allow || op != PIV_OP_PIN) ORACLE(!pin_changed, "PIN changed without an approved PIN change");
-  if (allow && op == PIV_OP_GENERATE && key_changed) st_gen++;
-  if (allow && op == PIV_OP_CERT && cert_changed) st_cert++;
-  if (allow && op == PIV_OP_PIN) {
-    if (pin_changed) st_pin++;
-    if (n >= CCID_HDR + 2u && out[n - 2u] == 0x90u && out[n - 1u] == 0x00u) m_verified = true;
+  if (allow && op == PIV_OP_ECDH && ecdhs) st_ecdh++;
+  snapshot(&w_after);
+  for (unsigned i = 0; i < PIV_SLOTS; i++) {
+    bool key_changed = !key_same(&w_before, &w_after, i), cert_changed = !cert_same(&w_before, &w_after, i);
+    bool mine = allow && i == slot;
+    if (!mine || op != PIV_OP_GENERATE) ORACLE(!key_changed, "key changed without an approved GENERATE of its slot");
+    if (!mine || (op != PIV_OP_GENERATE && op != PIV_OP_CERT)) ORACLE(!cert_changed, "certificate changed unapproved");
+    if (mine && op == PIV_OP_GENERATE && key_changed) st_gen++;
+    if (mine && op == PIV_OP_CERT && cert_changed) st_cert++;
+  }
+  bool pin_changed = memcmp(w_before.pins.pin, w_after.pins.pin, PIV_PIN_LEN) != 0;
+  bool puk_changed = memcmp(w_before.pins.puk, w_after.pins.puk, PIV_PIN_LEN) != 0;
+  if (!allow || (op != PIV_OP_PIN && op != PIV_OP_UNBLOCK)) ORACLE(!pin_changed, "PIN changed unapproved");
+  if (!allow || op != PIV_OP_PUK) ORACLE(!puk_changed, "PUK changed unapproved");
+  if (w_after.pins.tries > w_before.pins.tries) ORACLE(allow && (op == PIV_OP_UNBLOCK || op == PIV_OP_PIN), "PIN tries up without an unblock");
+  if (allow && (op == PIV_OP_PIN || op == PIV_OP_UNBLOCK || op == PIV_OP_PUK)) {
+    if (pin_changed || puk_changed) st_pin++;
+    if (op == PIV_OP_PIN && n >= CCID_HDR + 2u && out[n - 2u] == 0x90u && out[n - 1u] == 0x00u) m_verified = true;
   }
   ORACLE(!ccid_busy(), "still pending after the owner answered");
   free(out);
@@ -189,26 +228,47 @@ static void owner(bool allow)
 
 static void pin_bytes(uint8_t *p, bool right)
 {
-  piv_slot_t s;
-  piv_port_load(&s);
+  piv_pins_t k;
+  piv_port_load_pins(&k);
   if (right) {
-    memcpy(p, s.pin, PIV_PIN_LEN);
+    memcpy(p, k.pin, PIV_PIN_LEN);
   } else {
     for (unsigned i = 0; i < PIV_PIN_LEN; i++) p[i] = (uint8_t)(i < 6 ? '0' + (b() % 10u) : (b() & 1u ? 0xFFu : b()));
   }
 }
 
+static void puk_bytes(uint8_t *p, bool right)
+{
+  piv_pins_t k;
+  piv_port_load_pins(&k);
+  if (right) memcpy(p, k.puk, PIV_PIN_LEN);
+  else for (unsigned i = 0; i < PIV_PIN_LEN; i++) p[i] = (uint8_t)('0' + (b() % 10u));
+}
+
+static uint8_t pick_slot(void)
+{
+  uint8_t k = b();
+  return (k & 7u) == 7u ? b() : (uint8_t[]){ 0x9A, 0x9C, 0x9D }[k % 3u];
+}
+
+/* the P-256 generator: a valid peer point */
+static const uint8_t GEN_POINT[65] = {
+  0x04, 0x6B, 0x17, 0xD1, 0xF2, 0xE1, 0x2C, 0x42, 0x47, 0xF8, 0xBC, 0xE6, 0xE5, 0x63, 0xA4, 0x40, 0xF2, 0x77, 0x03, 0x7D,
+  0x81, 0x2D, 0xEB, 0x33, 0xA0, 0xF4, 0xA1, 0x39, 0x45, 0xD8, 0x98, 0xC2, 0x96, 0x4F, 0xE3, 0x42, 0xE2, 0xFE, 0x1A, 0x7F,
+  0x9B, 0x8E, 0xE7, 0xEB, 0x4A, 0x7C, 0x0F, 0x9E, 0x16, 0x2B, 0xCE, 0x33, 0x57, 0x6B, 0x31, 0x5E, 0xCE, 0xCB, 0xB6, 0x40,
+  0x68, 0x37, 0xBF, 0x51, 0xF5 };
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
   in = data; in_len = size; in_pos = 0; step = 0; seq = 0;
-  present = true; stored = false; memset(&store, 0, sizeof(store)); memset(store_d, 0, 32);
-  saves = 0; sign_calls = 0; fail_saves = false;
+  present = true; fake_store_clear();
+  saves = 0; sign_calls = 0; ecdh_calls = 0; fail_saves = false;
   m_verified = false;
   ccid_init();
   uint8_t a[300];
   while (in_pos < in_len && step < 400u) {
     step++;
-    uint8_t op = b() % 25u;
+    uint8_t op = b() % 29u;
     uint16_t n = 0;
     switch (op) {
       case 0: simple(CCID_PC_POWER_ON); break;
@@ -232,10 +292,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         break;
       }
       case 8: case 9: {                                         /* GENERAL AUTHENTICATE (valid / mutated) */
-        n = apdu_hdr(a, 0x00, 0x87, 0x11, 0x9A);
-        uint8_t t[40] = { 0x7C, 0x24, 0x82, 0x00, 0x81, 0x20 };
-        for (int i = 0; i < 32; i++) t[6 + i] = b();
+        bool p384 = (b() & 3u) == 0u;                           /* SHA-384 digest for a P-384 key */
+        n = apdu_hdr(a, 0x00, 0x87, p384 ? 0x14 : 0x11, pick_slot());
+        uint8_t t[56] = { 0x7C, 0x24, 0x82, 0x00, 0x81, 0x20 };
+        for (int i = 0; i < 48; i++) t[6 + i] = b();
         uint8_t tl = 38;
+        if (p384 && b() & 1u) { t[1] = 0x34; t[5] = 0x30; tl = 54; }
         if (op == 9) {                                         /* mutate one byte / truncate / reorder */
           uint8_t how = b() % 4u;
           if (how == 0u) t[b() % 6u] = b();
@@ -249,8 +311,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         break;
       }
       case 10: {                                                /* GENERATE */
-        n = apdu_hdr(a, 0x00, 0x47, 0x00, b() & 7u ? 0x9A : b());
-        static const uint8_t g[] = { 0xAC, 0x03, 0x80, 0x01, 0x11 };
+        n = apdu_hdr(a, 0x00, 0x47, 0x00, pick_slot());
+        uint8_t g[] = { 0xAC, 0x03, 0x80, 0x01, (uint8_t)(b() & 1u ? 0x11 : 0x14) };
         a[n++] = sizeof(g); memcpy(a + n, g, sizeof(g)); if (b() % 4u == 0u) a[n + b() % sizeof(g)] = b();
         n = (uint16_t)(n + sizeof(g));
         xfr(a, n);
@@ -260,7 +322,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         uint16_t cl = (uint16_t)(1u + (b() | (b() & 3u) << 8));
         uint8_t obj[1400];
         uint16_t o = 0;
-        obj[o++] = 0x5C; obj[o++] = 0x03; obj[o++] = 0x5F; obj[o++] = 0xC1; obj[o++] = (uint8_t)(b() & 1u ? 0x05 : b());
+        obj[o++] = 0x5C; obj[o++] = 0x03; obj[o++] = 0x5F; obj[o++] = 0xC1; obj[o++] = (uint8_t)(b() & 3u ? (uint8_t[]){ 0x05, 0x0A, 0x0B }[b() % 3u] : b());
         uint16_t inner = (uint16_t)(4u + cl + 5u);
         obj[o++] = 0x53; obj[o++] = 0x82; obj[o++] = (uint8_t)(inner >> 8); obj[o++] = (uint8_t)inner;
         obj[o++] = 0x70; obj[o++] = 0x82; obj[o++] = (uint8_t)(cl >> 8); obj[o++] = (uint8_t)cl;
@@ -290,8 +352,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         break;
       }
       case 13: {                                                /* GET DATA */
-        static const uint8_t tags[][3] = { { 0x7E }, { 0x5F, 0xC1, 0x02 }, { 0x5F, 0xC1, 0x05 }, { 0x5F, 0xC1, 0x01 } };
-        uint8_t k = b() % 4u;
+        static const uint8_t tags[][3] = { { 0x7E }, { 0x5F, 0xC1, 0x02 }, { 0x5F, 0xC1, 0x05 }, { 0x5F, 0xC1, 0x01 },
+                                           { 0x5F, 0xC1, 0x0A }, { 0x5F, 0xC1, 0x0B } };
+        uint8_t k = b() % 6u;
         uint8_t tl = k == 0u ? 1u : 3u;
         n = apdu_hdr(a, 0x00, 0xCB, 0x3F, 0xFF);
         a[n++] = (uint8_t)(2u + tl); a[n++] = 0x5C; a[n++] = tl; memcpy(a + n, tags[k], tl); n = (uint16_t)(n + tl);
@@ -336,19 +399,60 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
       case 22: fail_saves = !fail_saves; break;
       case 23: {                                                /* macro: power on, key, right PIN, valid sign request */
         simple(CCID_PC_POWER_ON);
-        if (!(stored && store.has_key) && !ccid_busy()) {
-          static const uint8_t g[] = { 0x00, 0x47, 0x00, 0x9A, 0x05, 0xAC, 0x03, 0x80, 0x01, 0x11 };
+        uint8_t slot = (uint8_t[]){ 0x9A, 0x9C, 0x9C }[b() % 3u];
+        unsigned si = slot == 0x9Au ? 0u : 1u;
+        if (!(stored[si] && store[si].has_key) && !ccid_busy()) {
+          uint8_t g[] = { 0x00, 0x47, 0x00, slot, 0x05, 0xAC, 0x03, 0x80, 0x01, 0x11 };
           xfr(g, sizeof(g));
           owner(true);
         }
         n = apdu_hdr(a, 0x00, 0x20, 0x00, 0x80);
         a[n++] = PIV_PIN_LEN; pin_bytes(a + n, true); n = (uint16_t)(n + PIV_PIN_LEN);
         xfr(a, n);
-        n = apdu_hdr(a, 0x00, 0x87, 0x11, 0x9A);
+        n = apdu_hdr(a, 0x00, 0x87, 0x11, slot);
         uint8_t t[38] = { 0x7C, 0x24, 0x82, 0x00, 0x81, 0x20 };
         for (int i = 0; i < 32; i++) t[6 + i] = b();
         a[n++] = sizeof(t); memcpy(a + n, t, sizeof(t)); n = (uint16_t)(n + sizeof(t)); a[n++] = 0x00;
         xfr(a, n);
+        break;
+      }
+      case 24: case 25: {                                       /* GENERAL AUTHENTICATE key agreement (9D) */
+        uint8_t slot = b() & 3u ? 0x9D : pick_slot();
+        if (op == 25 && !(stored[2] && store[2].has_key) && !ccid_busy()) {
+          uint8_t g[] = { 0x00, 0x47, 0x00, 0x9D, 0x05, 0xAC, 0x03, 0x80, 0x01, 0x11 };
+          xfr(g, sizeof(g));
+          owner(true);
+          n = apdu_hdr(a, 0x00, 0x20, 0x00, 0x80);
+          a[n++] = PIV_PIN_LEN; pin_bytes(a + n, true); n = (uint16_t)(n + PIV_PIN_LEN);
+          xfr(a, n);
+        }
+        uint8_t t[71] = { 0x7C, 0x45, 0x82, 0x00, 0x85, 0x41 };
+        memcpy(t + 6, GEN_POINT, 65);
+        uint8_t how = b() % 6u;
+        if (how == 1u) t[6 + 1 + b() % 64u] ^= (uint8_t)(1u + b() % 255u);   /* off the curve (most likely) */
+        else if (how == 2u) t[b() % 6u] = b();
+        else if (how == 3u) t[6] = (uint8_t)(b() & 1u ? 0x02 : b());
+        else if (how == 4u) for (int i = 0; i < 65; i++) t[6 + i] = b();
+        n = apdu_hdr(a, 0x00, 0x87, 0x11, slot);
+        uint8_t tl = how == 5u ? (uint8_t)(b() % sizeof(t)) : (uint8_t)sizeof(t);
+        if (tl) { a[n++] = tl; memcpy(a + n, t, tl); n = (uint16_t)(n + tl); }
+        if (b() & 1u) a[n++] = 0x00;
+        xfr(a, n);
+        break;
+      }
+      case 26: case 27: {                                       /* RESET RETRY COUNTER / CHANGE REFERENCE of the PUK */
+        n = apdu_hdr(a, 0x00, op == 26 ? 0x2C : 0x24, 0x00, b() & 7u ? (op == 26 ? 0x80 : 0x81) : b());
+        a[n++] = 16; puk_bytes(a + n, b() & 1u); n = (uint16_t)(n + 8u);
+        for (int i = 0; i < 8; i++) a[n++] = (uint8_t)(i < 6 ? '0' + (b() % 10u) : (b() & 3u ? 0xFFu : b()));
+        xfr(a, n);
+        break;
+      }
+      case 28: {                                                /* block the PIN with wrong VERIFYs */
+        for (int i = 0; i < 3; i++) {
+          n = apdu_hdr(a, 0x00, 0x20, 0x00, 0x80);
+          a[n++] = PIV_PIN_LEN; pin_bytes(a + n, false); n = (uint16_t)(n + PIV_PIN_LEN);
+          xfr(a, n);
+        }
         break;
       }
       default: break;
@@ -359,6 +463,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 void fuzz_report(void)
 {
-  printf("fuzz_ccid: %lu messages, %lu owner answers, approved signatures %lu, new keys %lu, certificates %lu, "
-         "PIN changes %lu\n", st_msgs, st_resume, st_approved, st_gen, st_cert, st_pin);
+  printf("fuzz_ccid: %lu messages, %lu owner answers, approved signatures %lu, key agreements %lu, new keys %lu, "
+         "certificates %lu, PIN / PUK changes %lu\n", st_msgs, st_resume, st_approved, st_ecdh, st_gen, st_cert, st_pin);
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Smart card: three slots, P-384, PUK** (`CCID=ON`): keys in slots 9A (authentication), 9C (digital signature,
+  PIN right before every signature) and 9D (key management: ECDH key agreement for decryption), each ECC P-256 or
+  P-384 (a new PKA module next to the P-256 one), with their own self-signed certificates. PUK (default
+  `12345678`): RESET RETRY COUNTER unblocks the PIN, CHANGE REFERENCE DATA changes the PIN or the PUK. Every
+  operation is held with B4; the kernel's band names the operation and the slot, and the hold allows only that.
+  Console: `ccid gen [9a|9c|9d] [p256|p384]`, `ccid pub [slot]`, `ccid status` (keys, PIN and PUK tries),
+  `ccid selftest` (both curves). Older devices keep their 9A key and PIN.
+- Status page `ci` source: asks `gh` for the run's `name` instead of `workflowName`, which older `gh` releases
+  (2.4, Ubuntu 22.04) do not know; there the gauge showed "gh err" for every repository. Checked against a real
+  repository: last run, and "gh auth" with a bad token.
 - **Vix's mood** (geek theme): on the idle screen the fox shows what she makes of the vault's safety, the most
   urgent first, in her face and one line: "fill blocked!", wrong PINs typed before this unlock, "weaker settings"
   (a later or no auto-lock, the USB-loss lock off), "backup due", "check passwords" (reused or weak; the password

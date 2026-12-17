@@ -60,6 +60,8 @@ static struct {
   uint32_t t0, t_ext;
   uint32_t t_tx;             /* when the message now in the IN endpoint was queued */
   uint16_t req_no;           /* signature requests since unlock, shown on the screen */
+  uint8_t gen_slot;          /* SRC_DEVICE_GEN: 0x9A / 0x9C / 0x9D */
+  uint8_t gen_alg;           /* and the curve: 0x11 P-256, 0x14 P-384 */
   uint32_t msgs, signs, refused, cancelled, host_gone;
 } s;
 
@@ -158,49 +160,79 @@ static void print_rsp(const uint8_t *r, uint16_t n)
   console_printf("\n");
 }
 
-static bool ask(piv_op_t op)
+static piv_op_t pending_op(void)
+{
+  if (s.pending == SRC_DEVICE_GEN) return PIV_OP_GENERATE;
+  if (s.pending == SRC_DEVICE_PINRESET) return PIV_OP_PINRESET;
+  return piv_pending();
+}
+
+/* the slot of the pending operation (0x9A / 0x9C / 0x9D, 0 for PIN / PUK operations) */
+static uint8_t pending_slot(void)
+{
+  if (s.pending == SRC_DEVICE_GEN) return s.gen_slot;
+  if (s.pending == SRC_DEVICE_PINRESET) return 0u;
+  return (uint8_t)(piv_confirm_arg() >> 8);
+}
+
+static bool slot_has_key(uint8_t slot)
+{
+  uint8_t bit = slot == 0x9Au ? 1u : slot == 0x9Cu ? 2u : slot == 0x9Du ? 4u : 0u;
+  return (piv_key_slots() & bit) != 0u;
+}
+
+static bool ask(piv_op_t op, uint8_t slot)
 {
   const char *l[5] = { 0 };
-  char head[20];
-  if (op == PIV_OP_SIGN) {
+  char head[20], key[20];
+  snprintf(key, sizeof(key), "%s, key %02X", op == PIV_OP_ECDH ? "to decrypt" : "a signature", (unsigned)slot);
+  if (op == PIV_OP_SIGN || op == PIV_OP_ECDH) {
     /* say only what the device knows; the request number binds the hold */
-    snprintf(head, sizeof(head), "PIV SIGN  #%u", (unsigned)s.req_no);
+    snprintf(head, sizeof(head), "%s  #%u", op == PIV_OP_ECDH ? "PIV KEY" : "PIV SIGN", (unsigned)s.req_no);
     l[0] = "a program on this";
-    l[1] = "computer wants a";       /* 20 characters per line at most (128 px panel) */
-    l[2] = "signature, key 9A";
+    l[1] = "computer wants";        /* 20 characters per line at most (128 px panel) */
+    l[2] = key;
     l[3] = "approve only if you";
-    l[4] = "just started a login";
+    l[4] = op == PIV_OP_ECDH ? "just opened a file" : slot == 0x9Cu ? "are signing now" : "just started a login";
   } else if (op == PIV_OP_GENERATE) {
     snprintf(head, sizeof(head), "REPLACE PIV KEY?");
-    l[0] = "new key in slot 9A";
-    l[1] = piv_has_key() ? "the old key is lost:" : "(no key yet)";
-    l[2] = piv_has_key() ? "its logins stop" : "";
-    l[3] = piv_has_key() ? "working" : "";
+    snprintf(key, sizeof(key), "new key in slot %02X", (unsigned)slot);
+    bool had = slot_has_key(slot);
+    l[0] = key;
+    l[1] = had ? "the old key is lost:" : "(no key yet)";
+    l[2] = had ? "its logins and files" : "";
+    l[3] = had ? "stop working" : "";
   } else if (op == PIV_OP_CERT) {
     snprintf(head, sizeof(head), "NEW CERTIFICATE?");
+    snprintf(key, sizeof(key), "slot %02X key", (unsigned)slot);
     l[0] = "a program sends a";
     l[1] = "certificate for the";
-    l[2] = "slot 9A key";
+    l[2] = key;
   } else if (op == PIV_OP_PIN) {
     snprintf(head, sizeof(head), "CHANGE PIV PIN?");
     l[0] = "a program asks to";
     l[1] = "change the PIV PIN";
     l[2] = "(old PIN was right)";
+  } else if (op == PIV_OP_PUK) {
+    snprintf(head, sizeof(head), "CHANGE PIV PUK?");
+    l[0] = "a program asks to";
+    l[1] = "change the PIV PUK";
+    l[2] = "(old PUK was right)";
+  } else if (op == PIV_OP_UNBLOCK) {
+    snprintf(head, sizeof(head), "UNBLOCK PIV PIN?");
+    l[0] = "a program sends the";
+    l[1] = "right PUK and a new";
+    l[2] = "PIV PIN";
   } else {
     snprintf(head, sizeof(head), "RESET PIV PIN?");
-    l[0] = "PIV PIN back to";
-    l[1] = "123456, 3 tries";
+    l[0] = "PIN back to 123456,";
+    l[1] = "PUK to 12345678,";
+    l[2] = "3 tries each";
   }
   if (!ui_link_ask(head, l)) return false;
-  kconfirm_arm(KC_OP_PIV, 0u);                           /* the kernel lets the operation through after the hold */
+  /* the kernel lets exactly this operation on this slot through after the hold */
+  kconfirm_arm(KC_OP_PIV, PIV_CONFIRM_ARG(op, slot));
   return true;
-}
-
-static piv_op_t pending_op(void)
-{
-  if (s.pending == SRC_DEVICE_GEN) return PIV_OP_GENERATE;
-  if (s.pending == SRC_DEVICE_PINRESET) return PIV_OP_NONE;
-  return piv_pending();
 }
 
 static void close_screen(bool allowed, piv_op_t op, const char *why)
@@ -212,15 +244,32 @@ static void close_screen(bool allowed, piv_op_t op, const char *why)
   else ui_link_done(why, NULL, false);
 }
 
-/* One audit record per PIV operation outcome (no digest, no data). */
-static void log_op(piv_op_t op, uint8_t result, const char *what)
+static const char *op_name(piv_op_t op)
 {
-  char note[AUDIT_NOTE_MAX + 1u];
-  const char *name = op == PIV_OP_SIGN ? "sign" : op == PIV_OP_GENERATE ? "new key" : op == PIV_OP_CERT ? "certificate"
-                     : op == PIV_OP_PIN ? "PIN change" : "PIN reset";
-  if (op == PIV_OP_SIGN) snprintf(note, sizeof(note), "PIV %s #%u %s", name, (unsigned)s.req_no, what);
-  else snprintf(note, sizeof(note), "PIV %s %s", name, what);
-  audit_add(result, 0, 0, "smart card", "PIV 9A key", NULL, 0, 0, 0, note);
+  switch (op) {
+    case PIV_OP_SIGN:     return "sign";
+    case PIV_OP_ECDH:     return "key agreement";
+    case PIV_OP_GENERATE: return "new key";
+    case PIV_OP_CERT:     return "certificate";
+    case PIV_OP_PIN:      return "PIN change";
+    case PIV_OP_PUK:      return "PUK change";
+    case PIV_OP_UNBLOCK:  return "PIN unblock";
+    default:              return "PIN reset";
+  }
+}
+
+/* One audit record per PIV operation outcome (no digest, no data). */
+static void log_op(piv_op_t op, uint8_t slot, uint8_t result, const char *what)
+{
+  char note[AUDIT_NOTE_MAX + 1u], title[12];
+  if (slot) snprintf(title, sizeof(title), "PIV %02X key", (unsigned)slot);
+  else snprintf(title, sizeof(title), "PIV PIN");
+  if (op == PIV_OP_SIGN || op == PIV_OP_ECDH) {
+    snprintf(note, sizeof(note), "PIV %s #%u %s", op_name(op), (unsigned)s.req_no, what);
+  } else {
+    snprintf(note, sizeof(note), "PIV %s %s", op_name(op), what);
+  }
+  audit_add(result, 0, 0, "smart card", title, NULL, 0, 0, 0, note);
 }
 
 /* Owner decided (or timeout / screen busy / vault locked): finish the pending operation. */
@@ -228,9 +277,9 @@ static void finish(bool allowed, const char *why)
 {
   src_t src = s.pending;
   piv_op_t op = pending_op();
-  if (src == SRC_DEVICE_PINRESET) op = PIV_OP_NONE;
+  uint8_t slot = pending_slot();
   bool timeout = why != NULL && strcmp(why, "timed out") == 0;
-  log_op(op, allowed ? AUDIT_TYPED : timeout ? AUDIT_TIMEOUT : AUDIT_REFUSED,
+  log_op(op, slot, allowed ? AUDIT_TYPED : timeout ? AUDIT_TIMEOUT : AUDIT_REFUSED,
          allowed ? "allowed" : timeout ? "timed out" : "refused");
   s.pending = SRC_NONE;
   if (allowed && op == PIV_OP_SIGN) s.signs++;
@@ -242,13 +291,19 @@ static void finish(bool allowed, const char *why)
     uint8_t r[PIV_RSP_MAX];
     uint16_t n = 0;
     piv_resume(allowed, r, &n);
-    print_rsp(r, n);
+    if (op == PIV_OP_ECDH && n > 2u) {           /* never a shared secret on the console */
+      console_printf("ccid apdu: %u bytes (secret, not shown) %02X%02X\n", (unsigned)(n - 2u), r[n - 2u], r[n - 1u]);
+      memset(r, 0, sizeof(r));
+    } else {
+      print_rsp(r, n);
+    }
   } else if (src == SRC_DEVICE_GEN) {
-    bool ok = allowed && piv_generate_now();
-    console_printf("ccid gen: %s\n", ok ? "new key in slot 9A" : allowed ? "FAILED" : "refused");
+    bool ok = allowed && piv_generate_now(slot, s.gen_alg);
+    if (ok) console_printf("ccid gen: new %s key in slot %02X\n", s.gen_alg == 0x14u ? "P-384" : "P-256", (unsigned)slot);
+    else console_printf("ccid gen: %s\n", allowed ? "FAILED" : "refused");
   } else if (src == SRC_DEVICE_PINRESET) {
     bool ok = allowed && piv_pin_reset();
-    console_printf("ccid pinreset: %s\n", ok ? "PIN 123456, 3 tries" : allowed ? "FAILED" : "refused");
+    console_printf("ccid pinreset: %s\n", ok ? "PIN 123456, PUK 12345678, 3 tries each" : allowed ? "FAILED" : "refused");
   }
   close_screen(allowed, op, why);
 }
@@ -259,7 +314,7 @@ static void cancel(bool answer)
 {
   piv_op_t op = pending_op();
   s.cancelled++;
-  log_op(op, AUDIT_REFUSED, "cancelled");
+  log_op(op, pending_slot(), AUDIT_REFUSED, "cancelled");
   if (s.pending == SRC_USB) {
     uint16_t n = ccid_cancel(tx);
     if (answer) send(n);
@@ -307,9 +362,9 @@ static void start_pending(src_t src)
 {
   s.pending = src;
   s.t0 = s.t_ext = HAL_GetTick();
-  if (pending_op() == PIV_OP_SIGN) s.req_no++;
+  if (pending_op() == PIV_OP_SIGN || pending_op() == PIV_OP_ECDH) s.req_no++;
   /* one confirmation screen at a time; another one up -> refused now */
-  s.asked = ask(pending_op());
+  s.asked = ask(pending_op(), pending_slot());
   if (!s.asked) finish(false, NULL);
 }
 
@@ -333,9 +388,11 @@ static void poll_pending(void)
 }
 
 /* Console gen / pinreset: the owner decides on the device screen. */
-static bool request_device(bool new_key)
+static bool request_device(bool new_key, uint8_t slot, uint8_t alg)
 {
   if (!piv_port_present() || s.pending != SRC_NONE || ccid_busy()) return false;
+  s.gen_slot = slot;
+  s.gen_alg = alg;
   start_pending(new_key ? SRC_DEVICE_GEN : SRC_DEVICE_PINRESET);
   return true;
 }
@@ -413,32 +470,55 @@ static int hexval(char c)
 }
 #endif
 
+/* "9a" / "9c" / "9d" (any case) -> the slot reference, 0 otherwise */
+static uint8_t slot_arg(const char *a)
+{
+  if (a[0] != '9' || a[1] == 0 || a[2] != 0) return 0u;
+  char c = (char)(a[1] | 0x20);
+  return c == 'a' ? 0x9Au : c == 'c' ? 0x9Cu : c == 'd' ? 0x9Du : 0u;
+}
+
 void ccid_cmd(int argc, char **argv)
 {
   const char *sub = argc > 1 ? argv[1] : "status";
   if (strcmp(sub, "status") == 0) {
     bool present = piv_port_present();
-    console_printf("ccid: USB %s, card %s, %s, key 9A %s, PIN tries %u, pending %s\n",
+    uint8_t keys = present ? piv_key_slots() : 0u;
+    const char *k[3];
+    for (unsigned i = 0; i < 3u; i++) k[i] = !(keys & 1u << i) ? "no" : keys & 8u << i ? "P-384" : "P-256";
+    console_printf("ccid: USB %s, card %s, %s, key 9A %s, key 9C %s, key 9D %s, PIN tries %u, PUK tries %u, "
+                   "pending %s\n",
                    configured ? "configured" : "not configured", present ? "present" : "absent (vault locked)",
-                   ccid_powered() ? "powered" : "not powered", present && piv_has_key() ? "yes" : "no",
-                   present ? piv_pin_tries() : 0u, s.pending ? "yes" : "no");
+                   ccid_powered() ? "powered" : "not powered", k[0], k[1], k[2], present ? piv_pin_tries() : 0u,
+                   present ? piv_puk_tries() : 0u, s.pending ? "yes" : "no");
     console_printf("ccid: %lu messages, %lu signatures, %lu refused, %lu cancelled, %lu host gone, "
                    "%u sign requests since unlock\n",
                    (unsigned long)s.msgs, (unsigned long)s.signs, (unsigned long)s.refused,
                    (unsigned long)s.cancelled, (unsigned long)s.host_gone, (unsigned)s.req_no);
   } else if (strcmp(sub, "pub") == 0) {
-    uint8_t pub[65];
-    if (!piv_port_present() || !piv_public_key(pub)) {
-      console_printf("ccid pub: no key in slot 9A (or vault locked)\n");
+    uint8_t pub[97], slot = argc > 2 ? slot_arg(argv[2]) : 0x9Au;
+    if (slot == 0u) {
+      console_printf("ccid pub: slot 9a, 9c or 9d\n");
       return;
     }
-    console_printf("ccid pub 9A: ");
-    for (int i = 0; i < 65; i++) console_printf("%02X", pub[i]);
+    uint16_t pl = piv_port_present() ? piv_public_key(slot, pub) : 0u;
+    if (pl == 0u) {
+      console_printf("ccid pub: no key in slot %02X (or vault locked)\n", (unsigned)slot);
+      return;
+    }
+    console_printf("ccid pub %02X %s: ", (unsigned)slot, pl == 97u ? "P-384" : "P-256");
+    for (uint16_t i = 0; i < pl; i++) console_printf("%02X", pub[i]);
     console_printf("\n");
   } else if (strcmp(sub, "selftest") == 0) {
     piv_port_selftest();
   } else if (strcmp(sub, "gen") == 0) {
-    if (!request_device(true)) {
+    uint8_t slot = argc > 2 ? slot_arg(argv[2]) : 0x9Au;
+    uint8_t alg = argc > 3 && strcmp(argv[3], "p384") == 0 ? 0x14u : 0x11u;
+    if (slot == 0u || (argc > 3 && alg == 0x11u && strcmp(argv[3], "p256") != 0)) {
+      console_printf("ccid gen: [9a|9c|9d] [p256|p384]\n");
+      return;
+    }
+    if (!request_device(true, slot, alg)) {
       console_printf("ccid gen: vault locked or busy\n");
       return;
     }
@@ -472,12 +552,13 @@ void ccid_cmd(int argc, char **argv)
     }
 #endif
   } else if (strcmp(sub, "pinreset") == 0) {   /* unblock only after the device screen */
-    if (!request_device(false)) {
+    if (!request_device(false, 0u, 0u)) {
       console_printf("ccid pinreset: vault locked or busy\n");
       return;
     }
     console_printf("ccid pinreset: confirm on the device (hold B4)\n");
   } else {
-    console_printf("usage: ccid [status|pub|selftest|gen|pinreset%s]\n", INKVAULT_DEV_COMMANDS ? "|apdu <hex>" : "");
+    console_printf("usage: ccid [status|pub [9a|9c|9d]|selftest|gen [9a|9c|9d] [p256|p384]|pinreset%s]\n",
+                   INKVAULT_DEV_COMMANDS ? "|apdu <hex>" : "");
   }
 }

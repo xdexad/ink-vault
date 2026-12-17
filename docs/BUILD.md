@@ -29,7 +29,7 @@ CCID=ON GAMES=ON firmware/tools/build_flash.sh # with options
 | `SECURE=OFF` | on | Leaves out the encrypted, paired link to the desktop app (ECDH P-256, six-digit code compared once on the e-paper, AES-256-GCM; paired computers resume after every unlock) |
 | `FLOW=ON` | off | Multi-step sign-ins: one confirmation covers the next pages of the same sign-in |
 | `NEWPW=ON` | off | Change-password pages: the device generates the new password, types it, and keeps it once you confirm that the site accepted it |
-| `CCID=ON` | off | USB smart-card reader with a PIV P-256 key made on the device (SSH, signatures) |
+| `CCID=ON` | off | USB smart-card reader with PIV keys made on the device: slots 9A / 9C / 9D, P-256 or P-384, PIN and PUK (SSH, signatures, decryption) |
 | `FIDO=ON` | off | FIDO2 security key over USB HID: passkeys and security-key sign-ins (WebAuthn / CTAP 2.0, ES256), each with a B4 hold. With `CCID=ON` it needs `DEMO=1` (the USB debug console and both would need more than the 8 USB endpoints) |
 | `GAMES=ON` | off | Games in the main menu: falling blocks, the firewall shooter, defrag, worm and packer (store nothing) |
 | `DEMO=1` | off | Demo / release build: no USB debug console, no development commands on the UART console; output in `build/demo_GCC_NUCLEO-C5A3ZG` |

@@ -160,10 +160,11 @@ option(INKVAULT_FLOW_GRANT "sign-in flow grant (FILL_STEP)" OFF)
 option(INKVAULT_AUDIT "audit log of fills (AUDIT_READ, history screen)" ON)
 option(INKVAULT_NEW_PASSWORD "change password: generated new_password, confirmed on the device" OFF)
 # USB smart-card reader mode: CCID interface on EP 7 + PIV applet (app/ccid/); off by default.
-option(INKVAULT_CCID "USB smart-card reader (CCID + PIV, slot 9A P-256)" OFF)
+option(INKVAULT_CCID "USB smart-card reader (CCID + PIV, slots 9A 9C 9D, P-256 / P-384)" OFF)
 if(INKVAULT_CCID)
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_scan.c app/ccid/piv_port_fw.c)
+    app/ccid/ccid.c app/ccid/ccid_usb.c app/ccid/piv.c app/ccid/piv_der.c app/ccid/piv_scan.c app/ccid/piv_port_fw.c
+    app/crypto/ecc_p384.c)
   target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE app/ccid)
 endif()
 # FIDO2 security key (passkeys): CTAPHID interface (EP 7, or EP 5 with CCID and no console) + the kernel's

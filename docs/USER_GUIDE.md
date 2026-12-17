@@ -608,7 +608,7 @@ the device is busy, so go back to the entry list and try again.
 | UPDATE FIRMWARE? | the app wants to reboot the device into the USB update mode. Allow it only if you are flashing firmware yourself |
 | NEW BOOTLOADER? | the computer sent a new bootloader, already checked by the device (old → new version, key). Allow it only if you are installing one yourself; keep the device powered |
 | NEW PASSKEY, REGISTER KEY, SIGN IN, SECURITY KEY | a website asks through the browser (`FIDO=ON` builds, section 10c): create a passkey, register the device as a security key, sign in, or "which key?" when several are plugged in. The site's name is in the kernel band at the bottom |
-| PIV SIGN #n, REPLACE PIV KEY?, NEW CERTIFICATE?, CHANGE PIV PIN?, RESET PIV PIN? | smart-card operations (`CCID=ON` builds). A signature request cannot show what is signed: allow it only right after you started a login yourself |
+| PIV SIGN #n, PIV KEY #n, REPLACE PIV KEY?, NEW CERTIFICATE?, CHANGE PIV PIN?, CHANGE PIV PUK?, UNBLOCK PIV PIN?, RESET PIV PIN? | smart-card operations (`CCID=ON` builds, section 10d). A signature or key request cannot show what is signed or decrypted: allow it only right after you started it yourself |
 
 **Fill requests.** When you press the fill hotkey in the desktop app, the device shows who asks for what:
 
@@ -689,7 +689,7 @@ Every private key in `~/.ssh` (OpenSSH or PEM, with or without a passphrase; Ed2
 bits) becomes a note **ssh <file name>** holding the key file exactly as it is, with its public key line. One
 **IMPORT?** hold covers all of them; keys already on the device are skipped. The files in `~/.ssh` are not
 changed. The device keeps the key, it does not use it: it never signs with it (with `CCID=ON` it has its own
-smart-card key for that, section 13). A key with a passphrase stays protected by it; keep the passphrase as a
+smart-card keys for that, section 10d). A key with a passphrase stays protected by it; keep the passphrase as a
 password entry bound to `app:ssh` if you want the device to type it.
 
 ## 10b. Exporting: back to a browser, another manager or ~/.ssh
@@ -740,13 +740,36 @@ system gives the logged-in user access to it by itself (systemd recognises FIDO 
 - Console `fido` shows whether the security key is connected, the number of passkeys and the last requests
   (never a key).
 
+## 10d. Smart card (`CCID=ON`)
+
+In a build with `CCID=ON` the computer also sees a **USB smart-card reader with a PIV card** in it, for SSH,
+VPN, mail signing or sign-in with a card through standard middleware (OpenSC, PKCS#11). The card is "inserted"
+only while the vault is unlocked.
+
+- **Three keys**, each ECC P-256 or P-384, made on the device and never exported:
+  - **9A** (authentication): SSH and sign-in. A signature needs the PIV PIN once per session.
+  - **9C** (digital signature): signs mail or documents. Every signature needs the PIN right before it.
+  - **9D** (key management): decrypts what was encrypted to its certificate (key agreement).
+- **Make a key** on the unlocked device: console `ccid gen 9c p384` (slot and curve, default `9a p256`), or from the
+  computer with a PIV tool. The device shows **REPLACE PIV KEY?** with the slot; hold B4. A self-signed certificate
+  comes with it; a program may put another certificate in its place (**NEW CERTIFICATE?**, B4).
+- **Every use needs a hold**: **PIV SIGN #n** (9A, 9C) or **PIV KEY #n** (9D, "to decrypt"). The device cannot show
+  what is signed or decrypted: allow it only right after you started that yourself.
+- **PIN and PUK**: the defaults are PIN `123456` and PUK `12345678`, 3 tries each. Change both from the computer
+  (**CHANGE PIV PIN?** / **CHANGE PIV PUK?**, B4). Three wrong PINs block the PIN: unblock it with the PUK and a new
+  PIN (**UNBLOCK PIV PIN?**, B4), or on the device with console `ccid pinreset` (B4: PIN and PUK back to the
+  defaults). The PIV PIN has nothing to do with the device PIN.
+- Console `ccid status` shows the keys (slot and curve), the PIN and PUK tries left; `ccid pub 9d` prints a
+  public key; `ccid selftest` checks both curves on the crypto engine.
+- Keys are not in backups. A replacing restore deletes them; a merge keeps them.
+
 ## 11. Restoring a backup
 
 Restoring is started from the desktop app on an unlocked device (after a wipe, create a new vault with SETUP
 first).
 
 1. The device asks **RESTORE ALL?** with the backup's date and entry count, and warns that it replaces all
-   entries here (and deletes the smart-card key and the passkeys of `CCID=ON` / `FIDO=ON` builds). Hold B4 to allow.
+   entries here (and deletes the smart-card keys and the passkeys of `CCID=ON` / `FIDO=ON` builds). Hold B4 to allow.
 2. If the device does not hold the key for this backup, it asks for the **six backup words**. Each word is
    picked by narrowing the alphabetical word list: the screen splits the current range into four parts, each
    showing its first and last word, and you press the button of the part that holds your word (about seven

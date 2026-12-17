@@ -169,7 +169,7 @@ def fetch_ci(repo, run=subprocess.run, which=shutil.which, timeout=TIMEOUT_S["ci
     env = dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1", GH_NO_UPDATE_NOTIFIER="1")
     try:
         r = run([gh, "run", "list", "--repo", repo, "--limit", "1", "--json",
-                 "status,conclusion,workflowName,createdAt"],
+                 "status,conclusion,name,createdAt"],    # "name": older gh has no workflowName
                 capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     except subprocess.TimeoutExpired:
         raise SourceError("timeout")

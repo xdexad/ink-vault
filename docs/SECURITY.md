@@ -76,7 +76,7 @@ secret, because no link command returns one (§6.1). The device reports its opti
 | Backup key | derived from six device-generated words (≈ 77.5 bits) | PBKDF2-HMAC-SHA256, 100 000 iterations; words shown only on the e-paper **[done]** |
 | Link session keys | RAM of device and agent | ephemeral, erased on lock and USB reset **[option: SECURE, on]** |
 | Pair keys of paired computers | device: encrypted vault record; computer: a file only its user can read | not in backups; erased with the vault or by "forget" on the device **[option: SECURE, on]** |
-| Smart-card key (PIV slot 9A) | vault record, generated on the device | never exported, not in backups **[option: CCID]** |
+| Smart-card keys (PIV slots 9A, 9C, 9D; PIV PIN and PUK) | vault records, keys generated on the device | never exported, not in backups **[option: CCID]** |
 | FIDO2 credential keys | nowhere: derived for each request from the vault key and the hardware unique key | never exported; passkey entries (site, user, credential id) not in backups **[option: FIDO]** |
 | The owner's decision | the device screen and buttons | no link command can press a button or skip a screen (the development console can, §8) |
 
@@ -362,16 +362,22 @@ secret, because no link command returns one (§6.1). The device reports its opti
 The device can act as a USB smart-card reader with a PIV card inside, for SSH, VPN or sign-in with a
 card through standard middleware (OpenSC / PKCS#11).
 
-- The key (slot 9A, ECC P-256) is generated on the device (`ccid gen`, confirmed with B4) and never
-  leaves it — not over USB, not in backups; a restore does not import keys and deletes the device's
-  key (the restore screen says so).
-- Every signature, key generation, certificate change and PIN change needs a B4 hold on the device
-  ("PIV SIGN #n"); a request the computer cancels or replaces approves nothing. The card is present
-  only while the vault is unlocked.
-- The default PIV PIN is `123456` (3 tries). Change it with
-  `pkcs11-tool --module <path to opensc-pkcs11.so> --login --change-pin` (the device asks "CHANGE PIV
-  PIN?", hold B4). A blocked PIN is reset on the unlocked device with `ccid pinreset` (B4). Do not put a
-  real PIN on a command line. YubiKey-specific tools are not supported.
+- Three keys, each ECC P-256 or P-384: slot 9A (PIV Authentication: sign-in, SSH), 9C (Digital
+  Signature: signs only right after the PIN was entered, once per PIN entry) and 9D (Key Management:
+  key agreement, ECDH, to decrypt mail or files encrypted to its certificate). Keys are generated on the
+  device (`ccid gen [9a|9c|9d] [p256|p384]` or a GENERATE command from the computer, confirmed with B4)
+  and never leave it — not over USB, not in backups; a restore does not import keys and a replacing
+  restore deletes the device's keys (the restore screen says so).
+- Every signature, key agreement, key generation, certificate change, PIN or PUK change and PIN unblock
+  needs a B4 hold on the device ("PIV SIGN #n", "PIV KEY #n", ...). The kernel's band names the
+  operation and the slot, and the hold approves exactly that operation on that slot; a request the
+  computer cancels or replaces approves nothing. The card is present only while the vault is unlocked.
+- The default PIV PIN is `123456` and the default PUK `12345678` (3 tries each). Change them with
+  `pkcs11-tool --module <path to opensc-pkcs11.so> --login --change-pin` (PIN) or any PIV tool that sends
+  CHANGE REFERENCE DATA for the PUK (the device asks "CHANGE PIV PIN?" / "CHANGE PIV PUK?", hold B4). A
+  blocked PIN is unblocked from the computer with the PUK (RESET RETRY COUNTER, "UNBLOCK PIV PIN?", B4),
+  or on the unlocked device with `ccid pinreset` (B4: PIN and PUK back to the defaults). Do not put a
+  real PIN on a command line. YubiKey-specific management (management key, attestation) is not supported.
 - Honest limits: the device cannot show what is signed or for which server — approve only right after
   you started a login yourself; the PIV PIN is typed on the computer, so malware can learn it (the hold
   is still needed); no attestation or certification (FIPS / Common Criteria): fit for your own SSH keys

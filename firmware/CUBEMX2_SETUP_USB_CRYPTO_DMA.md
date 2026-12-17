@@ -61,7 +61,7 @@ interrupts **not** needed for now (polling).
 | **HASH** | SHA-1, SHA-256, SHA-512 and **HMAC** | TOTP (HMAC-SHA1/256/512), PIN hashing, backup key (PBKDF2) |
 | **AES** | ECB/CBC, CTR, **GCM/GMAC** | vault record encryption (AES-GCM) |
 | **SAES** | enabled (same AES HAL; key select **DHUK**, wrapped key mode allowed) | wrapping the vault key with the device-unique key |
-| **PKA** | enabled | ECDH P-256 (link pairing), ECDSA P-256 (smart-card key) |
+| **PKA** | enabled | ECDH P-256 (link pairing), ECDSA / ECDH P-256 and P-384 (smart-card keys) |
 | ~~CCB~~ | **leave disabled** (see review below) | — |
 
 Expected in `stm32c5xx_hal_conf.h`: `USE_HAL_RNG_MODULE`, `USE_HAL_HASH_MODULE`,

@@ -31,22 +31,30 @@
 #define INS_PUT_DATA       0xDBu
 #define INS_GENERAL_AUTH   0x87u
 #define INS_GET_RESPONSE   0xC0u
+#define INS_RESET_RETRY    0x2Cu
 
 #define SLOT_9A            0x9Au
-#define ALG_ECC_P256       0x11u
 #define PIN_REF            0x80u
+#define PUK_REF            0x81u
+#define NO_SLOT            0xFFu
 
 #define CHAIN_MAX          PIV_SCAN_MAX           /* PUT DATA of a certificate */
 #define RESP_MAX           (PIV_CERT_MAX + 16u)   /* GET DATA of a certificate */
 
 static const uint8_t PIV_AID[11] = { 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00 };
-static const char CERT_CN[] = "InkVault PIV 9A";
+static const uint8_t SLOT_ID[PIV_SLOTS] = { 0x9A, 0x9C, 0x9D };
+static const uint8_t CERT_TAG[PIV_SLOTS] = { 0x05, 0x0A, 0x0B };     /* 5FC1xx */
+static const char *const CERT_CN[PIV_SLOTS] = { "InkVault PIV 9A", "InkVault PIV 9C", "InkVault PIV 9D" };
 
 static struct {
   bool selected;
   bool verified;
-  bool loaded;
+  bool pin_fresh;             /* VERIFY was the command just before: one 9C signature may follow */
+  bool loaded;                /* slot (cache of one slot record) */
+  uint8_t slot_no;            /* index of the cached slot, NO_SLOT */
   piv_slot_t slot;
+  bool pins_loaded;
+  piv_pins_t pins;
   /* command chaining */
   uint8_t chain_ins, chain_p1, chain_p2;
   uint16_t chain_len;
@@ -56,25 +64,50 @@ static struct {
   uint8_t resp[RESP_MAX];
   /* pending operation */
   piv_op_t op;
-  uint8_t hash[32];
+  uint8_t op_slot;            /* its slot index */
+  uint8_t scan_which;         /* the last parser's "which" (piv_scan.h) */
+  uint8_t op_alg;             /* GENERATE: the new key's algorithm */
+  uint8_t hash[PIV_KEY_MAX];  /* SIGN: the hash value, left-padded to the key size */
+  uint8_t peer[PIV_PUB_MAX];  /* ECDH: the computer's public key */
   uint8_t newpin[PIV_PIN_LEN];
   uint16_t le;
 } p SECRET_RAM;
 
 /* ------------------------------------------------------------------ */
 
-static bool load(void)
+static bool load(uint8_t i)
 {
-  if (p.loaded) return true;
-  if (!piv_port_load(&p.slot)) return false;
+  if (i >= PIV_SLOTS) return false;
+  if (p.loaded && p.slot_no == i) return true;
+  p.loaded = false;
+  if (!piv_port_load(i, &p.slot)) return false;
+  p.slot_no = i;
   p.loaded = true;
   return true;
+}
+
+static bool load_pins(void)
+{
+  if (p.pins_loaded) return true;
+  if (!piv_port_load_pins(&p.pins)) return false;
+  p.pins_loaded = true;
+  return true;
+}
+
+/* 9A / 9C / 9D -> 0..2, NO_SLOT for any other reference */
+static uint8_t slot_index(uint8_t ref)
+{
+  for (uint8_t i = 0; i < PIV_SLOTS; i++) {
+    if (SLOT_ID[i] == ref) return i;
+  }
+  return NO_SLOT;
 }
 
 void piv_reset(void)
 {
   piv_port_wipe(&p, sizeof(p));
   p.selected = true;          /* PIV is the default (only) application */
+  p.slot_no = NO_SLOT;
 }
 
 /* Answer with data from p.resp (offset p.resp_off), at most le bytes, then
@@ -164,6 +197,7 @@ static uint16_t scan(piv_scan_fn fn, const uint8_t *d, uint16_t lc, uint16_t *of
   uint32_t r = piv_port_scan(fn, sc);
   *off = sc->off;
   *vlen = sc->vlen;
+  p.scan_which = sc->which;
   piv_port_wipe(sc, sizeof(*sc));
   if (r != 0u) return (r == SW_FUNC_NOT_SUPP || r == SW_WRONG_LENGTH) ? (uint16_t)r : SW_WRONG_DATA;
   if ((uint32_t)*off + *vlen > lc) return SW_WRONG_DATA;      /* never trust the result */
@@ -181,14 +215,14 @@ static uint16_t cmd_select(const uint8_t *d, uint16_t lc, uint8_t p1)
   p.selected = true;
   static const char label[] = "InkVault PIV";
   uint8_t *o = p.resp;
-  uint16_t inner = (uint16_t)(2u + 6u + 2u + 7u + 2u + (sizeof(label) - 1u) + 2u + 3u + 2u);
+  uint16_t inner = (uint16_t)(2u + 6u + 2u + 7u + 2u + (sizeof(label) - 1u) + 2u + 6u + 2u);
   uint16_t n = der_put_hdr(o, 0x61, inner);
   static const uint8_t pix[] = { 0x4F, 0x06, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00,
                                  0x79, 0x07, 0x4F, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08 };
   memcpy(o + n, pix, sizeof(pix)); n = (uint16_t)(n + sizeof(pix));
   n = (uint16_t)(n + der_put_hdr(o + n, 0x50, sizeof(label) - 1u));
   memcpy(o + n, label, sizeof(label) - 1u); n = (uint16_t)(n + sizeof(label) - 1u);
-  static const uint8_t algs[] = { 0xAC, 0x05, 0x80, 0x01, ALG_ECC_P256, 0x06, 0x00 };
+  static const uint8_t algs[] = { 0xAC, 0x08, 0x80, 0x01, PIV_ALG_P256, 0x80, 0x01, PIV_ALG_P384, 0x06, 0x00 };
   memcpy(o + n, algs, sizeof(algs)); n = (uint16_t)(n + sizeof(algs));
   p.resp_len = n;
   p.resp_off = 0;
@@ -208,8 +242,13 @@ static uint16_t cmd_get_data(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t 
     p.resp_len = obj_discovery(p.resp);
   } else if (tag == 0x5FC102u) {
     p.resp_len = obj_chuid(p.resp);
-  } else if (tag == 0x5FC105u) {
-    if (!load()) return SW_MEMORY;
+  } else if ((tag >> 8) == 0x5FC1u) {
+    uint8_t i = NO_SLOT;
+    for (uint8_t k = 0; k < PIV_SLOTS; k++) {
+      if ((tag & 0xFFu) == CERT_TAG[k]) i = k;
+    }
+    if (i == NO_SLOT) return SW_NOT_FOUND;
+    if (!load(i)) return SW_MEMORY;
     if (!p.slot.has_key || p.slot.cert_len == 0u) return SW_NOT_FOUND;
     p.resp_len = obj_cert(p.resp);
   } else {
@@ -239,25 +278,26 @@ static bool pin_equal(const uint8_t *a, const uint8_t *b)
   return acc == 0u;
 }
 
-/* Check the PIN against the stored one, update the tries counter. */
-/* Check the PIN against the stored one. The tries counter is decremented and
- * stored BEFORE the compare (a reset or power cut cannot refresh tries) and
- * restored only after a match. */
-static uint16_t check_pin(const uint8_t pin[PIV_PIN_LEN])
+/* Check the PIN (puk false) or the PUK against the stored one. The tries counter is decremented and
+ * stored BEFORE the compare (a reset or power cut cannot refresh tries) and restored only after a match. */
+static uint16_t check_ref(const uint8_t v[PIV_PIN_LEN], bool puk)
 {
-  if (p.slot.tries == 0u || p.slot.tries > PIV_PIN_TRIES) return SW_PIN_BLOCKED;
-  p.verified = false;
-  p.slot.tries--;
-  if (!piv_port_save_tries(p.slot.tries)) {
-    p.loaded = false;                     /* state unknown: reload, no compare */
+  uint8_t *tries = puk ? &p.pins.puk_tries : &p.pins.tries;
+  const uint8_t *want = puk ? p.pins.puk : p.pins.pin;
+  uint8_t max = puk ? PIV_PUK_TRIES : PIV_PIN_TRIES;
+  if (*tries == 0u || *tries > max) return SW_PIN_BLOCKED;
+  if (!puk) p.verified = false;
+  (*tries)--;
+  if (!piv_port_save_pins(&p.pins)) {
+    p.pins_loaded = false;                /* state unknown: reload, no compare */
     return SW_MEMORY;
   }
-  if (!pin_equal(pin, p.slot.pin)) {
-    return p.slot.tries ? (uint16_t)(0x63C0u | p.slot.tries) : SW_PIN_BLOCKED;
+  if (!pin_equal(v, want)) {
+    return *tries ? (uint16_t)(0x63C0u | *tries) : SW_PIN_BLOCKED;
   }
-  p.slot.tries = PIV_PIN_TRIES;
-  if (!piv_port_save_tries(p.slot.tries)) {
-    p.loaded = false;
+  *tries = max;
+  if (!piv_port_save_pins(&p.pins)) {
+    p.pins_loaded = false;
     return SW_MEMORY;
   }
   return SW_OK;
@@ -266,7 +306,7 @@ static uint16_t check_pin(const uint8_t pin[PIV_PIN_LEN])
 static uint16_t cmd_verify(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
   if (p2 != PIN_REF) return SW_WRONG_P1P2;
-  if (!load()) return SW_MEMORY;
+  if (!load_pins()) return SW_MEMORY;
   if (p1 == 0xFFu) {                      /* reset the security status */
     if (lc != 0u) return SW_WRONG_LENGTH;
     p.verified = false;
@@ -275,38 +315,58 @@ static uint16_t cmd_verify(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2
   if (p1 != 0x00u) return SW_WRONG_P1P2;
   if (lc == 0u) {                         /* status query */
     if (p.verified) return SW_OK;
-    return p.slot.tries ? (uint16_t)(0x63C0u | p.slot.tries) : SW_PIN_BLOCKED;
+    return p.pins.tries ? (uint16_t)(0x63C0u | p.pins.tries) : SW_PIN_BLOCKED;
   }
   if (lc != PIV_PIN_LEN) return SW_WRONG_LENGTH;
-  uint16_t r = check_pin(d);
+  uint16_t r = check_ref(d, false);
   p.verified = (r == SW_OK);
+  p.pin_fresh = p.verified;
   return r;
 }
 
-/* PIN change: the old PIN is checked (and counted) first, then the owner
- * confirms on the device (a PIN change over CCID needs the screen). */
+/* PIN or PUK change: the old value is checked (and counted) first, then the owner
+ * confirms on the device (a change over CCID needs the screen). */
 static uint16_t cmd_change_ref(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
+{
+  if ((p2 != PIN_REF && p2 != PUK_REF) || p1 != 0x00u) return SW_WRONG_P1P2;
+  if (lc != 2u * PIV_PIN_LEN) return SW_WRONG_LENGTH;
+  if (!load_pins()) return SW_MEMORY;
+  if (!pin_format_ok(d + PIV_PIN_LEN)) return SW_WRONG_DATA;
+  uint16_t r = check_ref(d, p2 == PUK_REF);
+  if (r != SW_OK) return r;
+  memcpy(p.newpin, d + PIV_PIN_LEN, PIV_PIN_LEN);
+  p.op = p2 == PUK_REF ? PIV_OP_PUK : PIV_OP_PIN;
+  p.op_slot = NO_SLOT;
+  return 0;
+}
+
+/* RESET RETRY COUNTER: PUK || new PIN; the PUK is checked (and counted) first, then the owner confirms. */
+static uint16_t cmd_reset_retry(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
   if (p2 != PIN_REF || p1 != 0x00u) return SW_WRONG_P1P2;
   if (lc != 2u * PIV_PIN_LEN) return SW_WRONG_LENGTH;
-  if (!load()) return SW_MEMORY;
+  if (!load_pins()) return SW_MEMORY;
   if (!pin_format_ok(d + PIV_PIN_LEN)) return SW_WRONG_DATA;
-  uint16_t r = check_pin(d);
+  uint16_t r = check_ref(d, true);
   if (r != SW_OK) return r;
   memcpy(p.newpin, d + PIV_PIN_LEN, PIV_PIN_LEN);
-  p.op = PIV_OP_PIN;
+  p.op = PIV_OP_UNBLOCK;
+  p.op_slot = NO_SLOT;
   return 0;
 }
 
 static uint16_t cmd_generate(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
-  if (p1 != 0x00u || p2 != SLOT_9A) return SW_WRONG_P1P2;
+  uint8_t i = slot_index(p2);
+  if (p1 != 0x00u || i == NO_SLOT) return SW_WRONG_P1P2;
   uint16_t off = 0, algl = 0;
   uint16_t r = scan(piv_scan_generate, d, lc, &off, &algl);
   if (r != 0u) return r;
-  if (algl != 1u || d[off] != ALG_ECC_P256) return SW_WRONG_DATA;
-  if (!load()) return SW_MEMORY;
+  if (algl != 1u || piv_alg_len(d[off]) == 0u) return SW_WRONG_DATA;
+  if (!load(i)) return SW_MEMORY;
   p.op = PIV_OP_GENERATE;
+  p.op_slot = i;
+  p.op_alg = d[off];
   return 0;                               /* pending */
 }
 
@@ -317,45 +377,66 @@ static uint16_t cmd_put_data(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t 
   uint16_t r = scan(piv_scan_put_data, d, lc, &off, &cl);
   if (r != 0u) return r;
   if (cl == 0u || cl > PIV_CERT_MAX || d[off] != 0x30u) return SW_WRONG_DATA;
-  if (!load()) return SW_MEMORY;
+  uint8_t i = p.scan_which;
+  if (i >= PIV_SLOTS) return SW_WRONG_DATA;
+  if (!load(i)) return SW_MEMORY;
   if (!p.slot.has_key) return SW_COND_NOT_SAT;
   /* keep the certificate in the chain buffer until the owner decides */
   memmove(p.chain, d + off, cl);
   p.chain_len = cl;
   p.op = PIV_OP_CERT;
+  p.op_slot = i;
   return 0;
 }
 
 static uint16_t cmd_general_auth(const uint8_t *d, uint16_t lc, uint8_t p1, uint8_t p2)
 {
-  if (p2 != SLOT_9A || p1 != ALG_ECC_P256) return SW_WRONG_P1P2;
-  /* strict template: the data is exactly one 7C TLV holding exactly
-   * one empty 82 (response wanted) and one 81 with a 32-byte digest */
+  uint8_t i = slot_index(p2);
+  if (i == NO_SLOT || piv_alg_len(p1) == 0u) return SW_WRONG_P1P2;
+  bool fresh = p.pin_fresh;
+  p.pin_fresh = false;                    /* one 9C signature per VERIFY */
+  /* strict template: the data is exactly one 7C TLV holding exactly one empty 82 (response wanted) and one 81
+   * with a 32-byte digest (9A, 9C: sign) or one 85 with the computer's public key (9D: key agreement) */
   uint16_t off = 0, vl = 0;
   uint16_t r = scan(piv_scan_auth, d, lc, &off, &vl);
   if (r != 0u) return r;
-  if (vl != 32u) return SW_WRONG_DATA;
-  if (!load()) return SW_MEMORY;
+  bool ecdh = p.scan_which == 2u;
+  if (ecdh ? i != 2u : i == 2u) return SW_WRONG_DATA;
+  if (!load(i)) return SW_MEMORY;
   if (!p.slot.has_key) return SW_COND_NOT_SAT;
-  if (!p.verified) return SW_SECURITY;
-  memcpy(p.hash, d + off, 32);
-  p.op = PIV_OP_SIGN;
+  if (p.slot.alg != p1) return SW_WRONG_P1P2;          /* the algorithm of the key in this slot */
+  uint16_t kl = piv_alg_len(p1);
+  /* ECDH: a point of the slot's curve; ECDSA: a hash of the key size, or SHA-256 for a P-384 key */
+  if (ecdh ? vl != piv_alg_pub(p1) : (vl != kl && !(vl == 32u && kl == PIV_P384_LEN))) return SW_WRONG_DATA;
+  if (!p.verified || (i == 1u && !fresh)) return SW_SECURITY;
+  if (ecdh) {
+    memcpy(p.peer, d + off, vl);
+  } else {
+    memset(p.hash, 0, sizeof(p.hash));
+    memcpy(p.hash + (kl - vl), d + off, vl);
+  }
+  p.op = ecdh ? PIV_OP_ECDH : PIV_OP_SIGN;
+  p.op_slot = i;
   return 0;
 }
 
 /* ------------------------------------------------------------------ */
 
 typedef struct {
+  uint8_t alg;
   const uint8_t *d;
   const uint8_t *pub;
 } sign_ctx_t;
 
+/* the certificate is signed with SHA-256 for both curves (ecdsa-with-SHA256); P-384 takes it left-padded */
 static uint16_t cert_sign_cb(const uint8_t hash[32], uint8_t *sig_der, void *ctx)
 {
   const sign_ctx_t *k = ctx;
-  uint8_t r[32], s[32];
+  uint16_t kl = piv_alg_len(k->alg);
+  uint8_t h[PIV_KEY_MAX] = { 0 }, r[PIV_KEY_MAX], s[PIV_KEY_MAX];
+  memcpy(h + (kl - 32u), hash, 32);
   uint16_t n = 0;
-  if (piv_port_sign(k->d, k->pub, hash, r, s)) n = der_ecdsa_sig(r, s, sig_der);
+  if (piv_port_sign(k->alg, k->d, k->pub, h, r, s)) n = der_ecdsa_sig(r, s, kl, sig_der);
   piv_port_wipe(r, sizeof(r));
   piv_port_wipe(s, sizeof(s));
   return n;
@@ -366,20 +447,23 @@ static bool hash_cb(const void *data, uint16_t len, uint8_t out[32])
   return piv_port_sha256(data, len, out);
 }
 
-/* New key + self-signed certificate in slot 9A; PIN state is kept. */
-static bool generate(void)
+/* New key + self-signed certificate in slot i; PIN state is kept. */
+static bool generate(uint8_t i, uint8_t alg)
 {
-  uint8_t d[PIV_P256_LEN], pub[PIV_P256_PUB], serial[8];
-  bool ok = load() && piv_port_keygen(d, pub) && piv_port_random(serial, sizeof(serial));
+  uint8_t d[PIV_KEY_MAX], pub[PIV_PUB_MAX], serial[8];
+  uint16_t pl = piv_alg_pub(alg);
+  bool ok = pl != 0u && load(i) && piv_port_keygen(alg, d, pub) && piv_port_random(serial, sizeof(serial));
   if (ok) {
-    sign_ctx_t k = { d, pub };
-    uint16_t cl = der_selfsigned_cert(CERT_CN, serial, pub, hash_cb, cert_sign_cb, &k, p.slot.cert, PIV_CERT_MAX);
+    sign_ctx_t k = { alg, d, pub };
+    uint16_t cl = der_selfsigned_cert(CERT_CN[i], serial, pub, pl, hash_cb, cert_sign_cb, &k, p.slot.cert,
+                                      PIV_CERT_MAX);
     ok = cl != 0u;
     if (ok) {
-      memcpy(p.slot.pub, pub, sizeof(pub));
+      memcpy(p.slot.pub, pub, pl);
+      p.slot.alg = alg;
       p.slot.cert_len = cl;
       p.slot.has_key = true;
-      ok = piv_port_save(&p.slot, d);
+      ok = piv_port_save(i, &p.slot, d);
     }
   }
   piv_port_wipe(d, sizeof(d));
@@ -389,30 +473,34 @@ static bool generate(void)
 
 static void finish_generate(uint8_t *rsp, uint16_t *rsp_len)
 {
-  if (!generate()) {
+  if (!generate(p.op_slot, p.op_alg)) {
     sw(SW_MEMORY, rsp, rsp_len);
     return;
   }
+  uint16_t pl = piv_alg_pub(p.slot.alg);
   uint8_t *o = p.resp;
-  uint16_t n = der_put_hdr(o, 0x7F49, 2u + PIV_P256_PUB);
-  n = (uint16_t)(n + der_put_hdr(o + n, 0x86, PIV_P256_PUB));
-  memcpy(o + n, p.slot.pub, PIV_P256_PUB);
-  p.resp_len = (uint16_t)(n + PIV_P256_PUB);
+  uint16_t n = der_put_hdr(o, 0x7F49, (uint16_t)(2u + pl));
+  n = (uint16_t)(n + der_put_hdr(o + n, 0x86, pl));
+  memcpy(o + n, p.slot.pub, pl);
+  p.resp_len = (uint16_t)(n + pl);
   p.resp_off = 0;
   send_resp(p.le, rsp, rsp_len);
 }
 
 static void finish_sign(uint8_t *rsp, uint16_t *rsp_len)
 {
-  uint8_t d[PIV_P256_LEN], r[32], s[32], sig[72];
-  bool ok = piv_port_priv(d) && piv_port_sign(d, p.slot.pub, p.hash, r, s);
+  uint8_t d[PIV_KEY_MAX], r[PIV_KEY_MAX], s[PIV_KEY_MAX], sig[DER_ECDSA_SIG_MAX];
+  bool ok = load(p.op_slot) && p.slot.has_key && piv_port_priv(p.op_slot, p.slot.alg, d) &&
+            piv_port_sign(p.slot.alg, d, p.slot.pub, p.hash, r, s);
   piv_port_wipe(d, sizeof(d));
   piv_port_wipe(p.hash, sizeof(p.hash));
   if (!ok) {
     sw(SW_MEMORY, rsp, rsp_len);
     return;
   }
-  uint16_t sl = der_ecdsa_sig(r, s, sig);
+  uint16_t sl = der_ecdsa_sig(r, s, piv_alg_len(p.slot.alg), sig);
+  piv_port_wipe(r, sizeof(r));
+  piv_port_wipe(s, sizeof(s));
   uint8_t *o = p.resp;
   uint16_t n = der_put_hdr(o, 0x7C, (uint16_t)(1u + der_len_size(sl) + sl));
   n = (uint16_t)(n + der_put_hdr(o + n, 0x82, sl));
@@ -422,12 +510,42 @@ static void finish_sign(uint8_t *rsp, uint16_t *rsp_len)
   send_resp(p.le, rsp, rsp_len);
 }
 
+/* Key agreement with slot 9D: answer 7C { 82 = the shared X coordinate }. */
+static void finish_ecdh(uint8_t *rsp, uint16_t *rsp_len)
+{
+  uint8_t d[PIV_KEY_MAX], z[PIV_KEY_MAX];
+  bool have = load(p.op_slot) && p.slot.has_key && piv_port_priv(p.op_slot, p.slot.alg, d);
+  uint16_t zl = piv_alg_len(p.slot.alg);
+  bool ok = have && piv_port_ecdh(p.slot.alg, d, p.peer, z);
+  piv_port_wipe(d, sizeof(d));
+  piv_port_wipe(p.peer, sizeof(p.peer));
+  if (!ok) {
+    piv_port_wipe(z, sizeof(z));
+    sw(have ? SW_WRONG_DATA : SW_MEMORY, rsp, rsp_len);   /* a point not on the curve: refused */
+    return;
+  }
+  uint8_t *o = p.resp;
+  uint16_t n = der_put_hdr(o, 0x7C, (uint16_t)(2u + zl));
+  n = (uint16_t)(n + der_put_hdr(o + n, 0x82, zl));
+  memcpy(o + n, z, zl);
+  piv_port_wipe(z, sizeof(z));
+  p.resp_len = (uint16_t)(n + zl);
+  p.resp_off = 0;
+  send_resp(p.le, rsp, rsp_len);
+  if (p.resp_len == 0u) piv_port_wipe(p.resp, (size_t)(n + zl));   /* all sent: no copy of the secret stays */
+}
+
 static void finish_cert(uint8_t *rsp, uint16_t *rsp_len)
 {
+  if (!load(p.op_slot) || !p.slot.has_key) {
+    p.chain_len = 0;
+    sw(SW_MEMORY, rsp, rsp_len);
+    return;
+  }
   memcpy(p.slot.cert, p.chain, p.chain_len);
   p.slot.cert_len = p.chain_len;
   p.chain_len = 0;
-  if (!piv_port_save(&p.slot, NULL)) {
+  if (!piv_port_save(p.op_slot, &p.slot, NULL)) {
     p.loaded = false;
     sw(SW_MEMORY, rsp, rsp_len);
     return;
@@ -435,17 +553,24 @@ static void finish_cert(uint8_t *rsp, uint16_t *rsp_len)
   sw(SW_OK, rsp, rsp_len);
 }
 
-static void finish_pin(uint8_t *rsp, uint16_t *rsp_len)
+/* New PIN (change, unblock with the PUK) or new PUK. */
+static void finish_pin(piv_op_t op, uint8_t *rsp, uint16_t *rsp_len)
 {
-  memcpy(p.slot.pin, p.newpin, PIV_PIN_LEN);
+  if (op == PIV_OP_PUK) {
+    memcpy(p.pins.puk, p.newpin, PIV_PIN_LEN);
+  } else {
+    memcpy(p.pins.pin, p.newpin, PIV_PIN_LEN);
+    p.pins.tries = PIV_PIN_TRIES;
+  }
   piv_port_wipe(p.newpin, sizeof(p.newpin));
-  if (!piv_port_save(&p.slot, NULL)) {
-    p.loaded = false;
+  if (!piv_port_save_pins(&p.pins)) {
+    p.pins_loaded = false;
     p.verified = false;
     sw(SW_MEMORY, rsp, rsp_len);
     return;
   }
-  p.verified = true;
+  if (op == PIV_OP_PIN) p.verified = true;
+  else if (op == PIV_OP_UNBLOCK) p.verified = false;
   sw(SW_OK, rsp, rsp_len);
 }
 
@@ -454,10 +579,17 @@ piv_op_t piv_pending(void)
   return p.op;
 }
 
+uint32_t piv_confirm_arg(void)
+{
+  if (p.op == PIV_OP_NONE) return 0u;
+  return PIV_CONFIRM_ARG(p.op, p.op_slot < PIV_SLOTS ? SLOT_ID[p.op_slot] : 0u);
+}
+
 void piv_cancel(void)
 {
   p.op = PIV_OP_NONE;
   piv_port_wipe(p.hash, sizeof(p.hash));
+  piv_port_wipe(p.peer, sizeof(p.peer));
   piv_port_wipe(p.newpin, sizeof(p.newpin));
   p.chain_len = 0;
 }
@@ -465,9 +597,11 @@ void piv_cancel(void)
 void piv_resume(bool allowed, uint8_t *rsp, uint16_t *rsp_len)
 {
   piv_op_t op = p.op;
+  uint32_t arg = piv_confirm_arg();
   p.op = PIV_OP_NONE;
-  /* the application's "allowed" counts only after the owner held B4 on its screen (kconfirm.h) */
-  if (allowed && kernel_serving((const void *)piv_resume) && !kconfirm_take(KC_OP_PIV, 0u)) allowed = false;
+  /* the application's "allowed" counts only after the owner held B4 on its screen for this operation and
+   * slot (kconfirm.h) */
+  if (allowed && kernel_serving((const void *)piv_resume) && !kconfirm_take(KC_OP_PIV, arg)) allowed = false;
   if (op == PIV_OP_NONE) {
     sw(SW_COND_NOT_SAT, rsp, rsp_len);
     return;
@@ -478,9 +612,11 @@ void piv_resume(bool allowed, uint8_t *rsp, uint16_t *rsp_len)
     return;
   }
   if (op == PIV_OP_SIGN) finish_sign(rsp, rsp_len);
+  else if (op == PIV_OP_ECDH) finish_ecdh(rsp, rsp_len);
   else if (op == PIV_OP_GENERATE) finish_generate(rsp, rsp_len);
-  else if (op == PIV_OP_PIN) finish_pin(rsp, rsp_len);
-  else finish_cert(rsp, rsp_len);
+  else if (op == PIV_OP_PIN || op == PIV_OP_PUK || op == PIV_OP_UNBLOCK) finish_pin(op, rsp, rsp_len);
+  else if (op == PIV_OP_CERT) finish_cert(rsp, rsp_len);
+  else sw(SW_COND_NOT_SAT, rsp, rsp_len);
 }
 
 piv_status_t piv_apdu(const uint8_t *cmd, uint16_t len, uint8_t *rsp, uint16_t *rsp_len)
@@ -541,6 +677,7 @@ piv_status_t piv_apdu(const uint8_t *cmd, uint16_t len, uint8_t *rsp, uint16_t *
   }
 
   uint16_t r;
+  if (ins != INS_VERIFY && ins != INS_GENERAL_AUTH) p.pin_fresh = false;   /* 9C: the signature right after VERIFY */
   if (ins == INS_SELECT) {
     r = cmd_select(data, lc, p1);
   } else if (!p.selected) {
@@ -552,6 +689,7 @@ piv_status_t piv_apdu(const uint8_t *cmd, uint16_t len, uint8_t *rsp, uint16_t *
       case INS_GET_DATA:     r = cmd_get_data(data, lc, p1, p2); break;
       case INS_VERIFY:       r = cmd_verify(data, lc, p1, p2); break;
       case INS_CHANGE_REF:   r = cmd_change_ref(data, lc, p1, p2); break;
+      case INS_RESET_RETRY:  r = cmd_reset_retry(data, lc, p1, p2); break;
       case INS_GENERATE:     r = cmd_generate(data, lc, p1, p2); break;
       case INS_PUT_DATA:     r = cmd_put_data(data, lc, p1, p2); break;
       case INS_GENERAL_AUTH: r = cmd_general_auth(data, lc, p1, p2); break;
@@ -575,37 +713,60 @@ piv_status_t piv_apdu(const uint8_t *cmd, uint16_t len, uint8_t *rsp, uint16_t *
 
 /* ------------------------------------------------------------------ */
 
-bool piv_generate_now(void)
+bool piv_generate_now(uint8_t slot, uint8_t alg)
 {
-  if (kernel_serving((const void *)piv_generate_now) && !kconfirm_take(KC_OP_PIV, 0u)) return false;
+  uint8_t i = slot_index(slot);
+  if (i == NO_SLOT || piv_alg_len(alg) == 0u) return false;
+  if (kernel_serving((const void *)piv_generate_now) &&
+      !kconfirm_take(KC_OP_PIV, PIV_CONFIRM_ARG(PIV_OP_GENERATE, slot))) {
+    return false;
+  }
   p.loaded = false;
-  return generate();
+  return generate(i, alg);
 }
 
-bool piv_has_key(void)
+uint8_t piv_key_slots(void)
 {
-  return load() && p.slot.has_key;
+  uint8_t m = 0;
+  for (uint8_t i = 0; i < PIV_SLOTS; i++) {
+    if (load(i) && p.slot.has_key) m = (uint8_t)(m | 1u << i | (p.slot.alg == PIV_ALG_P384 ? 8u << i : 0u));
+  }
+  return m;
 }
 
-bool piv_public_key(uint8_t pub[65])
+uint16_t piv_public_key(uint8_t slot, uint8_t pub[PIV_PUB_MAX])
 {
-  if (!piv_has_key()) return false;
-  memcpy(pub, p.slot.pub, PIV_P256_PUB);
-  return true;
+  uint8_t i = slot_index(slot);
+  if (i == NO_SLOT || !load(i) || !p.slot.has_key) return 0u;
+  uint16_t pl = piv_alg_pub(p.slot.alg);
+  memcpy(pub, p.slot.pub, pl);
+  return pl;
 }
 
 uint8_t piv_pin_tries(void)
 {
-  return load() ? p.slot.tries : 0u;
+  return load_pins() ? p.pins.tries : 0u;
+}
+
+uint8_t piv_puk_tries(void)
+{
+  return load_pins() ? p.pins.puk_tries : 0u;
 }
 
 bool piv_pin_reset(void)
 {
-  if (kernel_serving((const void *)piv_pin_reset) && !kconfirm_take(KC_OP_PIV, 0u)) return false;
-  if (!load()) return false;
-  static const uint8_t def[PIV_PIN_LEN] = { '1', '2', '3', '4', '5', '6', 0xFF, 0xFF };
-  memcpy(p.slot.pin, def, sizeof(def));
-  p.slot.tries = PIV_PIN_TRIES;
+  if (kernel_serving((const void *)piv_pin_reset) && !kconfirm_take(KC_OP_PIV, PIV_CONFIRM_ARG(PIV_OP_PINRESET, 0u))) {
+    return false;
+  }
+  if (!load_pins()) return false;
+  static const uint8_t def_pin[PIV_PIN_LEN] = { '1', '2', '3', '4', '5', '6', 0xFF, 0xFF };
+  static const uint8_t def_puk[PIV_PIN_LEN] = { '1', '2', '3', '4', '5', '6', '7', '8' };
+  memcpy(p.pins.pin, def_pin, sizeof(def_pin));
+  memcpy(p.pins.puk, def_puk, sizeof(def_puk));
+  p.pins.tries = PIV_PIN_TRIES;
+  p.pins.puk_tries = PIV_PUK_TRIES;
   p.verified = false;
-  return piv_port_save(&p.slot, NULL);
+  if (piv_port_save_pins(&p.pins)) return true;
+  p.pins_loaded = false;
+  return false;
 }

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "bootupd.h"
+#include "ccid/piv.h"
 #include "../../bootloader/boot_image.h"
 #include "entries.h"
 #include "rtc_clock.h"
@@ -123,10 +124,25 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
       put(&a, arg == 1u ? "MERGE BACKUP" : "RESTORE BACKUP");
       put(&b, arg == 1u ? "adds new entries" : "replaces entries");
       break;
-    case KC_OP_PIV:
-      put(&a, "SMART CARD");
-      put(&b, "use the card key");
+    case KC_OP_PIV: {                         /* PIV_CONFIRM_ARG: the operation and the slot */
+      static const char hex[] = "0123456789ABCDEF";
+      char sl[5] = { ' ', hex[(arg >> 12) & 15u], hex[(arg >> 8) & 15u], 0, 0 };
+      const char *t2;
+      switch (arg & 0xFFu) {
+        case PIV_OP_SIGN:     put(&a, "PIV SIGN");  t2 = "use the card key"; break;
+        case PIV_OP_ECDH:     put(&a, "PIV DECRYPT"); t2 = "use the card key"; break;
+        case PIV_OP_GENERATE: put(&a, "NEW PIV KEY"); t2 = "old key is lost"; break;
+        case PIV_OP_CERT:     put(&a, "PIV CERT");  t2 = "new certificate"; break;
+        case PIV_OP_PIN:      put(&a, "PIV PIN");   t2 = "change the PIN"; sl[0] = 0; break;
+        case PIV_OP_PUK:      put(&a, "PIV PUK");   t2 = "change the PUK"; sl[0] = 0; break;
+        case PIV_OP_UNBLOCK:  put(&a, "PIV PIN");   t2 = "unblock, new PIN"; sl[0] = 0; break;
+        case PIV_OP_PINRESET: put(&a, "PIV PIN+PUK"); t2 = "back to default"; sl[0] = 0; break;
+        default:              put(&a, "SMART CARD"); t2 = "use the card key"; sl[0] = 0; break;
+      }
+      put(&a, sl);
+      put(&b, t2);
       break;
+    }
 #if INKVAULT_FIDO
     case KC_OP_FIDO: {                       /* "SIGN IN" / "NEW PASSKEY" + the site, from the kernel's request */
       char t1[KCONFIRM_LINE + 1u], t2[KCONFIRM_LINE + 1u];

@@ -5,8 +5,14 @@ tests where pcscd does not bind the reader (libccid only knows listed VID:PIDs).
   ccid_raw.py status                  GetSlotStatus (card present = vault unlocked)
   ccid_raw.py atr                     IccPowerOn -> ATR
   ccid_raw.py apdu <hex> [<hex>...]   power on, send APDUs (61xx answered with GET RESPONSE)
-  ccid_raw.py sign [--pin 123456]     SELECT, VERIFY, read the 9A certificate, one ECDSA signature
-                                      (hold B4 on the device), verified against the certificate key
+  ccid_raw.py sign [--slot 9a|9c] [--pin 123456]
+                                      SELECT, VERIFY, read the slot's certificate, one ECDSA signature
+                                      (hold B4 on the device), verified against the certificate key;
+                                      SHA-256 for a P-256 key, SHA-384 for a P-384 key
+  ccid_raw.py ecdh [--slot 9d]        key agreement with an ephemeral key of the certificate's curve (hold B4);
+                                      prints only whether both sides got the same secret
+  ccid_raw.py unblock [--pin 123456]  three wrong PINs (PIN blocked), RESET RETRY COUNTER with the default PUK
+                                      12345678 and the new PIN (hold B4), then VERIFY with it
 
 --pin on the command line is visible in ps: use it only with the published test PIN 123456.
 Never resets the USB device (the uConsole hub dislikes fast re-enumeration). Nothing secret is printed
@@ -125,53 +131,115 @@ def tlv(buf, i=0):
 
 
 SELECT = bytes.fromhex("00A4040009A00000030800001000")
+SLOTS = {"9a": (0x9A, 0x05), "9c": (0x9C, 0x0A), "9d": (0x9D, 0x0B)}     # slot -> (reference, certificate tag 5FC1xx)
 
 
-def cmd_sign(rd, pin):
+def pin_bytes(pin):
+    return pin.encode().ljust(8, b"\xff")
+
+
+def read_cert(rd, slot):
+    """Power on, SELECT, GET DATA of the slot's certificate -> DER (exits when there is no key)."""
     print("ATR", rd.power_on().hex())
     r, sw = rd.apdu(SELECT)
     print(f"SELECT {sw:04X}")
-    r, sw = rd.apdu(bytes.fromhex("00CB3FFF055C035FC10500"))
+    r, sw = rd.apdu(bytes([0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, SLOTS[slot][1], 0x00]))
     if sw != 0x9000:
-        sys.exit(f"no certificate in 9A ({sw:04X}): run 'ccid gen' on the device first")
+        sys.exit(f"no certificate in {slot.upper()} ({sw:04X}): run 'ccid gen {slot}' on the device first")
     _, obj, _ = tlv(r)
     _, cert, _ = tlv(obj)
-    print(f"certificate 9A: {len(cert)} bytes")
-    p = pin.encode().ljust(8, b"\xff")
-    r, sw = rd.apdu(bytes([0x00, 0x20, 0x00, 0x80, 8]) + p)
+    print(f"certificate {slot.upper()}: {len(cert)} bytes")
+    return cert
+
+
+def verify_pin(rd, pin):
+    r, sw = rd.apdu(bytes([0x00, 0x20, 0x00, 0x80, 8]) + pin_bytes(pin))
     print(f"VERIFY {sw:04X}")
     if sw != 0x9000:
         sys.exit("PIN not accepted")
-    msg = os.urandom(64)
-    h = hashlib.sha256(msg).digest()
-    ga = bytes([0x7C, 0x24, 0x82, 0x00, 0x81, 0x20]) + h
-    print("GENERAL AUTHENTICATE: hold B4 on the device (PIV SIGN)", flush=True)
+
+
+def general_auth(rd, alg, ref, body, what):
+    data = bytes([0x7C]) + der_len(len(body)) + body
+    print(f"GENERAL AUTHENTICATE: hold B4 on the device ({what})", flush=True)
     t0 = time.time()
-    r, sw = rd.apdu(bytes([0x00, 0x87, 0x11, 0x9A, len(ga)]) + ga + b"\x00")
+    r, sw = rd.apdu(bytes([0x00, 0x87, alg, ref, len(data)]) + data + b"\x00")
     print(f"GENERAL AUTHENTICATE {sw:04X} after {time.time() - t0:.1f} s")
     if sw != 0x9000:
         sys.exit(1)
     _, dyn, _ = tlv(r)
-    _, sig, _ = tlv(dyn)
-    try:
-        from cryptography import x509
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import ec
-        key = x509.load_der_x509_certificate(cert).public_key()
-        key.verify(sig, msg, ec.ECDSA(hashes.SHA256()))
-        print("signature VERIFIED with the certificate key")
-    except ImportError:
-        print("signature (verify elsewhere):", sig.hex(), "msg:", msg.hex(), "cert:", cert.hex())
+    _, val, _ = tlv(dyn)
+    return val
+
+
+def der_len(n):
+    return bytes([n]) if n < 0x80 else bytes([0x81, n])
+
+
+def cmd_sign(rd, pin, slot):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    cert = read_cert(rd, slot)
+    key = x509.load_der_x509_certificate(cert).public_key()
+    p384 = key.curve.key_size == 384
+    print(f"key: {'P-384' if p384 else 'P-256'}")
+    verify_pin(rd, pin)                                # 9C: right before the signature
+    msg = os.urandom(64)
+    h = (hashlib.sha384 if p384 else hashlib.sha256)(msg).digest()
+    sig = general_auth(rd, 0x14 if p384 else 0x11, SLOTS[slot][0], bytes([0x82, 0x00, 0x81, len(h)]) + h, "PIV SIGN")
+    key.verify(sig, msg, ec.ECDSA(hashes.SHA384() if p384 else hashes.SHA256()))
+    print("signature VERIFIED with the certificate key")
+
+
+def cmd_ecdh(rd, pin, slot):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    cert = read_cert(rd, slot)
+    card = x509.load_der_x509_certificate(cert).public_key()
+    p384 = card.curve.key_size == 384
+    print(f"key: {'P-384' if p384 else 'P-256'}")
+    eph = ec.generate_private_key(ec.SECP384R1() if p384 else ec.SECP256R1())
+    pt = eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    verify_pin(rd, pin)
+    z = general_auth(rd, 0x14 if p384 else 0x11, SLOTS[slot][0], bytes([0x82, 0x00, 0x85, len(pt)]) + pt, "PIV KEY")
+    want = eph.exchange(ec.ECDH(), card)
+    print(f"shared secret {len(z)} bytes: " + ("MATCHES the computer's side" if z == want else "DIFFERS"))
+    if z != want:
+        sys.exit(1)
+
+
+def cmd_unblock(rd, pin):
+    rd.power_on()
+    r, sw = rd.apdu(SELECT)
+    r, sw = rd.apdu(bytes([0x00, 0x20, 0x00, 0x80]))
+    print(f"PIN status {sw:04X}")
+    for _ in range(3):
+        r, sw = rd.apdu(bytes([0x00, 0x20, 0x00, 0x80, 8]) + pin_bytes("000000"))
+    print(f"three wrong PINs: {sw:04X}")
+    if sw != 0x6983:
+        sys.exit("PIN not blocked")
+    print("RESET RETRY COUNTER: hold B4 on the device (UNBLOCK PIV PIN)", flush=True)
+    t0 = time.time()
+    r, sw = rd.apdu(bytes([0x00, 0x2C, 0x00, 0x80, 16]) + pin_bytes("12345678") + pin_bytes(pin))
+    print(f"RESET RETRY COUNTER {sw:04X} after {time.time() - t0:.1f} s")
+    r, sw2 = rd.apdu(bytes([0x00, 0x20, 0x00, 0x80, 8]) + pin_bytes(pin))
+    print(f"VERIFY with the new PIN {sw2:04X}")
+    if sw != 0x9000 or sw2 != 0x9000:
+        sys.exit(1)
+    print("PIN UNBLOCKED with the PUK")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["status", "atr", "apdu", "sign"])
+    ap.add_argument("cmd", choices=["status", "atr", "apdu", "sign", "ecdh", "unblock"])
     ap.add_argument("apdus", nargs="*")
     ap.add_argument("--pin", default="123456")
+    ap.add_argument("--slot", choices=sorted(SLOTS), help="sign: 9a (default) or 9c; ecdh: 9d")
     ap.add_argument("--interface", type=int, default=6, help="CCID interface number (6 debug, 4 demo)")
     ap.add_argument("--claim-wait", type=float, default=90.0, help="seconds to wait while pcscd holds the interface")
-    a = ap.parse_args()
+    a = ap.parse_intermixed_args()          # "apdu --interface 6 <hex> <hex>" as well as "apdu <hex> --interface 6"
     rd = Reader(a.interface, a.claim_wait)
     try:
         if a.cmd == "status":
@@ -184,8 +252,12 @@ def main():
             for h in a.apdus:
                 r, sw = rd.apdu(bytes.fromhex(h))
                 print(f"{h} -> {r.hex()} {sw:04X}")
+        elif a.cmd == "sign":
+            cmd_sign(rd, a.pin, a.slot or "9a")
+        elif a.cmd == "ecdh":
+            cmd_ecdh(rd, a.pin, a.slot or "9d")
         else:
-            cmd_sign(rd, a.pin)
+            cmd_unblock(rd, a.pin)
     finally:
         rd.close()
 

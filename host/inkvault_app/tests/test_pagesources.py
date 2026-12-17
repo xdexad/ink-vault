@@ -68,12 +68,12 @@ class CiTests(unittest.TestCase):
         return ps.fetch_ci("owner/repo", FakeRun(answer), which)
 
     def test_command_and_parse(self):
-        run = FakeRun(Proc(0, json.dumps([{"status": "completed", "conclusion": "success", "workflowName": "CI",
+        run = FakeRun(Proc(0, json.dumps([{"status": "completed", "conclusion": "success", "name": "CI",
                                             "createdAt": "2026-12-15T09:50:00Z"}])))
         r = ps.fetch_ci("owner/repo", run, lambda n: "/usr/bin/gh")
         argv, kw = run.calls[0]
         self.assertEqual(argv[:6], ["/usr/bin/gh", "run", "list", "--repo", "owner/repo", "--limit"])
-        self.assertIn("status,conclusion,workflowName,createdAt", argv)
+        self.assertIn("status,conclusion,name,createdAt", argv)
         self.assertTrue(kw["timeout"] > 0)
         self.assertEqual(kw["env"]["GH_PROMPT_DISABLED"], "1")
         self.assertEqual(ci_gauge(r, self.NOW), ("ci", 100, "ok"))
