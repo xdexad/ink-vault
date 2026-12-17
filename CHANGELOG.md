@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 — 2026-12-17
+
+Firmware and desktop app 1.8.0. A vault made with an earlier version opens unchanged; paired computers stay paired
+and learn the device's fingerprint code at the next unlock. The link protocol is 10 (merge restore, fingerprint in
+the device proof): update the firmware and the desktop app together. A device with 1.3.0 or later updates over USB
+(`release/inkvault-1.8.0.ivfw`); the bootloader is the same as in 1.5.0. From 1.2.0 or earlier, flash the
+`_full.hex` once with the ST-LINK.
+
+### New
 
 - **Smart card: three slots, P-384, PUK** (`CCID=ON`): keys in slots 9A (authentication), 9C (digital signature,
   PIN right before every signature) and 9D (key management: ECDH key agreement for decryption), each ECC P-256 or
@@ -9,9 +17,6 @@
   operation is held with B4; the kernel's band names the operation and the slot, and the hold allows only that.
   Console: `ccid gen [9a|9c|9d] [p256|p384]`, `ccid pub [slot]`, `ccid status` (keys, PIN and PUK tries),
   `ccid selftest` (both curves). Older devices keep their 9A key and PIN.
-- Status page `ci` source: asks `gh` for the run's `name` instead of `workflowName`, which older `gh` releases
-  (2.4, Ubuntu 22.04) do not know; there the gauge showed "gh err" for every repository. Checked against a real
-  repository: last run, and "gh auth" with a bad token.
 - **Vix's mood** (geek theme): on the idle screen the fox shows what she makes of the vault's safety, the most
   urgent first, in her face and one line: "fill blocked!", wrong PINs typed before this unlock, "weaker settings"
   (a later or no auto-lock, the USB-loss lock off), "backup due", "check passwords" (reused or weak; the password
@@ -40,6 +45,22 @@
   after a backup is sent or the backup words are saved. Console: `ui scene foxfire|scared`.
 - **Vix reads the status page**: while the computer's page is up she sits beside the clock, alert when a gauge is
   over 90 % or says it failed, suspicious over 75 %. Console: `ui page alert`.
+
+### Fixed
+
+- Status page `ci` source: asks `gh` for the run's `name` instead of `workflowName`, which older `gh` releases
+  (2.4, Ubuntu 22.04) do not know; there the gauge showed "gh err" for every repository. Checked against a real
+  repository: last run, and "gh auth" with a bad token.
+
+### Tests and tools
+
+- Real-browser end-to-end runs on the test computer with the board: 3 hostile focus pages and 33 sign-in flows and
+  site cases in Firefox, judged by what the build can do (one hold per page without `FLOW`, the password change
+  only with `NEWPW`); a case that did not run is a failure, not a pass.
+- Demo video tools: `host/e2e/screencast_grim.py` (screencast on wlroots desktops), `host/e2e/video_compose.py`
+  (the screen, the device's e-paper and captions in one 1080p video, plus an .srt).
+- Board check `piv` (smart card: both curves, 9C signature checked on the computer, 9D key agreement compared with
+  the computer's, PUK unblock). The board lock is shared by every working tree on a computer.
 
 ## 1.7.0 — 2026-12-16
 
