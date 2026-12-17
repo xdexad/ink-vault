@@ -10,7 +10,7 @@ link, the audit log, payment cards and the host status line; v5 adds paired comp
 computer reopens the encrypted link after an unlock without a new code); v6 adds APPEND (long notes); v7 adds
 DEVICE_PROOF (the device proves which chip it is, also while locked); v8 adds BOOT_UPDATE (the firmware replaces
 the bootloader); v9 adds HOST_PAGE (the computer's status page in its own words, encrypted link only); v10 adds the merge option of
-RESTORE and the device fingerprint after the DEVICE_PROOF answer. Each version is a superset of the previous one;
+RESTORE and the device fingerprint after the DEVICE_PROOF answer (on request, flag byte 01). Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -102,7 +102,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x32 | PAIR_REVEAL | `host_pub` 65 B | 7 (SAS on the e-paper) → POLL → — (v4, option SECURE) |
 | 0x31 | SECURE | `counter u32`, ciphertext, tag 16 B | the same, device → host (v4, option SECURE) |
 | 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
-| 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B ‖ (v10) fingerprint 5 B; works locked and plain (v7, see "Device proof") |
+| 0x34 | DEVICE_PROOF | `challenge` 32 B, or (v10) `challenge` ‖ `01` | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B, and after `01` also the fingerprint 5 B (v10; firmware before v10 answers "bad length" to 33 bytes, so ask again with 32); works locked and plain (v7, see "Device proof") |
 | 0x35 | BOOT_UPDATE | `sub u8` + data, see "Bootloader self-update" | `status u8` (+ check data); install: 7 → POLL → `status u8` (v8; needs a session) |
 | 0x36 | HOST_PAGE | `ver u8 = 1`, `flags u8`, `n u8` (0–6), n × {`pct u8`, `llen u8`, label, `tlen u8`, text}, [`nlen u8`, note] | — (v9; inside SECURE only; see "Status page") |
 

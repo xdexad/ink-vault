@@ -382,7 +382,9 @@ class Device:
         learned at an authenticated pairing or resume)."""
         import os
         challenge = os.urandom(32) if challenge is None else bytes(challenge)
-        st, data = self.exchange(wire.CMD_DEVICE_PROOF, challenge)
+        st, data = self.exchange(wire.CMD_DEVICE_PROOF, challenge + b"\x01")   # v10: with the fingerprint
+        if st == wire.BAD_LENGTH:                                               # firmware before v10
+            st, data = self.exchange(wire.CMD_DEVICE_PROOF, challenge)
         if st != wire.OK:
             raise LinkError("device proof: %s" % wire.STATUS.get(st, st), st)
         fp = bytes(data[129:134]) if len(data) >= 134 else None

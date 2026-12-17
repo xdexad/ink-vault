@@ -31,7 +31,7 @@ the device proof): update the firmware and the desktop app together. A device wi
 - **Device settings with a backup**: the desktop app keeps the device settings (nothing secret) next to each
   backup it makes; "Settings…" puts them back, each change shown old → new on the device and held with B4.
 - **The fingerprint code in the app's unlock gate**: the device adds its public fingerprint to the device proof
-  answer (link protocol 10); the computer stores it at the pairing (or at the next unlock of an older pairing),
+  answer when the app asks for it (link protocol 10; older apps get the answer they know); the computer stores it at the pairing (or at the next unlock of an older pairing),
   and the app's "Unlock InkVault on the device" card names the code the lock screen must show before the PIN.
 - **2FA QR codes for a phone**: the backup export has a new format, `totp-qr`: an HTML page with one QR code per 2FA
   secret (otpauth URI) to scan with an authenticator app. Made on the computer from a backup opened with the six

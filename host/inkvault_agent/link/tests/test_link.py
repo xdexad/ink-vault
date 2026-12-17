@@ -579,15 +579,19 @@ class FakeSerial:
     def proof(self, chal):
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-        if self.proof_priv is None or len(chal) != 32:
+        if self.proof_priv is None:
             return 1, b""
+        want_fp = len(chal) == 33 and chal[32] == 1 and self.proto >= 10     # v10 asks with a flag byte
+        if len(chal) != 32 and not want_fp:
+            return 2, b""                                                     # bad length (also: v7..v9 and 33)
+        chal = chal[:32]
         pub = self.proof_priv.public_key().public_bytes(serialization.Encoding.X962,
                                                         serialization.PublicFormat.UncompressedPoint)
         r, s = decode_dss_signature(self.proof_priv.sign(wire.PROOF_DOMAIN + bytes(chal),
                                                           self.ec.ECDSA(hashes.SHA256())))
         if self.proof_bad:
             s ^= 1
-        fp = b"\x39\xe6\x2a\x7b\x12" if self.proto >= 10 else b""    # v10: the fingerprint after the signature
+        fp = b"\x39\xe6\x2a\x7b\x12" if want_fp else b""             # v10: the fingerprint after the signature
         return 0, pub + r.to_bytes(32, "big") + s.to_bytes(32, "big") + fp
 
     def reset_input_buffer(self):
@@ -861,6 +865,24 @@ class DeviceProof(unittest.TestCase):
         f.st, f.locked = "none", True                       # locked, no session: the check still works
         dev2 = Device(f, pairs=self.store)
         self.assertEqual(dev2.check_device(), {"state": "verified", "code": None})   # v7: no fingerprint sent
+
+    def test_fingerprint_only_when_asked(self):
+        """v10 firmware adds the fingerprint only after the 0x01 flag byte: an older app (exactly 32 bytes, expects
+        129 bytes back) keeps working; the new app falls back to 32 bytes on firmware before v10."""
+        from inkvault_agent.link import Device
+        f = self._fake(proto=10)
+        chal = os.urandom(32)
+        st, ans = f.proof(chal)                                  # what an app before 1.8.0 sends
+        self.assertEqual((st, len(ans)), (0, 129))
+        self.assertTrue(wire.verify_device_proof(chal, ans)[1])
+        st, ans = f.proof(chal + b"\x01")
+        self.assertEqual((st, len(ans), ans[129:]), (0, 134, b"\x39\xe6\x2a\x7b\x12"))
+        self.assertEqual(f.proof(chal + b"\x02")[0], 2)          # an unknown flag: bad length
+        r = Device(f, pairs=self.store).device_proof()
+        self.assertEqual((r["valid"], r["fp"]), (True, b"\x39\xe6\x2a\x7b\x12"))
+        old = self._fake(proto=9)
+        r = Device(old, pairs=self.store).device_proof()
+        self.assertEqual((r["valid"], r["fp"]), (True, None))
 
     def test_pairing_learns_the_fingerprint_code(self):
         from inkvault_agent.link import Device

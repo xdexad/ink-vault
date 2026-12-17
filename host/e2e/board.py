@@ -672,6 +672,45 @@ def daemon_call(py):
     return (r.stdout or "") + (r.stderr or "")
 
 
+def _link_tool(args, uart, stdin_text=None, timeout=90):
+    """firmware/tools/inkvault_link.py <args> on the computer with the board; each "hold B4" prompt is answered with
+    the console's emulated hold. -> (rc, stdout lines). stdin_text (e.g. a synthetic password) is never printed."""
+    cmd = "%s; cd $HOME/%s/firmware/tools && python3 -u inkvault_link.py %s" % (DESK_ENV, PI_DIR, args)
+    p = subprocess.Popen(SSH + [cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True)
+    if stdin_text is not None:
+        p.stdin.write(stdin_text + "\n")
+    p.stdin.close()
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
+    lines = []
+    try:
+        for ln in p.stdout:
+            lines.append(ln.rstrip("\n"))
+            if "hold B4" in ln:
+                time.sleep(1.5)                       # the kernel's band comes up first
+                uart.cmd("long 4 1300", 1.8)
+    finally:
+        timer.cancel()
+        p.wait()
+    return p.returncode, lines
+
+
+def restore_demo_password(uart, title):
+    """Put the synthetic password of `title` from host/demo_vault.json back on the device (after a change-password
+    case that saved a new one), so later cases and runs type what the demo vault says. -> problem text or None."""
+    entry = next((e for e in keyboard_mock.load_vault(keyboard_mock.DEFAULT_VAULT) if e.get("title") == title), None)
+    if not entry or not entry.get("password"):
+        return "no demo password for %s" % title
+    rc, lines = _link_tool("list", uart)
+    eid = next((ln.split()[0] for ln in lines if ln.strip() and ln.split()[0].isdigit() and ln.rstrip().endswith(title)),
+               None)
+    if rc or not eid:
+        return "entry %s not found on the device (list rc %s)" % (title, rc)
+    rc, lines = _link_tool("edit %s --password-stdin" % eid, uart, stdin_text=entry["password"])
+    return None if rc == 0 else "restoring the %s password failed: %s" % (title, (lines or ["?"])[-1][:120])
+
+
 def device_caps():
     """What the connected build can do (GET_INFO): {"flow_grant", "new_password", ...}; {} when unknown. In laptop
     mode the app has let go of the port by now (LaptopSetup)."""
@@ -689,6 +728,25 @@ def daemon_status():
         return json.loads(out[out.index("{"):])
     except ValueError:
         return {}
+
+
+def app_start():
+    """Start the desktop app (inkvaultd) from THIS tree on the computer with the board, not the systemd unit, which
+    may run another checkout. -> its pid (str) or None."""
+    out = subprocess.run(SSH + ["%s; export XDG_RUNTIME_DIR=/run/user/$(id -u); cd $HOME/%s/host && "
+                                "{ setsid nohup python3 -m inkvault_app daemon >/tmp/iv_app_test.log 2>&1 "
+                                "</dev/null & echo @@PID $!; }" % (DESK_ENV, PI_DIR)],
+                         capture_output=True, text=True, timeout=30).stdout
+    pid = next((x.split()[1] for x in out.splitlines() if x.startswith("@@PID ")), None)
+    end = time.time() + 30
+    while pid and time.time() < end and not (daemon_status().get("gate") or {}).get("state"):
+        time.sleep(2.0)
+    return pid
+
+
+def app_stop(pid):
+    if pid and pid.isdigit():
+        subprocess.run(SSH + ["kill %s" % pid], capture_output=True, timeout=30)
 
 
 def audit_check(uart, timeout=60):
@@ -880,6 +938,10 @@ def _main_flows(cases, a):
                     if ver:
                         import keyboard_mock as km
                         probs += verify_login(ver["entry"], ver["mode"], uart, km.load_vault(km.DEFAULT_VAULT))
+                    if ans == "save" and ver:         # the device now holds a new password: back to the demo one
+                        why = restore_demo_password(uart, ver["entry"])
+                        if why:
+                            probs.append(why)
             fails += bool(probs)
             print("%s %-28s %-9s %5.1f s  %d hold(s)  %s" % (
                 "ok  " if not probs else "FAIL", c["id"], r.get("status"), time.monotonic() - t0,

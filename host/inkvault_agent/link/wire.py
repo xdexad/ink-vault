@@ -150,7 +150,8 @@ def decode_settings(d):
             "usb_lock": usb_lock, "host_info": host_info, "list_order": list_order, "theme": theme}
 CMD_AUDIT_READ, CMD_POINTER_CLICK = 0x23, 0x24
 CMD_PAIR_COMMIT, CMD_SECURE, CMD_PAIR_REVEAL, CMD_PAIR_RESUME = 0x30, 0x31, 0x32, 0x33
-CMD_DEVICE_PROOF = 0x34          # v7: challenge (32) -> proof key (65) + r (32) + s (32); works locked
+CMD_DEVICE_PROOF = 0x34          # v7: challenge (32) -> proof key (65) + r (32) + s (32); works locked;
+                                 # v10: challenge + 0x01 -> the same + the fingerprint (5)
 CMD_BOOT_UPDATE = 0x35           # v8: bootloader self-update: sub 0 begin, 1 write (off u32, bytes), 2 check, 3 install
 BOOT_UPDATE_STATUS = ("ok", "nothing staged", "bad offset", "flash error", "firmware too large to stage",
                       "not a bootloader file", "signed with a key the installed bootloader does not trust",
@@ -191,6 +192,7 @@ def verify_device_proof(challenge, answer):
 # status byte
 OK, FRAME, DENIED, VALUE, BUSY, PENDING, LOCKED, NO_SESSION, NOT_FOUND = 0, 3, 4, 5, 6, 7, 8, 9, 10
 NO_FILL, NOT_PAIRED = 16, 17
+BAD_LENGTH = 2
 UNKNOWN = 1                 # unknown command (older firmware)
 STATUS = {0: "OK", 1: "unknown command", 2: "bad length", 3: "bad frame", 4: "denied",
           5: "bad value", 6: "busy (another request or the device screen is busy)", 7: "pending",

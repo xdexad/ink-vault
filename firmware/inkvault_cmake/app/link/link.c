@@ -231,15 +231,20 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
       return link_vault_host_status(p, plen);
     case LINK_CMD_HOST_PAGE:                             /* the computer's words: only inside SECURE */
       return link_vault_host_page(p, plen, in_secure);
-    case LINK_CMD_DEVICE_PROOF:                          /* works locked: the computer checks the device first */
-      if (plen != DEVPROOF_CHALLENGE) return LINK_ERR_LENGTH;
-      if (max < DEVPROOF_ANSWER) return LINK_ERR_LENGTH;
+    case LINK_CMD_DEVICE_PROOF: {                        /* works locked: the computer checks the device first */
+      /* challenge (32 bytes): pub || r || s, as since v7. challenge || 0x01 (v10): the public fingerprint shown on
+       * the device follows. Only on request, so an older app that expects exactly 129 bytes keeps working. */
+      bool want_fp = plen == DEVPROOF_CHALLENGE + 1u && p[DEVPROOF_CHALLENGE] == 0x01u;
+      if (plen != DEVPROOF_CHALLENGE && !want_fp) return LINK_ERR_LENGTH;
+      if (max < DEVPROOF_ANSWER + (want_fp ? DEVFP_LEN : 0u)) return LINK_ERR_LENGTH;
       if (!devproof_answer(p, out)) return LINK_ERR_DEVICE;
       *olen = DEVPROOF_ANSWER;
-      if (max >= DEVPROOF_ANSWER + DEVFP_LEN && devfp_get(&out[DEVPROOF_ANSWER])) {
-        *olen = DEVPROOF_ANSWER + DEVFP_LEN;             /* v10: the public fingerprint shown on the device */
+      if (want_fp) {
+        if (!devfp_get(&out[DEVPROOF_ANSWER])) return LINK_ERR_DEVICE;
+        *olen = DEVPROOF_ANSWER + DEVFP_LEN;
       }
       return LINK_OK;
+    }
     default:
 #if INKVAULT_SECURE_LINK
       link_vault_set_out_max(max);

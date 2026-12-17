@@ -674,25 +674,21 @@ def check_enroll(uart):
 
 def check_gate(uart):
     """inkvaultd's gate follows the device: locked -> 'locked' (vault/fills refused), unlocked -> 'ok';
-    pin_off reported on the debug build. Starts inkvaultd (systemd user unit) when it is not running and
-    stops it again afterwards, so the check also runs unattended."""
+    pin_off reported on the debug build. Starts inkvaultd from this tree when it is not running (not the systemd
+    unit, which may run an older checkout) and stops it again afterwards, so the check also runs unattended."""
     bad = []
-    started = False
+    started = None
     if not board.daemon_status():
-        print("inkvaultd not running: starting it for this check")
-        ssh("export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start inkvaultd", timeout=30)
-        started = True
-        end = time.time() + 30
-        while time.time() < end and not (board.daemon_status().get("gate") or {}).get("state"):
-            time.sleep(2.0)
+        print("inkvaultd not running: starting it from this tree for this check")
+        started = board.app_start()
         if not board.daemon_status():
-            print("FAIL inkvaultd did not start (systemctl --user status inkvaultd)")
+            print("FAIL inkvaultd did not start (/tmp/iv_app_test.log)")
+            board.app_stop(started)
             return 1
     try:
         return _gate_steps(uart, bad)
     finally:
-        if started:
-            ssh("export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop inkvaultd", timeout=30)
+        board.app_stop(started)
 
 
 def _gate_steps(uart, bad):
@@ -2330,7 +2326,7 @@ import os
 out = []
 for i in range(2):
     c = os.urandom(32)
-    st, d = dev.exchange(0x34, c)
+    st, d = dev.exchange(0x34, c + (b"\\x01" if i else b""))   # the second one asks for the fingerprint (v10)
     out.append([c.hex(), st, d.hex()])
 st, _ = dev.exchange(0x34, bytes(31))
 print("@@RESULT " + json.dumps({"tries": out, "short": st, "info": dev.info()["unlocked"]}))
@@ -2339,15 +2335,18 @@ print("@@RESULT " + json.dumps({"tries": out, "short": st, "info": dev.info()["u
             bad.append("%s: no result from the link: %s" % (tag, lines[-3:]))
             return None
         keys = set()
-        for c, st, d in res["tries"]:
+        for i, (c, st, d) in enumerate(res["tries"]):
             if st != 0:
                 bad.append("%s: status %d" % (tag, st))
                 continue
-            key, ok = wire.verify_device_proof(bytes.fromhex(c), bytes.fromhex(d))
+            ans = bytes.fromhex(d)
+            if len(ans) != (134 if i else 129):            # plain: as before v10 (older apps); flag 0x01: + fingerprint
+                bad.append("%s: answer %d bytes, expected %d" % (tag, len(ans), 134 if i else 129))
+            key, ok = wire.verify_device_proof(bytes.fromhex(c), ans[:129])
             keys.add(key)
             if not ok:
                 bad.append("%s: the signature does not verify" % tag)
-        if len({d[130:] for _, _, d in res["tries"]}) != 2:
+        if len({d[130:258] for _, _, d in res["tries"]}) != 2:
             bad.append("%s: two challenges, the same signature" % tag)
         if res["short"] != 2:
             bad.append("%s: a 31-byte challenge gave status %d, expected 2 (length)" % (tag, res["short"]))
