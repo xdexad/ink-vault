@@ -29,8 +29,9 @@ from inkvault_agent.perceive import atspi  # noqa: E402
 
 def close_automount_dialog():
     """The uConsole file manager opens "Removable medium is inserted" every time the board's USB drive
-    re-enumerates (flash / reset) and that dialog takes the keyboard from Firefox. Test harness only:
-    press its Cancel button through AT-SPI. Returns the number of dialogs closed."""
+    re-enumerates (flash / reset) and that dialog takes the keyboard from Firefox; while the vault is locked the drive
+    has no medium and each reconnect leaves an "Error" dialog ("Error mounting /dev/sda ..."). Test harness only:
+    press their Cancel / OK button through AT-SPI. Returns the number of dialogs closed."""
     try:
         import gi
         gi.require_version("Atspi", "2.0")
@@ -44,14 +45,19 @@ def close_automount_dialog():
             continue
         for j in range(app.get_child_count()):
             win = app.get_child_at_index(j)
-            if win is None or "removable" not in (win.get_name() or "").lower():
+            title = (win.get_name() or "").lower() if win is not None else ""
+            if "removable" in title:
+                button = "cancel"
+            elif title == "error":
+                button = "ok"
+            else:
                 continue
             stack = [win]
             while stack:
                 n = stack.pop()
                 try:
                     if n.get_role_name() == "push button" and \
-                            (n.get_name() or "").replace("_", "").strip().lower() == "cancel":
+                            (n.get_name() or "").replace("_", "").strip().lower() == button:
                         n.get_action_iface().do_action(0)
                         closed += 1
                         break
@@ -234,11 +240,11 @@ def main():
                          "value of that field type (e.g. exp-year=cc_exp_year; reported as a boolean)")
     ap.add_argument("--llm", help="llama-server URL (default: rules only)")
     ap.add_argument("--close-dialogs", action="store_true",
-                    help="only close the file manager's 'Removable medium' dialog (after a flash / reset)")
+                    help="only close the file manager's 'Removable medium' and 'Error' (mounting) dialogs")
     a = ap.parse_args()
     n = close_automount_dialog()           # before every case: the dialog would hold the keyboard
     if n:
-        print("@@LOG closed %d 'Removable medium' dialog(s) (test harness)" % n, flush=True)
+        print("@@LOG closed %d file manager dialog(s) (test harness)" % n, flush=True)
         import time
         time.sleep(1.0)
     if a.close_dialogs:

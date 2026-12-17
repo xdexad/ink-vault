@@ -10,6 +10,9 @@ handled by the running inkvaultd), so the recording shows the real product path.
     IV_LOCK_OWNER=qa python3 host/e2e/video_run.py --no-screencast  # the screen is recorded separately
     IV_LOCK_OWNER=qa python3 host/e2e/video_run.py --dry            # print the plan, touch nothing
 
+On a wlroots desktop (the uConsole's labwc) use IV_SCREENCAST=host/e2e/screencast_grim.py; then
+host/e2e/video_compose.py renders the final video from the output folder (screen + e-paper + captions).
+
 Output in $IV_VIDEO_OUT (default: the local video work folder, git-ignored):
   screen.webm + screen.json   GNOME Shell screencast ($IV_SCREENCAST, the local screencast tool), {start, stop} epoch s
   fb/<NN>_<step>_<event>.png  the e-paper frame buffer at each key moment (scale 3)
@@ -25,7 +28,8 @@ card checkout (CVV left to the owner, Pay never pressed) · flow multi-step sign
 app (the inkvaultd window: device, vault, history, settings).
 
 Each step first checks that the active keyboard layout is US (the device types as a US keyboard).
-Needs: the board lock (IV_LOCK_OWNER), the vault unlocked BEFORE the recording (no PIN on camera), inkvaultd
+Needs: the board lock (IV_LOCK_OWNER), the vault unlocked BEFORE the recording (no PIN on camera; with IV_PIN set
+the run unlocks it on the console first, only while all 3 attempts are left), inkvaultd
 running, an idle laptop with nothing else on screen (the fill acts on the active window; the test Firefox starts
 as a new window so it has the focus). Synthetic data only: demo sites on localhost, the demo vault, the published
 test card.
@@ -143,10 +147,13 @@ class Run:
     @staticmethod
     def layout_us():
         """The device types as a US keyboard: under another active layout the text comes out wrong (and the demo
-        sites accept any value). GNOME: the first entry of input-sources mru-sources is the active layout."""
+        sites accept any value). GNOME: the first entry of input-sources mru-sources is the active layout; an empty list
+        (or no GNOME, e.g. labwc with the default XKB layout) counts as US."""
         r = subprocess.run(["gsettings", "get", "org.gnome.desktop.input-sources", "mru-sources"],
                            capture_output=True, text=True)
-        first = r.stdout.strip().strip("[]").split("),")[0] if r.returncode == 0 else ""
+        out = r.stdout.strip()
+        out = out[len("@a(ss)"):].strip() if out.startswith("@a(ss)") else out     # typed empty list: "@a(ss) []"
+        first = out.strip("[]").split("),")[0].strip() if r.returncode == 0 else ""
         return (not first) or "'us'" in first, first
 
     def step(self, spec, fresh=False):
@@ -176,10 +183,34 @@ class Run:
         time.sleep(HERO_S if step == "phish" else AFTER_S)
         return ok
 
+    @staticmethod
+    def app_windows():
+        out = rehearsal.remote("python3 -m inkvault_app ctl status")
+        try:
+            return int(json.loads(out[out.index("{"):])["daemon"].get("ui_windows", 0))
+        except (ValueError, KeyError, TypeError):
+            return 0
+
     def app_views(self):
-        for view in APP_VIEWS:
+        """The app window starts behind the test Firefox (a compositor like labwc does not raise new windows), and the
+        Firefox closes only once the window is connected: the desktop itself never shows on camera."""
+        for i, view in enumerate(APP_VIEWS):
             t = time.time()
-            rehearsal.remote("python3 -m inkvault_app ctl open %s" % view)
+            n0 = self.app_windows()                   # may still count a window closed a moment ago
+            out = rehearsal.remote("python3 -m inkvault_app ctl open %s" % view)
+            if i == 0:
+                if "opened" in out:                   # a new window can take 20 s to start on an ARM computer
+                    end, low = time.monotonic() + 60, n0
+                    while time.monotonic() < end:
+                        n = self.app_windows()
+                        low = min(low, n)
+                        if n > low or (n and n > n0):  # a new event stream (the stale one may drop first)
+                            break
+                        time.sleep(1.0)
+                    time.sleep(3.0)                   # its first page renders
+                subprocess.run(["pkill", "-f", "--", "--profile " + board.FF_PROFILE], capture_output=True)
+                rehearsal.remote("python3 e2e/browser_case.py --close-dialogs")   # file manager leftovers
+                time.sleep(1.0)
             self.event("app", "open_" + view, t_cmd=t)
             time.sleep(4.0)
         self.fb("app", "device")
@@ -196,7 +227,7 @@ def demo_server():
 
 
 def app_window_pids():
-    r = subprocess.run(["pgrep", "-f", "--", "common/inkvault/firefox"], capture_output=True, text=True)
+    r = subprocess.run(["pgrep", "-f", "--", "common/inkvault/firefox|--class=InkVault"], capture_output=True, text=True)
     return set(r.stdout.split())
 
 
@@ -224,8 +255,16 @@ def main():
         return 0
     board.require_lock(os.environ.get("IV_LOCK_OWNER", "qa"))
     os.makedirs(os.path.join(OUT, "fb"), exist_ok=True)
-    gate = rehearsal.remote("python3 -m inkvault_app ctl status")
-    if '"state": "ok"' not in gate:
+    uart = board.Uart()
+    if os.environ.get("IV_PIN") and not board.console_unlock(uart):   # before the recording: no PIN on camera
+        raise SystemExit("the vault is locked and the console PIN is not usable (an attempt was used)")
+    uart.close()
+    for _ in range(10):                      # the app sees the unlock within a few seconds
+        gate = rehearsal.remote("python3 -m inkvault_app ctl status")
+        if '"state": "ok"' in gate:
+            break
+        time.sleep(2)
+    else:
         raise SystemExit("inkvaultd is not ready (gate not ok): unlock the device / start the app first")
     shutil.rmtree(board.FF_PROFILE, ignore_errors=True)       # clean cookies: every site starts signed out
     app_before = app_window_pids()          # the user's own app window stays; the ones this run opens close
@@ -234,9 +273,14 @@ def main():
     run.uart = board.Uart()
     if "screen list" not in run.uart.cmd("ui", 0.5):
         run.uart.cmd("press 2", 1.5)                # off the idle screen before the recording starts
+    rehearsal.remote("python3 e2e/browser_case.py --close-dialogs")   # no file manager dialogs on camera
     # the test window starts before the recording (a new window gets the focus), so the video starts clean
     board.open_firefox("http://localhost:8800/demo")
-    time.sleep(2.0)
+    for _ in range(30):                          # a cold Firefox on an ARM computer takes a while: no desktop on camera
+        time.sleep(1.0)
+        if rehearsal.probe().get("path") == "/demo":
+            break
+    time.sleep(1.0)
     cast = None
     if not a.no_screencast:
         if not SCREENCAST:
@@ -259,7 +303,7 @@ def main():
             time.sleep(1.0)
             cast.send_signal(signal.SIGINT)
             try:
-                cast.wait(timeout=15)
+                cast.wait(timeout=600)              # it encodes after the stop (a few minutes on an ARM computer)
             except subprocess.TimeoutExpired:
                 cast.kill()
         run.uart.close()

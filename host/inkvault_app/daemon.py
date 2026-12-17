@@ -208,7 +208,7 @@ class App:
                        "port": self.http.port, "fill_mode": self.fills.mode,
                        "fill_available": self.fills.available, "fill_running": self.fills.running,
                        "flows": self.fills.flows, "can_resume": self.fills.can_resume(),
-                       "last_event": self.bus.last_id},
+                       "last_event": self.bus.last_id, "ui_windows": self.http.ui_clients},
             "device": self.devices.state(),
             "clock": self.clock.status,
             "host_status": self.host_status.status,
