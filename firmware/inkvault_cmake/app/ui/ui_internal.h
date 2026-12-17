@@ -87,7 +87,7 @@ void ui_vix_page_head(int x, int y);      /* the head beside the clock while the
 const char *ui_vix_page_line(void);       /* the poke's word for the line under the page, or NULL */
 void ui_vix_tick(uint32_t now);           /* a poke's face goes back after a few seconds */
 void ui_vix_scan(void);                   /* the password check's counts for the mood (on the way to the idle screen) */
-void ui_vix_unlocked(uint8_t wrong_pins); /* wrong PINs typed before this unlock */
+void ui_vix_unlocked(uint8_t wrong_pins, bool tamper); /* wrong PINs typed before this unlock, a tamper record */
 void ui_vix_forget(void);                 /* at a lock: the mood's facts end with the session */
 uint8_t ui_host_notice(void);             /* the notice on the idle screen (0 none, 2 fill blocked, 4 expires, 5 backup) */
 int ui_host_page_worry(void);             /* 0 fine, 1 a gauge over 75 %, 2 over 90 % or a text saying it failed */
@@ -110,6 +110,9 @@ void ui_message(const char *title, const char *l1, const char *l2, const char *l
 /* Same with an animated Vix above the text (geek mode; IVG_ASSET_COUNT = none). */
 void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, const char *l2,
                      const char *l3, ui_screen_t next, uint32_t ms);
+/* A still picture in colour (geek theme) above the lines, shown with a FULL refresh (fox-fire after a backup). */
+void ui_message_still(ivg_asset_id_t img, const char *title, const char *l1, const char *l2, const char *l3,
+                      ui_screen_t next, uint32_t ms);
 
 /* Settings (ui.c): the live copy; mark after a change, commit applies it
  * and with store = true writes it to the vault state record. */

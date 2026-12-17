@@ -587,7 +587,8 @@ class FakeSerial:
                                                           self.ec.ECDSA(hashes.SHA256())))
         if self.proof_bad:
             s ^= 1
-        return 0, pub + r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        fp = b"\x39\xe6\x2a\x7b\x12" if self.proto >= 10 else b""    # v10: the fingerprint after the signature
+        return 0, pub + r.to_bytes(32, "big") + s.to_bytes(32, "big") + fp
 
     def reset_input_buffer(self):
         pass
@@ -859,7 +860,21 @@ class DeviceProof(unittest.TestCase):
         self.assertIsNotNone(self.store.get_proof(uid))
         f.st, f.locked = "none", True                       # locked, no session: the check still works
         dev2 = Device(f, pairs=self.store)
-        self.assertEqual(dev2.check_device(), {"state": "verified"})
+        self.assertEqual(dev2.check_device(), {"state": "verified", "code": None})   # v7: no fingerprint sent
+
+    def test_pairing_learns_the_fingerprint_code(self):
+        from inkvault_agent.link import Device
+        self.assertEqual(wire.fp_code(bytes(5)), "0000-0000")
+        self.assertEqual(wire.fp_code(b"\xff" * 5), "ZZZZ-ZZZZ")
+        f = self._fake(proto=10)
+        dev = self._pair(f)
+        uid = dev.info()["uid"]
+        self.assertEqual(self.store.get_fp(uid), b"\x39\xe6\x2a\x7b\x12")
+        f.st, f.locked = "none", True
+        r = Device(f, pairs=self.store).check_device()
+        self.assertEqual(r, {"state": "verified", "code": wire.fp_code(b"\x39\xe6\x2a\x7b\x12")})
+        for ch in "ILOU":                                   # never a character that reads like another
+            self.assertNotIn(ch, wire.fp_code(bytes([0xA5, 0x5A, 0xC3, 0x3C, 0x99])))
 
     def test_look_alike_with_the_same_uid_is_different(self):
         from inkvault_agent.link import Device
@@ -887,7 +902,7 @@ class DeviceProof(unittest.TestCase):
         self.assertEqual(dev2.check_device()["state"], "unknown")
         self.assertEqual(dev2.exchange(wire.CMD_LIST), (0, b"secret list"))    # resume (authenticated)
         self.assertIsNotNone(self.store.get_proof(uid))
-        self.assertEqual(Device(f, pairs=self.store).check_device(), {"state": "verified"})
+        self.assertEqual(Device(f, pairs=self.store).check_device()["state"], "verified")
 
     def test_store_rules(self):
         with self.assertRaises(KeyError):
@@ -897,5 +912,10 @@ class DeviceProof(unittest.TestCase):
             self.store.set_proof("X", bytes(65))                               # not an uncompressed point
         self.store.set_proof("X", b"\x04" + bytes(64))
         self.assertEqual(self.store.get_proof("X"), b"\x04" + bytes(64))
+        self.assertIsNone(self.store.get_fp("X"))
+        with self.assertRaises(ValueError):
+            self.store.set_proof("X", b"\x04" + bytes(64), b"\x01")                # a fingerprint is 5 bytes
+        self.store.set_proof("X", b"\x04" + bytes(64), bytes(range(5)))
+        self.assertEqual(self.store.get_fp("X"), bytes(range(5)))
         self.store.put("X", bytes(32))                                         # pairing again: learned again
         self.assertIsNone(self.store.get_proof("X"))

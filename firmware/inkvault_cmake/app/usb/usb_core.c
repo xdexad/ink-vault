@@ -53,9 +53,11 @@ static const usb_class_t *ep0_out_cls;
  * handler and every class callback run here, in the main loop, unprivileged.
  * Nothing else runs USB code concurrently, so the lock is a nesting count only. */
 volatile bool usb_irq_pending;
+static uint32_t last_irq_ms;
 
 void usb_service(void)
 {
+  if (usb_irq_pending) last_irq_ms = HAL_GetTick();
   for (uint32_t round = 0; round < 4u && usb_irq_pending; round++) {
     usb_irq_pending = false;
     USB_DRD_FS_IRQHandler();            /* generated: HAL_PCD_IRQHandler(&hpcd) */
@@ -521,6 +523,16 @@ void usb_stop(void)
   stats.started = false;
   stats.address = 0;
   lock_depth = 0;
+}
+
+bool usb_no_host(uint32_t quiet_ms)
+{
+  return !stats.started || (stats.config == 0u && (HAL_GetTick() - last_irq_ms) >= quiet_ms);
+}
+
+bool usb_enumerating(void)
+{
+  return stats.started && stats.config == 0u && (HAL_GetTick() - last_irq_ms) < 200u;
 }
 
 bool usb_is_configured(void)

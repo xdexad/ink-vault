@@ -15,12 +15,15 @@
 #include "display.h"
 #include "epd_ssd1680.h"
 #include "fp_art.h"
+#include "ivg_decode.h"
 #include "leds.h"
 #include "link_fill.h"
+#include "link_secure.h"
 #include "main.h"
 #include "power.h"
 #include "rtc_clock.h"
 #include "settings.h"
+#include "tamp.h"
 #include "ui_internal.h"
 #include "usb.h"
 #include "vault.h"
@@ -65,6 +68,7 @@ static struct {
   ui_screen_t msg_next;
   uint32_t msg_ms;
   ivg_asset_id_t msg_anim;   /* IVG_ASSET_COUNT = none */
+  bool msg_still;            /* msg_anim is a still picture in colour, shown with a FULL refresh */
 } u;
 
 /* Host status from the paired app (numbers and a fixed notice code only). */
@@ -181,7 +185,17 @@ void ui_message_anim(ivg_asset_id_t anim, const char *title, const char *l1, con
   snprintf(u.msg[2], sizeof(u.msg[2]), "%s", l3 ? l3 : "");
   u.msg_next = next == UI_MESSAGE ? ui_message_next() : next;   /* never back to itself */
   u.msg_ms = ms;
+  u.msg_still = false;
   ui_go(UI_MESSAGE, false);
+}
+
+void ui_message_still(ivg_asset_id_t img, const char *title, const char *l1, const char *l2, const char *l3,
+                      ui_screen_t next, uint32_t ms)
+{
+  ui_message_anim(img, title, l1, l2, l3, next, ms);
+  u.msg_still = true;
+  u.full_pending = true;                                   /* the red of the picture needs a FULL refresh */
+  console_printf("[ui] FULL asked: %s still\n", title ? title : "message");
 }
 
 static void local_time(uint32_t unix_s, rtc_datetime_t *dt)
@@ -612,6 +626,11 @@ static bool host_fresh_for(ui_screen_t s, uint32_t now)
 
 /* Host status (link_vault.c checked it: unlocked, setting on, values in range, rate limit). Never touches
  * last_input_ms / entered_ms: a status packet is not activity. Redraws only the idle screen. */
+bool ui_static(void)
+{
+  return u.screen == UI_IDLE || u.screen == UI_LOCK || u.screen == UI_LIST || u.screen == UI_MENU;
+}
+
 uint8_t ui_host_notice(void)
 {
   return u.set.host_info ? hs.code : 0u;
@@ -662,7 +681,12 @@ static void render_message(void)
 {
   int y = 100;
   ui_status_bar(u.msg_title, NULL, u.set.geek);
-  if (u.set.geek && u.msg_anim < IVG_ASSET_COUNT) {
+  if (u.set.geek && u.msg_anim < IVG_ASSET_COUNT && u.msg_still) {
+    uint16_t w = 0, h = 0;
+    (void)ivg_image_size(ivg_assets[u.msg_anim].data, ivg_assets[u.msg_anim].size, &w, &h);
+    ui_asset(u.msg_anim, 0, (UI_W - (int)w) / 2, 20 + (100 - (int)h) / 2, true, false);
+    y = 128;
+  } else if (u.set.geek && u.msg_anim < IVG_ASSET_COUNT) {
     ui_anim_sprite(u.msg_anim, 14, 20, 4);
     y = 128;
   }
@@ -1127,9 +1151,24 @@ void ui_tick(void)
   if (vault_state() == VAULT_LOCKED && vault_attempts_left() < fewest) fewest = vault_attempts_left();
   if (unlocked && !was_unlocked) {
     u.last_input_ms = now;                                 /* the auto-lock time counts from the unlock */
-    ui_vix_unlocked((uint8_t)(VAULT_MAX_ATTEMPTS - fewest));   /* wrong PINs since the last unlock, any way in */
+    static bool tamper_told;                               /* once per start: the record stays until 'tamp clear' */
+    bool tamper = !tamper_told && tamp_last() != NULL;
+    ui_vix_unlocked((uint8_t)(VAULT_MAX_ATTEMPTS - fewest), tamper);   /* wrong PINs since the last unlock, any way in */
     fewest = VAULT_MAX_ATTEMPTS;
+    if (tamper) {
+      tamper_told = true;
+      ui_message_anim(IVG_ANIM_SCARED, "tamper", "tamper event", "before this start;", "the device reset", UI_LIST,
+                      8000);
+    }
   }
+#if INKVAULT_SECURE_LINK
+  static uint32_t strangers_seen;
+  uint32_t strangers = link_secure_strangers();
+  if (strangers != strangers_seen) {
+    strangers_seen = strangers;
+    if (unlocked) ui_vix_stranger();
+  }
+#endif
   if (!unlocked && was_unlocked) {
     ui_host_page_clear();                                  /* the computer's words do not outlive the session */
     ui_vix_forget();

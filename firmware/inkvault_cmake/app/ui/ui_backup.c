@@ -261,9 +261,14 @@ void ui_backup_tick(void)
   backup_result_t r = (k > 0) ? backup_key_store() : BACKUP_ERR_VAULT;
   crypto_wipe(&b, sizeof(b));
   if (r == BACKUP_OK) {
-    ui_message("backup", "words saved.", "make a backup in", "the desktop app", UI_MENU, 0);
+    if (ui_is_geek()) {
+      ui_message_still(IVG_VIX_FOXFIRE, "backup", "words saved.", "make a backup in", "the desktop app", UI_MENU, 0);
+    } else {
+      ui_message("backup", "words saved.", "make a backup in", "the desktop app", UI_MENU, 0);
+    }
   } else {
     ui_message("backup", "saving FAILED", backup_result_name(r), "", UI_MENU, 0);
   }
-  ui_go_clean(UI_MESSAGE);              /* fast B/W cleanup: no ghost of the words */
+  if (r != BACKUP_OK || !ui_is_geek()) ui_go_clean(UI_MESSAGE);   /* fast B/W cleanup: no ghost of the words */
+                                                                   /* (the fox-fire's FULL refresh clears them too) */
 }

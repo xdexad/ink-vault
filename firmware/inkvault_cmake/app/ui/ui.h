@@ -55,6 +55,12 @@ void ui_vix_force(const char *a, const char *b);
 void ui_vix_info(char *out, unsigned max);
 /* Poke Vix (B1 on the idle screen, geek theme); false on another screen. Force a mood for a demo ("auto" ends it). */
 bool ui_vix_poke(void);
+/* The link: a computer the device does not know asked for it (Vix looks alarmed for the session). */
+void ui_vix_stranger(void);
+/* Console demo of a full-screen moment: "foxfire" (after a backup) or "scared" (after a tamper event). */
+bool ui_vix_scene(const char *name);
+/* The screen changes only on a key or once a minute (idle, lock, list, menu): the chip may sleep in Stop. */
+bool ui_static(void);
 bool ui_vix_mood_force(const char *name);
 /* Focus timer (ui_focus.c), for the console. */
 void ui_focus_start(void);
@@ -132,6 +138,8 @@ void ui_link_progress(const char *what, uint8_t percent);
 /* Short message after a companion transfer (backup sent, restored); the
  * entry list is re-read. Ignored while something is being entered. */
 void ui_link_notice(const char *m1, const char *m2);
+/* The backup went to the computer: a short notice (geek theme: Vix's fox-fire, FULL refresh). */
+void ui_link_notice_backup(void);
 /* FILL screens (app/link/link_fill.c). fill_ask: request / entry pick
  * (n > 1: B2 next, B3 prev) / fill form, with the site, candidate titles + user
  * names, the field types and the link state ("PLAIN" / "SECURE 48"); choice: the

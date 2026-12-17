@@ -146,6 +146,7 @@ class DeviceManager:
         self._pending_release = None
         self.error = None
         self.proof, self.proof_why = None, None   # device check at connect (check_device)
+        self.fp_code = None                       # the code the owner's device shows (stored at pairing, v10)
         self.busy = None              # short text while an operation holds the device
         self.released = False         # "Disconnect": port closed and left to other tools
         self.known_titles = mock.titles() if mock else []
@@ -227,6 +228,7 @@ class DeviceManager:
             "known_titles": len(self.known_titles),
             "proof": self.proof,                  # verified / different / unknown / unsupported / None
             "proof_why": self.proof_why,
+            "fp_code": self.fp_code,              # the fingerprint code this computer learned at pairing
         }
 
     # -- access ------------------------------------------------------------------
@@ -311,6 +313,7 @@ class DeviceManager:
         except Exception as e:                   # never stops the connection; shown as not checked
             r = {"state": None, "why": str(e) or e.__class__.__name__}
         self.proof, self.proof_why = r.get("state"), r.get("why")
+        self.fp_code = r.get("code") if self.proof == "verified" else None   # learned at pairing, not from now
         if self.proof == "different":
             self.bus.publish("log", {"msg": "WARNING: this is not the device this computer paired with (%s). "
                                             "Do not type the PIN on it." % self.proof_why})
@@ -342,6 +345,7 @@ class DeviceManager:
         self.error = why
         self.info = {}
         self.proof, self.proof_why = None, None
+        self.fp_code = None
         self.bus.publish("log", {"msg": "device disconnected: %s" % why})
         self._publish_state()
 

@@ -121,6 +121,14 @@ led_mode_t leds_get(led_id_t led)
   return (led < LED_COUNT) ? leds[led].mode : LED_OFF;
 }
 
+bool leds_static(void)
+{
+  for (uint32_t i = 0; i < LED_COUNT; i++) {
+    if (leds[i].flashes > 0u || (leds[i].mode != LED_OFF && leds[i].mode != LED_ON)) return false;
+  }
+  return true;
+}
+
 void leds_flash(led_id_t led, uint8_t count)
 {
   if (led >= LED_COUNT || count == 0u) {

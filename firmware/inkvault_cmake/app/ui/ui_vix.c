@@ -14,16 +14,22 @@
  * the clock again.
  *
  * Mood: on the idle screen Vix shows what she makes of the vault's safety, the worst thing first, in her face and
- * the line under her: a fill the device blocked, wrong PINs typed before this unlock, settings weaker than the
+ * the line under her: a tamper event recorded before this start (the first unlock after it also shows her scared),
+ * a fill the device blocked, a computer the device does not know asking for the link (a forgotten pairing, a
+ * refused one), wrong PINs typed before this unlock, settings weaker than the
  * defaults (a later or no auto-lock, the USB-loss lock off), a backup the computer says is due, reused or weak
  * passwords (the password check, run on the way to the idle screen), an entry about to expire, passwords over a
- * year old; with nothing of that she follows the clock and says "all safe". The serious three (blocked, PINs,
- * weaker) take her face and props at any hour; the chores only her face, and not at night (she sleeps, the line
+ * year old; with nothing of that she follows the clock and says "all safe". The serious ones (tamper, blocked, unknown
+ * computer, PINs, weaker) take her face and props at any hour; the chores only her face, and not at night (she sleeps, the line
  * still says it). Only these words, never a name or a count of passwords. The facts end with the session (lock). Console: ui mood [name|auto].
  *
  * Poke: B1 on the idle screen pokes her. Each poke is one PARTIAL refresh with a face and a word; the more pokes in
  * a row the crosser she gets, then dizzy. A few seconds later she is herself again. A poke is not activity: the
  * auto-lock keeps counting and a notice stays. Console: ui poke.
+ *
+ * Scenes: after a backup (sent to the computer, or the backup words saved) Vix lights her fox-fire, a still picture
+ * in colour with a FULL refresh; the first unlock after a tamper event shows her scared. Console: ui scene
+ * foxfire|scared.
  *
  * Status page: while the computer's page is up the fox sits beside the clock and reads it: alert when a gauge is
  * over 90 % or its text says it failed, suspicious over 75 %, else the face of the time of day. */
@@ -72,10 +78,12 @@ bool ui_vix_hat(void)
 
 /* ---- mood ---- */
 
-typedef enum { M_GOOD = 0, M_OLD, M_EXPIRES, M_PASSWORDS, M_BACKUP, M_WEAKER, M_PINS, M_BLOCKED, M_COUNT } mood_t;
+typedef enum {
+  M_GOOD = 0, M_OLD, M_EXPIRES, M_PASSWORDS, M_BACKUP, M_WEAKER, M_PINS, M_STRANGER, M_BLOCKED, M_TAMPER, M_COUNT
+} mood_t;
 
 static const char *const mood_names[M_COUNT] = { "good", "old", "expires", "passwords", "backup", "weaker", "pins",
-                                                  "blocked" };
+                                                  "stranger", "blocked", "tamper" };
 static const struct {
   uint8_t face;
   const char *line;
@@ -87,15 +95,19 @@ static const struct {
   { IVG_VIX_HEAD_SAD, "backup due" },
   { IVG_VIX_HEAD_SUSPECT, "weaker settings" },
   { IVG_VIX_HEAD_SUSPECT, "wrong PIN typed" },
+  { IVG_VIX_HEAD_ALERT, "unknown PC" },
   { IVG_VIX_HEAD_ALERT, "fill blocked!" },
+  { IVG_VIX_HEAD_ALERT, "tamper seen!" },
 };
 
 static struct {
   bool scanned;
   bool bad, old;                    /* the password check found reused / weak, or old ones */
   uint8_t pins;                     /* wrong PINs before this unlock */
+  bool stranger;                    /* an unknown computer asked for the link in this session */
+  bool tamper;                      /* a tamper event was recorded before this start (first session only) */
   int8_t force;
-} md = { false, false, false, 0, -1 };
+} md = { false, false, false, 0, false, false, -1 };
 
 /* Weaker than a new vault's settings: the device locks later or never, or not when the USB host goes away. */
 static bool weaker_than_default(void)
@@ -113,7 +125,9 @@ static mood_t mood(void)
   if (md.force >= 0) return (mood_t)md.force;
   if (vault_state() != VAULT_UNLOCKED) return M_GOOD;
   uint8_t n = ui_host_notice();
+  if (md.tamper) return M_TAMPER;
   if (n == 2u) return M_BLOCKED;
+  if (md.stranger) return M_STRANGER;
   if (md.pins) return M_PINS;
   if (weaker_than_default()) return M_WEAKER;
   if (n == 5u) return M_BACKUP;
@@ -131,9 +145,31 @@ void ui_vix_scan(void)
   md.old = md.scanned && old != 0u;
 }
 
-void ui_vix_unlocked(uint8_t wrong_pins)
+void ui_vix_unlocked(uint8_t wrong_pins, bool tamper)
 {
   md.pins = wrong_pins;
+  md.tamper = tamper;
+}
+
+bool ui_vix_scene(const char *name)
+{
+  if (!ui_is_geek()) return false;
+  if (strcmp(name, "foxfire") == 0) {
+    ui_message_still(IVG_VIX_FOXFIRE, "backup", "backup sent", "encrypted", "", UI_MESSAGE, 30000);
+  } else if (strcmp(name, "scared") == 0) {
+    ui_message_anim(IVG_ANIM_SCARED, "tamper", "tamper event", "before this start;", "the device reset", UI_MESSAGE,
+                    8000);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+void ui_vix_stranger(void)
+{
+  if (vault_state() != VAULT_UNLOCKED || md.stranger) return;
+  md.stranger = true;
+  if (ui_current() == UI_IDLE) ui_redraw();
 }
 
 bool ui_vix_mood_force(const char *name)
@@ -206,6 +242,7 @@ void ui_vix_forget(void)
 {
   md.scanned = md.bad = md.old = false;
   md.pins = 0;
+  md.stranger = md.tamper = false;
   pk.on = false;
   pk.n = 0;
 }

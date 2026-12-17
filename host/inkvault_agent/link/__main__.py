@@ -7,7 +7,7 @@
     python3 -m inkvault_agent.link import-csv EXPORT.csv [--dry-run]
     python3 -m inkvault_agent.link import-ssh [DIR] [--dry-run]
     python3 -m inkvault_agent.link backup-info BACKUP.ivb
-    python3 -m inkvault_agent.link export BACKUP.ivb --format browser|bitwarden|keepassxc|txt|json -o OUT
+    python3 -m inkvault_agent.link export BACKUP.ivb --format browser|bitwarden|keepassxc|txt|json|totp-qr -o OUT
     python3 -m inkvault_agent.link export-ssh BACKUP.ivb -o DIR
     python3 -m inkvault_agent.link update FIRMWARE.ivfw
     python3 -m inkvault_agent.link boot-update BOOTLOADER.ivbl
@@ -49,7 +49,7 @@ def main(argv=None):
     ap.add_argument("plan", nargs="?", help="fill plan v1 JSON file ('-' = stdin) / import-csv: the CSV file / "
                                             "import-ssh: the key directory / export: the backup file")
     ap.add_argument("-o", "--output", help="export: the file to write / export-ssh: the directory")
-    ap.add_argument("--format", default="browser", help="export: browser, bitwarden, keepassxc, txt or json")
+    ap.add_argument("--format", default="browser", help="export: browser, bitwarden, keepassxc, txt, json or totp-qr (QR codes of the 2FA secrets, HTML)")
     ap.add_argument("--force", action="store_true", help="export: overwrite existing files")
     ap.add_argument("--words-stdin", action="store_true", help="export: read the six backup words from stdin")
     ap.add_argument("--mock", action="store_true", help="MockDevice with host/demo_vault.json")

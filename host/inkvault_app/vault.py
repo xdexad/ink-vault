@@ -371,11 +371,14 @@ class link:
                 return hdr, records
 
     @staticmethod
-    def restore(dev, hdr, records, on_pending=None, progress=None):
-        """Check pass, then write pass (the device replaces all entries). -> entries on the device."""
+    def restore(dev, hdr, records, on_pending=None, progress=None, merge=False):
+        """Check pass, then write pass. Replace: the device replaces all entries; -> entries on the device.
+        Merge (link protocol 10): it adds the entries it has no identical copy of; -> entries added."""
         if hasattr(dev, "restore"):
-            return dev.restore(hdr, records, on_pending=on_pending, progress=progress)
-        dev._confirmed(wire.CMD_RESTORE, hdr, on_pending=on_pending)
+            return dev.restore(hdr, records, on_pending=on_pending, progress=progress, merge=merge)
+        if merge and dev.info()["protocol"] < 10:
+            raise VaultError("the device firmware is too old to merge a backup (1.8.0 or later)")
+        dev._confirmed(wire.CMD_RESTORE, hdr + (b"\x01" if merge else b""), on_pending=on_pending)
         count = 0
         for p in (0, 1):
             done = 0
@@ -674,11 +677,15 @@ class MockVault:
                 for i, c in enumerate(chunks)]
         return bytes(hdr), recs
 
-    def restore(self, hdr, records, on_pending=None, progress=None):
+    def restore(self, hdr, records, on_pending=None, progress=None, merge=False):
         self._need()
         info = backup_info(hdr)
-        self._ask(["RESTORE ALL?", "%d entries in the backup" % info["entries"],
-                   "replaces %d entries" % len(self._items)], on_pending)
+        if merge:
+            self._ask(["MERGE BACKUP?", "%d entries in the backup" % info["entries"],
+                       "keeps all %d here" % len(self._items), "adds what is new"], on_pending)
+        else:
+            self._ask(["RESTORE ALL?", "%d entries in the backup" % info["entries"],
+                       "replaces %d entries" % len(self._items)], on_pending)
         try:
             items = json.loads(b"".join(r[2:2 + r[1]] for r in records))
         except ValueError:
@@ -688,6 +695,15 @@ class MockVault:
                 if progress:
                     progress(p, i + 1, len(records))
         with self._mu:
+            if merge:
+                added = 0
+                for it in items:
+                    it.pop("id", None)
+                    if it not in self._items.values():
+                        self._items[self._next] = it
+                        self._next += 1
+                        added += 1
+                return added
             self._items = {it.pop("id"): it for it in items}
             self._next = max(self._items or [0]) + 1
         return len(self._items)

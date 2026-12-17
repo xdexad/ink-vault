@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define LINK_PROTO_VERSION  9u
+#define LINK_PROTO_VERSION  10u
 #define LINK_MAX_PAYLOAD    256u
 
 /* Commands (requests); a response carries cmd | 0x80. */

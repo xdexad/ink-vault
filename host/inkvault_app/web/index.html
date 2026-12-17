@@ -60,6 +60,9 @@
     <div class="gate-body">
       <h2 id="gate-h">InkVault needed</h2>
       <p id="gate-t">—</p>
+      <p class="small" id="gate-code" hidden>Before you type the PIN, check that the device's lock screen shows the
+        code <b class="mono" id="gate-code-v">—</b> (learned when this computer was paired). Another code: it is not your
+        InkVault, do not type the PIN.</p>
       <ul class="kv small" id="gate-ids" hidden>
         <li><span>Set up in this app</span><span class="mono" id="gate-mine">—</span></li>
         <li><span>Connected now</span><span class="mono" id="gate-now">—</span></li>
@@ -317,8 +320,11 @@
       </article>
       <article class="card col">
         <h2>Restore</h2>
-        <p class="small muted">Restoring replaces <b>all</b> entries on the device with the backup's. The device shows
-          the date and the number of entries first; on another device it asks for the six words on its screen.</p>
+        <p class="small muted"><b>Add new</b> adds the backup's entries that the device does not have and deletes
+          nothing. <b>Restore</b> replaces <b>all</b> entries on the device with the backup's. The device shows
+          the date and the number of entries first; on another device it asks for the six words on its screen.
+          <b>Settings</b> puts back the device settings this computer saved with the backup (auto-lock, sleep, theme…;
+          not secret, not inside the encrypted file); the device asks for each change.</p>
         <ol class="fills" id="bk-list"></ol>
         <p class="muted" id="bk-empty">No backups yet.</p>
       </article>
@@ -336,6 +342,7 @@
             <option value="keepassxc">KeePassXC CSV</option>
             <option value="txt">Text, for paper</option>
             <option value="json">InkVault JSON (load into a device)</option>
+            <option value="totp-qr">2FA QR codes, to scan with a phone (HTML page)</option>
             <option value="ssh">SSH key files</option>
           </select></label>
         <label class="field">Backup words<input type="password" id="ex-words" autocomplete="off" spellcheck="false"

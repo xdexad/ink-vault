@@ -71,6 +71,7 @@ static struct {
   uint8_t result[BACKUP_HDR_LEN];
   uint16_t result_len;
   restore_phase_t phase;              /* OP_RESTORE */
+  bool merge;                         /* OP_RESTORE: merge, not replace */
   uint8_t kdf_shown;                  /* progress shown on the screen */
   bool export_noticed;                /* "backup saved" shown */
   uint8_t req[LINK_MAX_PAYLOAD];      /* the pending request (may hold secrets) */
@@ -172,7 +173,7 @@ static uint8_t start(op_t op, const uint8_t *p, uint16_t len, const char *head, 
     case OP_DELETE:  kconfirm_arm(KC_OP_DELETE, arg); break;
     case OP_TIME:    kconfirm_arm(KC_OP_TIME, (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
                                               (uint32_t)p[3] << 24); break;
-    case OP_RESTORE: kconfirm_arm(KC_OP_RESTORE, 0u); break;
+    case OP_RESTORE: kconfirm_arm(KC_OP_RESTORE, s.merge ? 1u : 0u); break;
     case OP_DFU:     kconfirm_arm(KC_OP_DFU, 0u); break;
     case OP_SETTING: kconfirm_arm(KC_OP_SETTINGS, setting_arg(p, len)); break;
     case OP_BOOT:    kconfirm_arm(KC_OP_BOOTUPD, bootupd_arg()); break;
@@ -760,7 +761,7 @@ static uint8_t cmd_backup_read(const uint8_t *p, uint16_t len, uint8_t *out, uin
   backup_result_t r = backup_export_next(index, out, olen, &last);
   if (r == BACKUP_OK && last && !s.export_noticed) {
     s.export_noticed = true;
-    ui_link_notice("backup sent", "encrypted");
+    ui_link_notice_backup();
   }
   return backup_status(r);
 }
@@ -781,10 +782,15 @@ static uint8_t cmd_restore(const uint8_t *p, uint16_t len)
     snprintf(l1, sizeof(l1), "date unknown");
   }
   snprintf(l2, sizeof(l2), "%u entries in it", inf.entries);
-  snprintf(l3, sizeof(l3), "replaces all %u here", backup_entry_count());
-  const char *lines[5] = { l1, l2, l3, backup_device_has_key() ? "device keys deleted" : "",
+  s.merge = inf.merge != 0u;
+  if (s.merge) {
+    snprintf(l3, sizeof(l3), "keeps all %u here", backup_entry_count());
+  } else {
+    snprintf(l3, sizeof(l3), "replaces all %u here", backup_entry_count());
+  }
+  const char *lines[5] = { l1, l2, l3, s.merge ? "adds what is new" : backup_device_has_key() ? "device keys deleted" : "",
                            stored ? "" : "then: enter words" };     /* a restore deletes the smart-card key */
-  st = start(OP_RESTORE, NULL, 0, "RESTORE ALL?", lines);
+  st = start(OP_RESTORE, NULL, 0, s.merge ? "MERGE BACKUP?" : "RESTORE ALL?", lines);
   if (st != LINK_PENDING) {
     backup_abort();
   } else {
@@ -804,8 +810,8 @@ static uint8_t cmd_restore_write(const uint8_t *p, uint16_t len, uint8_t *out, u
   if (p[0] == 1u && (index == 0u || done)) ui_refresh_entries();
   if (r == BACKUP_OK && p[0] == 1u && done) {
     char m[22];
-    snprintf(m, sizeof(m), "%u entries", count);
-    ui_link_notice("backup restored", m);
+    snprintf(m, sizeof(m), s.merge ? "%u added" : "%u entries", count);
+    ui_link_notice(s.merge ? "backup merged" : "backup restored", m);
   }
   out[0] = done ? 1u : 0u;
   put16(&out[1], count);

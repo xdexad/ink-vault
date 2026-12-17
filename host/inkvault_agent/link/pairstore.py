@@ -7,11 +7,13 @@ pair key. With it this computer resumes the encrypted link after every unlock wi
     $INKVAULT_PAIR_STORE, else $XDG_CONFIG_HOME/inkvault/pairs.json (~/.config/inkvault/pairs.json)
 
     {"version": 1, "devices": {"<device uid>": {"key": "<64 hex>", "created": <unix>,
-                                                 "proof": "<130 hex>", "proof_since": <unix>}}}
+                                                 "proof": "<130 hex>", "proof_since": <unix>,
+                                                 "fp": "<10 hex>"}}}
 
 "proof" is the device's proof key (link v7, DEVICE_PROOF): public, learned at pairing (or at the first resume
 of an older pairing). With it this computer checks, even while the device is locked, that it talks to the
-same chip before the owner types the PIN.
+same chip before the owner types the PIN. "fp" (link v10) is the fingerprint the device shows on its own screen,
+learned with the proof key; the app shows it as a reminder of the code to look for before the PIN.
 
 Anyone who can read this file can open an encrypted session while the device is unlocked, as this
 computer can. "Forget computers" on the device makes every stored key useless.
@@ -96,15 +98,29 @@ class PairStore:
             return None
         return key if key is not None and len(key) == 65 and key[0] == 4 else None
 
-    def set_proof(self, uid, key):
-        """Remember the device proof key; only for a device that has a stored pair key."""
+    def get_fp(self, uid):
+        """The stored device fingerprint (5 bytes) for this uid, or None."""
+        e = self._load().get(str(uid))
+        try:
+            fp = bytes.fromhex(e["fp"]) if isinstance(e, dict) and e.get("fp") else None
+        except (TypeError, ValueError):
+            return None
+        return fp if fp is not None and len(fp) == 5 else None
+
+    def set_proof(self, uid, key, fp=None):
+        """Remember the device proof key (and its fingerprint); only for a device that has a stored pair key."""
         if len(key) != 65 or key[0] != 4:
             raise ValueError("proof key must be a 65-byte P-256 point")
+        if fp is not None and len(fp) != 5:
+            raise ValueError("fingerprint: 5 bytes")
         devs = self._load()
         e = devs.get(str(uid))
         if not isinstance(e, dict):
             raise KeyError("no pairing stored for %s" % uid)
-        e["proof"], e["proof_since"] = bytes(key).hex(), int(time.time())
+        if e.get("proof") != bytes(key).hex():
+            e["proof"], e["proof_since"] = bytes(key).hex(), int(time.time())
+        if fp is not None:
+            e["fp"] = bytes(fp).hex()
         self._save(devs)
 
     def forget(self, uid):

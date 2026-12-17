@@ -19,6 +19,15 @@ uint32_t power_wake_flags(void);
 void power_note_activity(void);
 uint32_t power_idle_ms(void);
 
+/* Stop 0 for up to `ms` (10..30000): RAM, registers and the I/O state stay; the RTC wake-up timer or a
+ * button (EXTI) ends it, then the clocks are set up again (HSE, PSI 144 MHz) and the HAL tick is moved on by
+ * the time slept, read from the RTC. Returns that time in ms; *why (may be NULL) says what woke the chip. The caller makes sure nothing needs the clocks:
+ * no USB host, no transfer, the console quiet (its UART does not receive in Stop). */
+enum { POWER_WAKE_OTHER = 0, POWER_WAKE_TIMER = 1, POWER_WAKE_BUTTON = 2, POWER_WAKE_CONSOLE = 3 };
+/* console_rx: the console RX pin (PA3) wakes the chip instead of B3 (PB3, same EXTI line), for a console in use;
+ * B3 is then seen at the next timer wake-up. */
+uint32_t power_stop_ms(uint32_t ms, bool console_rx, uint8_t *why);
+
 /* Enter Standby now. The caller has stopped USB and put the panel to
  * deep sleep. Does not return (wake-up = reset; a failed entry resets). */
 void power_enter_standby(void) __attribute__((noreturn));

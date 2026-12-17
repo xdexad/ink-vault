@@ -10,6 +10,8 @@ Formats:
   -> CSV; KeePass 2 maps the same columns).
 - txt: one readable block per entry, everything included (print it for a safe, then destroy the file).
 - json: the vault JSON format of host/demo_vault.json, which `load-vault` reads back into a device.
+- totp-qr: an HTML page with one QR code per 2FA secret (otpauth URI), to scan with an authenticator app on a
+  phone. Open it in a browser, scan, close and delete it. Nothing in it loads from the network.
 
 Every format holds secrets in clear text. Files are created with mode 0600 and never overwritten unless
 asked; delete them when done.
@@ -21,7 +23,7 @@ import os
 import time
 from urllib.parse import quote, urlencode
 
-FORMATS = ("browser", "bitwarden", "keepassxc", "txt", "json")
+FORMATS = ("browser", "bitwarden", "keepassxc", "txt", "json", "totp-qr")
 IDENTITY_KEYS = ("given_name", "family_name", "full_name", "street", "city", "postal_code", "country",
                  "phone", "email", "birth_date", "id_number")
 
@@ -128,6 +130,40 @@ def to_json(entries, info=None):
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n", []
 
 
+def to_totp_qr(entries, info=None):
+    """A self-contained HTML page: a QR code and the account name for each entry with a 2FA secret."""
+    from html import escape
+    from . import qr
+    cards, skipped = [], []
+    for e in entries:
+        uri = otpauth_uri(e)
+        if not uri:
+            skipped.append(e.get("title", "?"))
+            continue
+        name = e.get("title", "?") + ((" · " + e["user"]) if e.get("user") else "")
+        t = e["totp"]
+        extra = "" if (t.get("digits", 6), t.get("period", 30), t.get("algorithm", "SHA1")) == (6, 30, "SHA1") else \
+            "<small>%d digits · %d s · %s</small>" % (t.get("digits", 6), t.get("period", 30), escape(t.get("algorithm", "SHA1")))
+        cards.append('<figure>%s<figcaption>%s%s</figcaption></figure>' % (
+            qr.to_svg(qr.encode(uri), scale=4, title=name), escape(name), extra))
+    when = time.strftime("%Y-%m-%d", time.gmtime(info["created"])) if info and info.get("created") else ""
+    page = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>InkVault 2FA codes - CLEAR TEXT</title>
+<style>body{font:15px system-ui,sans-serif;margin:2em;color:#111;background:#fff}
+.warn{border:2px solid #b00;padding:.6em 1em;max-width:46em}main{display:flex;flex-wrap:wrap;gap:1.5em;margin-top:1.5em}
+figure{margin:0;text-align:center;width:min-content}figcaption{margin-top:.3em;word-break:break-word}
+small{display:block;color:#555}@media print{.warn{border-color:#000}}</style></head><body>
+<h1>2FA secrets%s</h1>
+<p class="warn"><b>Clear text.</b> Each code below is a 2FA secret. Scan the ones you need with the authenticator
+app on your phone (add account, scan QR code), then close this page and delete the file. Do not print or share it.</p>
+<main>%s</main>
+</body></html>
+""" % ((" from the backup of " + when) if when else "", "\n".join(cards) or "<p>No 2FA secrets in this backup.</p>")
+    return page, skipped
+
+
 def render(entries, fmt, info=None):
     """(text, skipped titles) of the entries in one of FORMATS."""
     if fmt == "browser":
@@ -140,6 +176,8 @@ def render(entries, fmt, info=None):
         return to_txt(entries, info)
     if fmt == "json":
         return to_json(entries, info)
+    if fmt == "totp-qr":
+        return to_totp_qr(entries, info)
     raise ValueError("unknown export format %r (one of %s)" % (fmt, ", ".join(FORMATS)))
 
 

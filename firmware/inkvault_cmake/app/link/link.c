@@ -7,6 +7,7 @@
 
 #include "boot_dfu.h"
 #include "crypto.h"
+#include "devfp.h"
 #include "devproof.h"
 #include "cobs.h"
 #include "link_fill.h"
@@ -235,6 +236,9 @@ static uint8_t execute(uint8_t cmd, const uint8_t *p, uint16_t plen, uint8_t *ou
       if (max < DEVPROOF_ANSWER) return LINK_ERR_LENGTH;
       if (!devproof_answer(p, out)) return LINK_ERR_DEVICE;
       *olen = DEVPROOF_ANSWER;
+      if (max >= DEVPROOF_ANSWER + DEVFP_LEN && devfp_get(&out[DEVPROOF_ANSWER])) {
+        *olen = DEVPROOF_ANSWER + DEVFP_LEN;             /* v10: the public fingerprint shown on the device */
+      }
       return LINK_OK;
     default:
 #if INKVAULT_SECURE_LINK

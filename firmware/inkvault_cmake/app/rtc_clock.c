@@ -112,9 +112,12 @@ bool rtc_clock_woke_by_timer(void)
   return timer_woke;
 }
 
-bool rtc_clock_wakeup_after(uint32_t seconds)
+static void read_regs(uint32_t *ssr, uint32_t *tr, uint32_t *dr);
+
+/* Arms the wake-up timer: `count` periods of the clock WUCKSEL selects (1..65536). */
+static bool wakeup_arm(uint32_t count, uint32_t wucksel)
 {
-  if (seconds < 1u || seconds > 65536u) return false;
+  if (count < 1u || count > 65536u) return false;
   HAL_PWR_DisableRTCDomainWriteProtection();
   HAL_RCC_RTCAPB_EnableClock();
   if (HAL_RTC_DisableWriteProtection() != HAL_OK) return false;
@@ -126,12 +129,44 @@ bool rtc_clock_wakeup_after(uint32_t seconds)
       return false;
     }
   }
-  RTC->WUTR = seconds - 1u;
-  RTC->CR = (RTC->CR & ~RTC_CR_WUCKSEL_Msk) | RTC_CR_WUCKSEL_2;   /* 10x: ck_spre (1 Hz) */
+  RTC->WUTR = count - 1u;
+  RTC->CR = (RTC->CR & ~RTC_CR_WUCKSEL_Msk) | wucksel;
   RTC->SCR = RTC_SCR_CWUTF;
   RTC->CR |= RTC_CR_WUTIE | RTC_CR_WUTE;
   (void)HAL_RTC_EnableWriteProtection();
   return true;
+}
+
+bool rtc_clock_wakeup_after(uint32_t seconds)
+{
+  return wakeup_arm(seconds, RTC_CR_WUCKSEL_2);          /* 10x: ck_spre (1 Hz) */
+}
+
+bool rtc_clock_wakeup_ms(uint32_t ms)
+{
+  if (ms < 1u || ms > 30000u) return false;
+  return wakeup_arm((ms * 2048u + 999u) / 1000u, 0u);   /* 000: RTCCLK / 16 = 2048 Hz */
+}
+
+void rtc_clock_wakeup_cancel(void)
+{
+  (void)HAL_RTC_DisableWriteProtection();
+  RTC->CR &= ~(RTC_CR_WUTE | RTC_CR_WUTIE);
+  RTC->SCR = RTC_SCR_CWUTF;
+  (void)HAL_RTC_EnableWriteProtection();
+}
+
+uint32_t rtc_clock_day_ms(void)
+{
+  uint32_t ssr, tr, dr;
+  read_regs(&ssr, &tr, &dr);
+  uint32_t h = BCD2BIN((tr & (RTC_TR_HT | RTC_TR_HU)) >> RTC_TR_HU_Pos);
+  uint32_t m = BCD2BIN((tr & (RTC_TR_MNT | RTC_TR_MNU)) >> RTC_TR_MNU_Pos);
+  uint32_t sec = BCD2BIN((tr & (RTC_TR_ST | RTC_TR_SU)) >> RTC_TR_SU_Pos);
+  uint32_t prediv_s = (RTC->PRER & RTC_PRER_PREDIV_S) >> RTC_PRER_PREDIV_S_Pos;
+  uint32_t ss = ssr & 0xFFFFu;
+  uint32_t ms = (ss <= prediv_s) ? ((prediv_s - ss) * 1000u) / (prediv_s + 1u) : 0u;
+  return ((h * 60u + m) * 60u + sec) * 1000u + ms;
 }
 
 /* CALP adds 512 pulses per 2^20 (+488.28125 ppm), each CALM step removes one (-0.95367 ppm). */

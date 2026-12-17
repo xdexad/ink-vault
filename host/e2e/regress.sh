@@ -25,6 +25,7 @@ run() {
 command -v gcc >/dev/null && run "firmware host tests" firmware/tests/host/run.sh \
     || echo "(gcc not found: firmware host tests skipped)"
 run "link library" python3 host/inkvault_agent/link/tests/test_link.py
+run "QR codes (= the C library)" python3 host/inkvault_agent/link/tests/test_qr.py
 run "host agent" bash -c "cd host && python3 -m unittest discover -s inkvault_agent/tests -t ."
 run "desktop app" bash -c "cd host && python3 -m unittest discover -s inkvault_app/tests -t ."
 run "demo sites" python3 -m unittest discover -s demo/tests

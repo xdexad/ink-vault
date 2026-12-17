@@ -8,6 +8,7 @@ The vault list cache holds public fields only (titles, user names, sites, TOTP p
 identity profile fields the device itself returns).
 """
 import itertools
+import json
 import os
 import re
 import threading
@@ -19,13 +20,13 @@ from .devicemgr import NotConnected
 from .vault import VaultError, link, parse_otpauth, put_request, url_to_site
 
 OP_KINDS = ("session", "refresh", "put", "delete", "totp", "lock", "pair", "demo", "backup", "restore",
-            "settings", "setting", "audit", "import", "import_ssh", "export", "firmware")
+            "settings_restore", "settings", "setting", "audit", "import", "import_ssh", "export", "firmware")
 OFFLINE = ("export",)          # files only: no device needed
 SETTING_NAMES = ("mode", "autolock_s", "sleep_s", "tz_min", "full_refresh", "leds", "idle_s", "host_info",
                  "usb_lock", "list_order", "theme")
 BACKUP_NAME = re.compile(r"^inkvault-backup-\d{8}-\d{6}\.(ivbak|pbbak)$")   # .pbbak: older app versions
 EXPORT_FORMATS = {"browser": ".csv", "bitwarden": ".csv", "keepassxc": ".csv", "txt": ".txt", "json": ".json",
-                  "ssh": ""}
+                  "totp-qr": ".html", "ssh": ""}
 
 
 def export_dir():
@@ -41,6 +42,34 @@ def backup_dir():
     return os.path.join(base, "inkvault", "backups")
 
 
+SETTINGS_SUFFIX = ".settings.json"   # next to a backup: the device settings when it was made (nothing secret)
+
+
+def settings_path(name):
+    return os.path.join(backup_dir(), name + SETTINGS_SUFFIX)
+
+
+def backup_settings(dev):
+    """The device settings the app can set again over the link (SETTINGS_SET), or None."""
+    if not hasattr(dev, "settings"):
+        return None
+    try:
+        cur = dev.settings()
+    except (LinkError, ValueError):
+        return None
+    out = {}
+    for k in SETTING_NAMES:
+        v = cur.get(k)
+        if v is None or v == "?":
+            continue
+        try:
+            wire.encode_setting(k, v)
+        except (wire.PlanError, AttributeError):  # device-only values (usb lock off, auto-lock off): not kept
+            continue
+        out[k] = v
+    return out or None
+
+
 def list_backups():
     from .vault import VaultError, backup_info, backup_split
     out = []
@@ -52,7 +81,7 @@ def list_backups():
         try:
             with open(os.path.join(backup_dir(), n), "rb") as f:
                 hdr, recs = backup_split(f.read())
-            out.append(dict(backup_info(hdr), name=n, records=len(recs)))
+            out.append(dict(backup_info(hdr), name=n, records=len(recs), settings=os.path.exists(settings_path(n))))
         except (OSError, VaultError) as e:
             out.append({"name": n, "error": str(e)})
     return out
@@ -491,14 +520,64 @@ class Ops:
             with os.fdopen(fd, "wb") as f:
                 f.write(hdr + b"".join(recs))
             os.replace(tmp, os.path.join(d, name))
+            st = backup_settings(dev)
+            if st:
+                tmp = settings_path("." + name + ".tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    json.dump({"version": 1, "settings": st}, f, indent=1, sort_keys=True)
+                os.replace(tmp, settings_path(name))
             self.bus.publish("vault", self.state())
             from .vault import backup_info
             return "Backup saved: %s (%d entries, encrypted by the device)." % (name, backup_info(hdr)["entries"])
         return job
 
+    def _prep_settings_restore(self, body):
+        """Put the device settings saved with a backup back: each setting that differs is changed with
+        SETTINGS_SET, so the device shows old -> new and the owner holds B4 for every one."""
+        name = str(body.get("name") or "")
+        if not BACKUP_NAME.match(name):
+            raise VaultError("pick a backup from the list")
+        try:
+            with open(settings_path(name), encoding="utf-8") as f:
+                saved = json.load(f)["settings"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise VaultError("no settings were saved with that backup")
+        if not isinstance(saved, dict):
+            raise VaultError("no settings were saved with that backup")
+        want = {}
+        for k, v in saved.items():
+            if k not in SETTING_NAMES:
+                continue
+            try:
+                wire.encode_setting(k, v)
+            except (wire.PlanError, AttributeError, TypeError, ValueError):
+                continue
+            want[k] = v
+
+        def job(dev):
+            if not hasattr(dev, "settings"):
+                raise VaultError("This link library cannot read device settings yet.")
+            cur = dev.settings()
+            todo = [k for k in SETTING_NAMES if k in want and cur.get(k) is not None and cur.get(k) != want[k]]
+            done = []
+            for i, k in enumerate(todo):
+                v = want[k]
+                new = dev.set_setting(k, v, on_pending=lambda k=k, v=v, i=i: self._emit(
+                    state="device", message="Confirm on the device: hold B4 to set %s to %s (%d of %d)." % (
+                        k.replace("_", " "), v, i + 1, len(todo))))
+                self.device_settings = new if isinstance(new, dict) else dev.settings()
+                done.append(k.replace("_", " "))
+            self.bus.publish("vault", self.state())
+            if not done:
+                return "The device settings are already as saved with the backup."
+            return "Settings put back: %s." % ", ".join(done)
+        return job
+
     def _prep_restore(self, body):
         from .vault import backup_split
         name = str(body.get("name") or "")
+        merge = body.get("merge") is True
         if not BACKUP_NAME.match(name):
             raise VaultError("pick a backup from the list")
         try:
@@ -511,13 +590,15 @@ class Ops:
             self._emit(state="running", message="%s %d/%d…" % ("Checking" if p == 0 else "Writing", i, n))
 
         def job(dev):
-            count = link.restore(dev, hdr, recs, progress=progress, on_pending=lambda: self._emit(
+            count = link.restore(dev, hdr, recs, progress=progress, merge=merge, on_pending=lambda: self._emit(
                 state="device", message="Confirm on the device: hold B4. If it asks, enter the six backup words "
                                         "there (never on this computer)."))
             try:
                 self._load(dev)
             except LinkError:
                 pass
+            if merge:
+                return "Merged: %d new entr%s added, nothing deleted." % (count, "y" if count == 1 else "ies")
             return "Restored: %d entries on the device." % count
         return job
 

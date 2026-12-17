@@ -1,15 +1,16 @@
-# InkVault companion link protocol — version 9
+# InkVault companion link protocol — version 10
 
 Binary request/response protocol between the host tool (companion app) and the device.
 Firmware: `firmware/inkvault_cmake/app/link/`. Reference host client: `firmware/tools/inkvault_link.py`.
-Status: **v9**. v1 had the device commands only; v2 adds
+Status: **v10**. v1 had the device commands only; v2 adds
 the vault commands with on-device confirmation; v3 adds the encrypted backup and restore; v4 adds
 **FILL** (the host agent asks the device to type an entry into the focused fields, the device checks
 the request against its own policy and asks the owner), identity profiles, pairing + an encrypted
 link, the audit log, payment cards and the host status line; v5 adds paired computers (PAIR_RESUME: a paired
 computer reopens the encrypted link after an unlock without a new code); v6 adds APPEND (long notes); v7 adds
 DEVICE_PROOF (the device proves which chip it is, also while locked); v8 adds BOOT_UPDATE (the firmware replaces
-the bootloader); v9 adds HOST_PAGE (the computer's status page in its own words, encrypted link only). Each version is a superset of the previous one;
+the bootloader); v9 adds HOST_PAGE (the computer's status page in its own words, encrypted link only); v10 adds the merge option of
+RESTORE and the device fingerprint after the DEVICE_PROOF answer. Each version is a superset of the previous one;
 `GET_INFO.proto` tells which one the device speaks. Python client library:
 `host/inkvault_agent/link/` (`Device`, `MockDevice`).
 
@@ -101,7 +102,7 @@ can be late (the debug console blocks the main loop while it prints); the host s
 | 0x32 | PAIR_REVEAL | `host_pub` 65 B | 7 (SAS on the e-paper) → POLL → — (v4, option SECURE) |
 | 0x31 | SECURE | `counter u32`, ciphertext, tag 16 B | the same, device → host (v4, option SECURE) |
 | 0x33 | PAIR_RESUME | `id` 8 B, `nonce_h` 16 B | `nonce_d` 16 B; 8 locked, 10 unknown computer, 6 a used session is active (v5, option SECURE) |
-| 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B; works locked and plain (v7, see "Device proof") |
+| 0x34 | DEVICE_PROOF | `challenge` 32 B | proof key 65 B ‖ `r` 32 B ‖ `s` 32 B ‖ (v10) fingerprint 5 B; works locked and plain (v7, see "Device proof") |
 | 0x35 | BOOT_UPDATE | `sub u8` + data, see "Bootloader self-update" | `status u8` (+ check data); install: 7 → POLL → `status u8` (v8; needs a session) |
 | 0x36 | HOST_PAGE | `ver u8 = 1`, `flags u8`, `n u8` (0–6), n × {`pct u8`, `llen u8`, label, `tlen u8`, text}, [`nlen u8`, note] | — (v9; inside SECURE only; see "Status page") |
 
@@ -244,6 +245,15 @@ Then the host sends every record twice with `RESTORE_WRITE`:
   [VAULT_DESIGN.md](VAULT_DESIGN.md) §5) and answers `done = 1` and the number of entries. Anything
   that stops pass 1 earlier (power, lock, `CANCEL`, an error) leaves the old entries unchanged; if the words were entered, this device now keeps the backup's key, so the
   same words open its next backups.
+
+**Merge (v10).** `RESTORE` with the header followed by one option byte `0x01` merges instead of replacing:
+the device shows "MERGE BACKUP?" ("keeps all n here", "adds what is new") and the kernel's band says
+"MERGE BACKUP / adds new entries"; the hold allows only a merge. Pass 0 is the same. In pass 1 each backup entry
+that has no identical entry on the device (same type, same fields byte for byte) is added under a new id; nothing
+is deleted or changed, smart-card keys and passkeys stay, and the device keeps its own backup words. The entries
+are written one by one: an interrupted merge keeps what it added, and the same merge again adds only the rest. The
+last record answers the number of entries added. Any other option value is 3 (format); a device before v10 answers
+3 to a 61-byte header.
 
 A damaged or foreign record answers 15, a record out of order 5. Sending the last index again
 repeats the previous answer. Locking the vault or `CANCEL` ends a backup or restore.

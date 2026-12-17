@@ -315,6 +315,18 @@ class MigrateOpTests(unittest.TestCase):
         self.assertIn("Demo-DevHub-2958", open(p).read())
         self.assertFalse(ops.start("export", {"name": "../x", "format": "txt", "words": WORDS})[0])
         self.assertFalse(ops.start("export", {"name": name, "format": "exe", "words": WORDS})[0])
+        self.assertTrue(ops.start("export", {"name": name, "format": "totp-qr", "words": WORDS})[0])   # 2FA QR page
+        self.assertTrue(wait(lambda: ops.current is None, 30))
+        out = [f for f in os.listdir(os.path.join(self.d, "Downloads")) if f.endswith(".html")]
+        self.assertEqual(len(out), 1)
+        p = os.path.join(self.d, "Downloads", out[0])
+        self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+        page = open(p).read()
+        self.assertIn("default-src 'none'", page)                   # nothing loads from the network
+        self.assertNotIn("<script", page)
+        self.assertNotIn("http://", page.replace("http://www.w3.org/2000/svg", ""))
+        self.assertEqual(page.count("<figure>"), 1)                 # DevHub is the one entry with a 2FA secret
+        self.assertIn("DevHub", page)
 
     def test_import_ssh_keys(self):
         import shutil

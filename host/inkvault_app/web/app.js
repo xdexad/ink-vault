@@ -86,6 +86,8 @@ function renderGate() {
   card.classList.toggle("other", st === "other_device" || st === "not_genuine");
   $("gate-h").textContent = GATE_HEAD[st] || "InkVault needed";
   $("gate-t").textContent = g.text || "";
+  $("gate-code").hidden = !(st === "locked" && g.code);
+  $("gate-code-v").textContent = g.code || "—";
   $("gate-ids").hidden = !(st === "other_device" || st === "not_set_up");
   $("gate-mine").textContent = g.mine || "none yet";
   $("gate-now").textContent = g.connected_uid || "—";
@@ -771,13 +773,13 @@ function renderAudit() {
 
 // -- Backup -------------------------------------------------------------------------------
 
-let armed = null;   // name of the backup whose Restore button asks for a second click
+let armed = null;   // "name|merge" or "name|replace": the backup button that asks for a second click
 
 function renderBackup() {
   const v = S.vault || {};
   $("bk-dir").textContent = v.backup_dir || "—";
   const o = S.op;
-  const mine = o && (o.kind === "backup" || o.kind === "restore");
+  const mine = o && (o.kind === "backup" || o.kind === "restore" || o.kind === "settings_restore");
   $("bk-confirm").hidden = !(mine && o.state === "device");
   if (mine && o.state === "device") $("bk-confirm-t").textContent = o.message;
   if (mine && o.state === "running" && o.message) showNote("bk-note", o.message, false);
@@ -795,17 +797,37 @@ function renderBackup() {
     const row = el("span", "msg");
     row.append(document.createTextNode(b.error ? b.error : b.entries + " entries · firmware " + b.firmware + "  "));
     if (!b.error) {
-      const btn = el("button", "btn" + (armed === b.name ? " danger" : ""), armed === b.name ? "Replace all entries?" : "Restore…");
-      btn.type = "button";
-      btn.disabled = !!o || !ready;
-      btn.addEventListener("click", () => {
-        if (armed !== b.name) { armed = b.name; renderBackup(); return; }
-        armed = null;
-        showNote("bk-note", "");
-        post("/api/op/restore", { name: b.name }).then((r) => { if (!r.ok) showNote("bk-note", r.message || r.error, true); });
-        renderBackup();
-      });
-      row.append(btn);
+      // two clicks each: "Add new…" merges (nothing deleted, firmware 1.8+), "Restore…" replaces every entry
+      for (const [mode, label, ask, cls] of [["merge", "Add new…", "Add the new entries?", " primary"],
+                                             ["replace", "Restore…", "Replace all entries?", " danger"]]) {
+        const key = b.name + "|" + mode, on = armed === key;
+        const btn = el("button", "btn" + (on ? cls : ""), on ? ask : label);
+        btn.type = "button";
+        btn.disabled = !!o || !ready;
+        btn.title = mode === "merge" ? "Adds the entries of this backup that the device does not have; deletes nothing."
+                                     : "Replaces every entry on the device with this backup.";
+        btn.addEventListener("click", () => {
+          if (armed !== key) { armed = key; renderBackup(); return; }
+          armed = null;
+          showNote("bk-note", "");
+          post("/api/op/restore", { name: b.name, merge: mode === "merge" })
+            .then((r) => { if (!r.ok) showNote("bk-note", r.message || r.error, true); });
+          renderBackup();
+        });
+        row.append(btn, document.createTextNode(" "));
+      }
+      if (b.settings) {     // the device settings saved with this backup: each change is confirmed on the device
+        const sb = el("button", "btn", "Settings…");
+        sb.type = "button";
+        sb.disabled = !!o || !ready;
+        sb.title = "Puts the device settings saved with this backup back (auto-lock, sleep, theme…); the device asks for each.";
+        sb.addEventListener("click", () => {
+          showNote("bk-note", "");
+          post("/api/op/settings_restore", { name: b.name })
+            .then((r) => { if (!r.ok) showNote("bk-note", r.message || r.error, true); });
+        });
+        row.append(sb);
+      }
     }
     li.append(row);
     list.append(li);
@@ -961,7 +983,7 @@ function onEvent(ev) {
       S.op = (d.state === "done" || d.state === "failed") ? null : d;
       if (!S.op) {
         finishOp(d); setupOpFinished(d);
-        if (d.kind === "backup" || d.kind === "restore") showNote("bk-note", d.message, d.state === "failed");
+        if (d.kind === "backup" || d.kind === "restore" || d.kind === "settings_restore") showNote("bk-note", d.message, d.state === "failed");
         if (d.kind === "setting" || d.kind === "settings") showNote("ds-note", d.message, d.state === "failed");
         if (d.kind === "audit") showNote("au-note", d.message, d.state === "failed");
       }

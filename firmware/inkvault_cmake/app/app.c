@@ -54,6 +54,7 @@
 #include "entries.h"
 #include "otp.h"
 #include "otp_entry.h"
+#include "idle.h"
 #include "power.h"
 #include "pwgen.h"
 #include "wordlist.h"
@@ -171,6 +172,7 @@ static const console_cmd_t commands[] = {
   { "worm", "[start|state|quit] worm game: eat packets, grow (menu)", worm_cmd },
   { "packer", "[start|state|quit] sliding-blocks game: pack equal blocks (menu)", packer_cmd },
 #endif
+  { "power", "[sleep on|off|stop on|off] CPU load, light sleep and Stop mode", idle_cmd },
   { "focus", "[start [work [break [long]]]|pause|resume|skip|stop|open|fast on|off] focus timer (menu)", cmd_focus },
   { "selftest", "[bench] crypto known-answer tests / speed", cmd_selftest },
   { "fp",    "[proof [hex]] device fingerprint / device proof", cmd_fp },
@@ -208,7 +210,7 @@ static const console_cmd_t commands[] = {
   { "backup","[status|words|testkey <6 numbers>|bench [n]|forget yes] backup words", cmd_backup },
   { "nvm",   "[test [page]|dump <off> [len]] flash bank 2",   cmd_nvm },
   { "gen",   "[stats [n]|timing|len|words|set] password generator", cmd_gen },
-  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim|peek|vix|poke|mood] UI", cmd_ui },
+  { "ui",    "[geek|strict|tz|autolock|idle|leds|lock|refresh|build|open|grid|anim|peek|vix|poke|mood|scene] UI", cmd_ui },
   { "sleep", "[now|<s>] standby status / sleep now (BTN4 or the RTC after <s> wakes)", cmd_sleep },
   { "reset", "software reset",                                cmd_reset },
 #endif
@@ -362,5 +364,6 @@ static void app_loop(void)
       if (dt > st.loop_max_cycles) st.loop_max_cycles = dt;
       for (int i = 0; i < 8; i++) if (td[i] > st.task_max_cycles[i]) st.task_max_cycles[i] = td[i];
     }
+    idle_wait();
   }
 }

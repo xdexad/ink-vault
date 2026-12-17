@@ -224,6 +224,7 @@ backup_result_t backup_key_store(void)
 /* Shared by export and restore (only one runs at a time). */
 static uint8_t ent[5u + VLOG_MAX_DATA] SECRET_RAM;     /* [id u16][type u8][len u16][TLV] */
 static uint8_t chunk[BACKUP_CHUNK] SECRET_RAM;
+static uint8_t twin[VLOG_MAX_DATA] SECRET_RAM;          /* merge: an entry here, compared with the backup's */
 
 static void nonce_of(const uint8_t prefix[PREFIX_LEN], uint32_t index, uint8_t n[CRYPTO_GCM_NONCE])
 {
@@ -425,6 +426,7 @@ static struct {
   bool key_ok;
   bool key_from_words;
   bool verified;                       /* pass 0 complete */
+  bool merge;                          /* add the new entries instead of replacing all */
   uint8_t hdr[BACKUP_HDR_LEN];
   uint32_t iters;
   uint8_t key[CRYPTO_KEY256];
@@ -447,13 +449,17 @@ backup_result_t backup_restore_begin(const uint8_t *hdr, uint16_t len, backup_in
   backup_abort();
   kconfirm_restore_reset();                              /* this restore needs its own hold */
   if (vault_key() == NULL) return BACKUP_ERR_LOCKED;
-  if (len != BACKUP_HDR_LEN || memcmp(hdr, HDR_MAGIC, 4) != 0 || hdr[4] != HDR_VERSION || hdr[5] != KDF_PBKDF2) {
+  if ((len != BACKUP_HDR_LEN && len != BACKUP_HDR_LEN + 1u) || memcmp(hdr, HDR_MAGIC, 4) != 0 ||
+      hdr[4] != HDR_VERSION || hdr[5] != KDF_PBKDF2) {
     return BACKUP_ERR_FORMAT;
   }
+  uint8_t opt = len > BACKUP_HDR_LEN ? hdr[BACKUP_HDR_LEN] : 0u;
+  if ((opt & ~BACKUP_RESTORE_MERGE) != 0u) return BACKUP_ERR_FORMAT;
   uint32_t it = get32(&hdr[8]);
   if (it < ITER_MIN || it > ITER_MAX) return BACKUP_ERR_FORMAT;
   memcpy(rs.hdr, hdr, BACKUP_HDR_LEN);
   rs.iters = it;
+  rs.merge = (opt & BACKUP_RESTORE_MERGE) != 0u;
   rs.active = true;
   if (info) {
     info->iterations = it;
@@ -461,6 +467,7 @@ backup_result_t backup_restore_begin(const uint8_t *hdr, uint16_t len, backup_in
     info->entries = get16(&hdr[40]);
     info->fw_major = hdr[42];
     info->fw_minor = hdr[43];
+    info->merge = rs.merge ? 1u : 0u;
   }
   return BACKUP_OK;
 }
@@ -515,6 +522,33 @@ static void parser_reset(void)
   crypto_wipe(ent, sizeof(ent));
 }
 
+/* Merge: an entry here with the same type and contents as ent[0 .. need) (lengths from the index first,
+ * only those of the same length are decrypted). */
+static bool has_twin(uint8_t type)
+{
+  bool found = false;
+  for (uint16_t id = vlog_next(0); id != 0u && !found; id = vlog_next(id)) {
+    uint8_t t = 0;
+    uint16_t n = 0;
+    if (id >= VLOG_ID_ENTRY_END || !vlog_exists(id, &t, &n) || t != type || n != rs.need) continue;
+    if (vlog_get(id, &t, twin, sizeof(twin), &n) == VLOG_OK && n == rs.need) found = crypto_equal(twin, ent, n);
+  }
+  crypto_wipe(twin, sizeof(twin));
+  return found;
+}
+
+/* Merge: add ent as a new entry unless an identical one is here. */
+static backup_result_t merge_entry(uint8_t type)
+{
+  if (has_twin(type)) return BACKUP_OK;
+  uint16_t id = vlog_new_id();
+  if (id == 0u) return BACKUP_ERR_VAULT;
+  vlog_result_t r = vlog_put(id, type, ent, rs.need);
+  if (r != VLOG_OK) return r == VLOG_ERR_LOCKED ? BACKUP_ERR_LOCKED : BACKUP_ERR_VAULT;
+  rs.count++;
+  return BACKUP_OK;
+}
+
 /* One complete entry in ent[0 .. need). */
 static backup_result_t entry_done(void)
 {
@@ -524,6 +558,11 @@ static backup_result_t entry_done(void)
   if (type == ENTRY_KEY) {             /* keys are only made on the device, never imported */
     crypto_wipe(ent, rs.need);         /* (older backups may hold one: skipped, not counted) */
     return BACKUP_OK;
+  }
+  if (rs.merge && rs.pass == 1u) {
+    backup_result_t m = merge_entry(type);
+    crypto_wipe(ent, rs.need);
+    return m;
   }
   rs.count++;
   if (rs.pass == 1u) {
@@ -573,7 +612,9 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
   *count = rs.count;
   if (!rs.active || !rs.key_ok || pass > 1u) return BACKUP_ERR_STATE;
   /* records from the application only after the owner held B4 on "RESTORE ALL?" (kconfirm.h) */
-  if (kernel_serving((const void *)backup_restore_record) && !kconfirm_restore_ok()) return BACKUP_ERR_STATE;
+  if (kernel_serving((const void *)backup_restore_record) && !kconfirm_restore_ok(rs.merge ? 1u : 0u)) {
+    return BACKUP_ERR_STATE;
+  }
   if (vault_key() == NULL) {
     backup_abort();
     return BACKUP_ERR_LOCKED;
@@ -604,7 +645,7 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
     return BACKUP_ERR_AUTH;
   }
   backup_result_t r = BACKUP_OK;
-  if (pass == 1u && index == 0u && vlog_txn_begin() != VLOG_OK) r = BACKUP_ERR_VAULT;
+  if (pass == 1u && index == 0u && !rs.merge && vlog_txn_begin() != VLOG_OK) r = BACKUP_ERR_VAULT;
   if (r == BACKUP_OK) r = feed(chunk, n);
   crypto_wipe(chunk, sizeof(chunk));
   if (r == BACKUP_OK && (flags & BACKUP_REC_LAST)) {
@@ -613,9 +654,9 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
     } else {
       rs.pass_done = true;
       if (pass == 0u) rs.verified = true;
-      if (pass == 1u && vlog_txn_commit() != VLOG_OK) {  /* one record switches to the new entries */
+      if (pass == 1u && !rs.merge && vlog_txn_commit() != VLOG_OK) {   /* one record switches to the new entries */
         r = BACKUP_ERR_VAULT;
-      } else if (pass == 1u && rs.key_from_words) {      /* this device now uses the backup's words */
+      } else if (pass == 1u && rs.key_from_words && !rs.merge) {   /* this device now uses the backup's words */
         keyrec_t k;
         k.iters = rs.iters;
         memcpy(k.salt, &rs.hdr[12], BACKUP_SALT_LEN);
@@ -628,7 +669,7 @@ backup_result_t backup_restore_record(uint8_t pass, uint32_t index, const uint8_
   if (r != BACKUP_OK) {
     parser_reset();
     rs.pass_done = false;
-    if (pass == 1u) vlog_txn_abort();                    /* the old entries stay as they were */
+    if (pass == 1u && !rs.merge) vlog_txn_abort();       /* the old entries stay as they were */
     return r;
   }
   rs.next++;
@@ -649,6 +690,7 @@ void backup_abort(void)
   crypto_wipe(&rs, sizeof(rs));
   crypto_wipe(ent, sizeof(ent));
   crypto_wipe(chunk, sizeof(chunk));
+  crypto_wipe(twin, sizeof(twin));
 }
 
 const char *backup_result_name(backup_result_t r)

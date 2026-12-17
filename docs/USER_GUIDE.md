@@ -172,6 +172,12 @@ refuses to fill or read anything: do not type the PIN on that device. From a ter
 `python3 -m inkvault_agent.link verify`. A computer paired with earlier firmware learns the key the next time
 the vault is unlocked while it is connected.
 
+With firmware 1.8 the pairing also keeps the device's fingerprint code. While the device is locked, the app's
+"Unlock InkVault on the device" card names it: "check that the device's lock screen shows the code 7K3Q-9XAB".
+The code comes from this computer's own record of the pairing, not from the device that is plugged in now, so
+the check by eye and the check by signature support each other. A computer paired earlier learns the code at
+the next unlock.
+
 **Idle screen.** If the device stays unlocked without a button press for the **idle screen** time (settings),
 it replaces whatever was open (an entry, a 2FA code) with a neutral screen: the time, "screen idle · vault
 still open", the auto-lock time and, with host info on, the computer's CPU / memory bars and the latest notice
@@ -180,15 +186,21 @@ from the app (fixed texts such as "fill done", "fill blocked", "clock synced", "
 running fill or a request, and the auto-lock keeps counting.
 
 **Vix's mood (geek mode).** On the idle screen the fox says what she makes of the vault's safety, the most urgent
-thing first: "fill blocked!" (the app's notice), "2 wrong PINs" (wrong PINs were typed before this unlock),
+thing first: "tamper seen!" (a tamper event was recorded before this start; the first unlock after it also shows
+her scared for a moment), "fill blocked!" (the app's notice), "unknown PC" (a computer the device does not know asked
+for the encrypted link: a pairing you forgot on the device, or one you refused), "2 wrong PINs" (wrong PINs were typed before this unlock),
 "weaker settings" (a later or no auto-lock, or the USB-loss lock off, compared with a new vault), "backup due",
 "check passwords" (the password check would list reused or weak ones; it runs on the way to the idle screen),
-"entry expires", "old passwords" (set over a year ago). Her face changes with it; for the first three at any hour
+"entry expires", "old passwords" (set over a year ago). Her face changes with it; for the first five at any hour
 and without her props, for the others only by day (at night she sleeps on, and the line still says it). With nothing of that she follows
 the time of day and says "all safe". She never names an entry or counts passwords; everything is forgotten at the
 lock. **POKE** (B1) pokes her: a face and a word for each poke, crosser the more pokes in a row, then dizzy; a few
 seconds later she is herself again. A poke is not use: the auto-lock keeps counting and the notice stays. Console:
-`ui mood [good|old|expires|passwords|backup|weaker|pins|blocked|auto]`, `ui poke`.
+`ui mood [good|old|expires|passwords|backup|weaker|pins|stranger|blocked|tamper|auto]`, `ui poke`.
+
+**Fox-fire.** When a backup has gone to the computer, or the backup words are saved, Vix lights her fox-fire: a
+picture in colour that needs the slow three-colour refresh (about 20 s), so it stays up to 30 s (or until OK).
+Console: `ui scene foxfire|scared`.
 
 **Status page from the computer.** With **pc text** on as well (off by default; switching it on needs a hold of
 B4, like other settings that protect less), a paired computer may put its own page on the idle screen: up to six
@@ -242,6 +254,15 @@ never stops the page, and a good value stays for a few minutes after a single fa
 asleep. screen holds no secrets · press B4 to wake"), disconnects from USB and enters the chip's Standby mode.
 The e-paper keeps the picture without power and the clock keeps running. **B4 wakes it**: the chip restarts
 and shows the lock screen. While asleep the computer does not see the device.
+
+**Power saving while awake.** Between events the processor waits for the next interrupt instead of polling (in
+the idle screen it is awake about a quarter of the time). When no computer uses the device (no USB host, for
+example on a power bank), nothing was pressed for 5 s, the console has been quiet for a minute and nothing moves on
+the screen or the LEDs, the chip goes into its Stop mode a second at a time. Memory and the unlocked vault stay;
+any button wakes it at once, the auto-lock and the sleep timer keep their times. With a USB host the device never
+uses Stop. Console: `power` (CPU load, counters, why Stop is or is not allowed), `power sleep|stop on|off` for
+measurements. On a development board with the console in use, typing wakes the chip as well (the first character
+may be lost; B3 then wakes it within a second).
 
 ## 7. LEDs
 
@@ -582,6 +603,7 @@ the device is busy, so go back to the entry list and try again.
 | SET CLOCK? | a clock change larger than a small allowance; shows the old and new time |
 | EXPORT BACKUP? | the app asks for an encrypted backup ("the computer gets only ciphertext") |
 | RESTORE ALL? | a restore; shows the backup date, its entry count and that it replaces all entries here |
+| MERGE BACKUP? | a merge; shows the backup date, its entry count, that it keeps all entries here and adds what is new |
 | CHANGE SETTING? | a device setting changed from the app |
 | UPDATE FIRMWARE? | the app wants to reboot the device into the USB update mode. Allow it only if you are flashing firmware yourself |
 | NEW BOOTLOADER? | the computer sent a new bootloader, already checked by the device (old → new version, key). Allow it only if you are installing one yourself; keep the device powered |
@@ -692,6 +714,7 @@ python3 -m inkvault_agent.link export-ssh BACKUP.ivbak -o ~/restored-ssh
 | `keepassxc` | KeePassXC / KeePass CSV (Group, Title, Username, Password, URL, Notes, TOTP) |
 | `txt` | everything, readable, for a printed copy in a safe |
 | `json` | the vault JSON that `python3 -m inkvault_agent.link load-vault --vault FILE` loads into a device again |
+| `totp-qr` | an HTML page with one QR code per 2FA secret: open it in a browser and scan each code with the authenticator app on your phone, then close and delete it. Self-contained (nothing loads from the network). The device itself never shows a 2FA secret, not even as a QR code |
 | SSH key files (`export-ssh`) | every note made by the SSH import, written back as the key file (0600) and its `.pub` into a new directory (0700); existing files are never overwritten |
 
 Identity profiles and payment cards are in `txt` and `json` only. Import the file, then **delete it**.
@@ -732,6 +755,21 @@ first).
 3. The key derivation takes a few seconds; then "backup restored · N entries".
 
 A restore is all or nothing: until it completes, the old entries stay in place.
+
+**Add new instead of replacing (merge).** The backup list in the desktop app has two buttons per backup:
+**Add new…** and **Restore…**. Add new merges: the device asks **MERGE BACKUP?** ("keeps all N here", "adds what is
+new"; the kernel's band says "MERGE BACKUP · adds new entries"), and after the hold (and the words, as above) it adds
+every entry of the backup that it does not already have in exactly the same form. Nothing is deleted or changed:
+an entry edited since the backup comes back as a second entry with the old fields, smart-card keys and passkeys stay,
+and the device keeps its own backup words. A merge writes the entries one by one; if it is interrupted, what it
+added stays, and the same merge again adds only the rest. It ends with "backup merged · N added". Command line:
+`firmware/tools/inkvault_link.py restore FILE --merge`. Needs firmware 1.8.0 or later.
+
+**Device settings.** The encrypted backup holds entries only. When the desktop app makes a backup it also keeps
+the device settings of that moment (mode, auto-lock, sleep, time zone, refresh, LEDs, idle screen, host info, list
+order, theme; nothing secret) in a small file next to it (`….ivbak.settings.json`, readable only by you). The
+backup's **Settings…** button puts them back: the device shows each changed setting as old → new and asks for a
+hold of B4 each time. The USB-loss lock off and the auto-lock off are never kept (they are set on the device only).
 
 ## 12. The USB drive
 

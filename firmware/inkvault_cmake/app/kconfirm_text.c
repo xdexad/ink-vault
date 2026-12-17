@@ -120,8 +120,8 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
       put_title(&b, arg);
       break;
     case KC_OP_RESTORE:
-      put(&a, "RESTORE BACKUP");
-      put(&b, "replaces entries");
+      put(&a, arg == 1u ? "MERGE BACKUP" : "RESTORE BACKUP");
+      put(&b, arg == 1u ? "adds new entries" : "replaces entries");
       break;
     case KC_OP_PIV:
       put(&a, "SMART CARD");

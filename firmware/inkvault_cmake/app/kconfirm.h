@@ -34,7 +34,7 @@ typedef enum {
   KC_OP_PAIR,         /* arg 0: store a new paired computer */
   KC_OP_DELETE,       /* arg: entry id */
   KC_OP_CHANGE,       /* arg: entry id (an existing entry's fields) */
-  KC_OP_RESTORE,      /* arg 0: write the records of a backup */
+  KC_OP_RESTORE,      /* arg 0: write the records of a backup (replace all), 1: merge (add the new ones) */
   KC_OP_PIV,          /* arg 0: smart-card signature, new key, PIN reset */
   KC_OP_SETTINGS,     /* arg: kconfirm_settings_arg() of the new values: a weaker auto-lock or usb lock */
   KC_OP_FIDO,         /* arg: the security-key request number (fido_auth.h) */
@@ -84,8 +84,9 @@ void kconfirm_describe(uint32_t op, uint32_t arg, char l1[KCONFIRM_LINE + 1u], c
 
 /* Kernel side: use the grant for (op, arg) once. */
 bool kconfirm_take(kc_op_t op, uint32_t arg);
-/* A KC_OP_RESTORE hold happened since the last kconfirm_restore_reset() (a restore spans many calls). */
-bool kconfirm_restore_ok(void);
+/* A KC_OP_RESTORE hold with this arg (0 replace, 1 merge) happened since the last kconfirm_restore_reset()
+ * (a restore spans many calls). */
+bool kconfirm_restore_ok(uint32_t arg);
 void kconfirm_restore_reset(void);
 
 /* Written by a debugger only (firmware/tools/swd_buttons.py): emulated buttons, bit n-1 = Bn. */

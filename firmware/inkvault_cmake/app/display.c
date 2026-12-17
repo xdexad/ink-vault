@@ -523,6 +523,11 @@ bool display_sleep(void)
   return !d.epd_ok || epd_sleep() == EPD_OK;
 }
 
+bool display_dirty(void)
+{
+  return d.dirty;
+}
+
 bool display_busy(void)
 {
   return d.dirty || epd_is_busy();

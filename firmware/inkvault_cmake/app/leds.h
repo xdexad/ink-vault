@@ -11,6 +11,7 @@
 #ifndef LEDS_H
 #define LEDS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum {
@@ -33,6 +34,8 @@ void leds_init(void);
 void leds_poll(void);
 void leds_set(led_id_t led, led_mode_t mode);
 led_mode_t leds_get(led_id_t led);
+/* Both LEDs steady (off or on), no flashes running: nothing to update while the chip sleeps. */
+bool leds_static(void);
 /* count short flashes (60 ms on / 120 ms off), then back to the pattern. */
 void leds_flash(led_id_t led, uint8_t count);
 

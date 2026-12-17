@@ -338,6 +338,22 @@ void ui_link_notice(const char *m1, const char *m2)
   ui_message("computer", m1, m2, "", vault_key() != NULL ? UI_LIST : cur, 4000);
 }
 
+void ui_link_notice_backup(void)
+{
+  ui_vault_mark_dirty();
+  ui_screen_t cur = ui_current();
+  if (!interruptible(cur) || cur == UI_ENTRY || cur == UI_TOTP) {
+    ui_redraw();
+    return;
+  }
+  ui_screen_t next = vault_key() != NULL ? UI_LIST : cur;
+  if (ui_is_geek()) {
+    ui_message_still(IVG_VIX_FOXFIRE, "computer", "backup sent", "encrypted", "", next, 30000);   /* Vix's fox-fire: the FULL refresh takes ~20 s */
+  } else {
+    ui_message("computer", "backup sent", "encrypted", "", next, 4000);
+  }
+}
+
 static void close_to(ui_screen_t next)
 {
   l.active = false;

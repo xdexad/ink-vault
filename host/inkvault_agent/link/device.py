@@ -377,17 +377,20 @@ class Device:
 
     def device_proof(self, challenge=None):
         """DEVICE_PROOF (link v7; plain, also while the vault is locked): a fresh challenge -> {"key": bytes,
-        "valid": bool}. The signature is checked here; "key" is the device's proof key (crypto/devproof.h)."""
+        "valid": bool, "fp": bytes | None}. The signature is checked here; "key" is the device's proof key
+        (crypto/devproof.h); "fp" (v10) the public fingerprint the device shows (not signed: kept only when
+        learned at an authenticated pairing or resume)."""
         import os
         challenge = os.urandom(32) if challenge is None else bytes(challenge)
         st, data = self.exchange(wire.CMD_DEVICE_PROOF, challenge)
         if st != wire.OK:
             raise LinkError("device proof: %s" % wire.STATUS.get(st, st), st)
+        fp = bytes(data[129:134]) if len(data) >= 134 else None
         try:
-            key, ok = wire.verify_device_proof(challenge, data)
+            key, ok = wire.verify_device_proof(challenge, data[:129])
         except ValueError as e:
             raise LinkError(str(e))
-        return {"key": key, "valid": ok}
+        return {"key": key, "valid": ok, "fp": fp}
 
     def boot_update(self, blob, on_pending=None, progress=None):
         """Bootloader self-update (link v8, firmware app/bootupd.h): stage the signed .ivbl file in the device's
@@ -443,16 +446,20 @@ class Device:
             return {"state": "different", "why": "the signature does not verify"}
         if got["key"] != want:
             return {"state": "different", "why": "another device key"}
-        return {"state": "verified"}
+        fp = self.pairs.get_fp(info["uid"]) if hasattr(self.pairs, "get_fp") else None
+        return {"state": "verified", "code": wire.fp_code(fp) if fp else None}
 
     def _learn_proof(self, uid):
-        """After an authenticated pairing or resume: store the proof key if none is stored (v7 firmware)."""
+        """After an authenticated pairing or resume: store the proof key if none is stored (v7 firmware), and the
+        device fingerprint the owner sees on its screen if none is stored (v10)."""
         try:
-            if self.pairs.get_proof(uid) is not None or self._proto < 7:   # the last GET_INFO tells
-                return
+            have = self.pairs.get_proof(uid)
+            if self._proto < 7 or (have is not None and (self._proto < 10 or self.pairs.get_fp(uid) is not None)):
+                return                                       # the last GET_INFO tells
             got = self.device_proof()
-            if got["valid"]:
-                self.pairs.set_proof(uid, got["key"])
+            if not got["valid"] or (have is not None and got["key"] != have):
+                return
+            self.pairs.set_proof(uid, got["key"], got.get("fp"))
         except (LinkError, KeyError, ValueError, OSError):
             pass                                            # stays "unknown"; tried again at the next resume
 

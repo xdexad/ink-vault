@@ -325,11 +325,19 @@ def main():
         press_when_on_device()
         cdp.wait("document.querySelectorAll('#bk-list li').length === 1")
         n_before = len(app.ops.entries)
-        cdp.js("document.querySelector('#bk-list button').click()")            # arms: "Replace all entries?"
-        cdp.wait("document.querySelector('#bk-list button').textContent.includes('Replace')")
+        merge_btn, replace_btn = "#bk-list button:nth-of-type(1)", "#bk-list button:nth-of-type(2)"
+        cdp.js("document.querySelector('%s').click()" % merge_btn)            # arms: "Add the new entries?"
+        cdp.wait("document.querySelector('%s').textContent.includes('Add the new')" % merge_btn)
+        mark[0] = app.bus.last_id
+        cdp.js("document.querySelector('%s').click()" % merge_btn)
+        press_when_on_device()
+        cdp.wait("document.querySelector('#bk-note').textContent.startsWith('Merged: 0 ')")   # nothing new in it
+        assert len(app.ops.entries) == n_before
+        cdp.js("document.querySelector('%s').click()" % replace_btn)          # arms: "Replace all entries?"
+        cdp.wait("document.querySelector('%s').textContent.includes('Replace')" % replace_btn)
         shot("7c-backup")
         mark[0] = app.bus.last_id
-        cdp.js("document.querySelector('#bk-list button').click()")
+        cdp.js("document.querySelector('%s').click()" % replace_btn)
         press_when_on_device()
         cdp.wait("document.querySelector('#bk-note').textContent.startsWith('Restored')")
         assert len(app.ops.entries) == n_before

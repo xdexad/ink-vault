@@ -31,6 +31,7 @@ static volatile uint8_t rx_buf[RX_BUF_SIZE];
 static volatile uint32_t rx_head;        /* written by ISR */
 static volatile uint32_t rx_tail;        /* written by main loop */
 static volatile uint32_t rx_overruns;
+static uint32_t last_rx_ms;              /* main loop: last byte read (UART or USB console) */
 
 static volatile uint8_t tx_buf[TX_BUF_SIZE];
 static volatile uint32_t tx_head;        /* written by the printing code */
@@ -158,6 +159,16 @@ void console_putc(char c)
   tx_buf[head] = (uint8_t)c;
   tx_head = next;
   USART2->CR1 |= USART_CR1_TXEIE;
+}
+
+bool console_in_use(void)
+{
+  return last_rx_ms != 0u;
+}
+
+bool console_quiet_for(uint32_t ms)
+{
+  return (tx_tail & (TX_BUF_SIZE - 1u)) == (tx_head & (TX_BUF_SIZE - 1u)) && (HAL_GetTick() - last_rx_ms) >= ms;
 }
 
 void console_flush(void)
@@ -295,6 +306,7 @@ void console_poll(void)
     }
 
     power_note_activity();
+    last_rx_ms = HAL_GetTick() | 1u;   /* never 0: 0 = nothing received since the start */
     if (c == '\r' || c == '\n') {
       console_putc('\n');
       run_line();

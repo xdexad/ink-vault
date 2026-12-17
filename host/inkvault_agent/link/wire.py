@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-PROTO = 9
+PROTO = 10
 
 # commands
 CMD_PING, CMD_GET_INFO, CMD_GET_TIME, CMD_SET_TIME, CMD_ENTER_DFU = 0x01, 0x02, 0x03, 0x04, 0x05
@@ -158,6 +158,18 @@ BOOT_UPDATE_STATUS = ("ok", "nothing staged", "bad offset", "flash error", "firm
                       "not newer than the installed bootloader", "development bootloader for a release device",
                       "not confirmed on the device", "supply voltage low", "bootloader pages write-protected")
 PROOF_DOMAIN = b"InkVault device proof v1"
+
+
+FP_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # no I, L, O, U (app/ui/fp_art.c)
+
+
+def fp_code(fp):
+    """The device fingerprint (5 bytes, DEVICE_PROOF v10) as the device writes it: "7K3Q-9XAB"."""
+    if len(fp) != 5:
+        raise ValueError("fingerprint: 5 bytes")
+    v = int.from_bytes(bytes(fp), "big")
+    c = "".join(FP_ALPHABET[(v >> (35 - 5 * i)) & 31] for i in range(8))
+    return c[:4] + "-" + c[4:]
 
 
 def verify_device_proof(challenge, answer):

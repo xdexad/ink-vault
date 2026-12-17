@@ -152,8 +152,10 @@ dev._await = _await
 
 
 def _wait_band(uart):
-    """A kernel-checked request is pending: wait until the kernel's band is on the screen (or nothing is armed)."""
-    for _ in range(20):
+    """A kernel-checked request is pending: wait until the kernel's band is on the screen (or nothing is armed).
+    A three-colour refresh still running (the fox-fire after a backup in geek mode, ~20 s) delays the band."""
+    end = time.time() + 40.0
+    while time.time() < end:
         k = uart.cmd("kc", 0.4)
         if "not armed" in k or "band shown" in k:
             return
@@ -2933,6 +2935,7 @@ r["plain"] = st(lambda: dev.host_page(g, note="plain"))
 def sas(code):
     print("@@PENDING", flush=True)
 r["pair"] = dev.pair(show_sas=sas)
+r["code"] = dev.check_device().get("code")          # v10: the fingerprint learned at the pairing
 time.sleep(2.2)
 r["off"] = st(lambda: dev.host_page(g))
 print("@@HOSTTEXT", flush=True)
@@ -3090,7 +3093,7 @@ def check_vixmood(uart):
 
     # 2. every mood looks different
     shots = {}
-    for m in ("good", "old", "expires", "passwords", "backup", "weaker", "pins", "blocked"):
+    for m in ("good", "old", "expires", "passwords", "backup", "weaker", "pins", "stranger", "blocked", "tamper"):
         if not idle():
             bad.append("idle screen not reached for mood %s" % m)
             continue
@@ -3280,7 +3283,8 @@ def check_focus(uart):
 
 
 def check_page(uart):
-    """Status page (HOST_PAGE, v9): refused plain (17), refused with "pc text" off (4), accepted over the encrypted
+    """Status page (HOST_PAGE, v9): the pairing stores the device's fingerprint code (v10, the app's unlock gate shows
+    it), refused plain (17), refused with "pc text" off (4), accepted over the encrypted
     link once the owner switched it on; rate limit (6), a control character refused (5); the idle screen shows it in
     the FROM COMPUTER frame (e-paper PNG in ~/iv-tmp/page.png), a long note turns its page; locking drops it. Uses
     a pair store in /tmp, forgets the pairing and restarts the device afterwards (plain link again)."""
@@ -3332,6 +3336,8 @@ def check_page(uart):
     print("page shown   %s" % page_line(shown))
     print("page later   %s" % page_line(flipped))
     want = {"plain": 17, "pair": True, "off": 4, "sent": "ok", "busy": 6, "bad": 5, "again": "ok"}
+    m = re.search(r"fp\s+([0-9A-Z]{4}-[0-9A-Z]{4})", uart.cmd("fp", 0.8))
+    want["code"] = m.group(1) if m else "?"              # what the device shows = what the pairing stored
     for k, v in want.items():
         if r.get(k) != v:
             bad.append("%s: %r, expected %r" % (k, r.get(k), v))
@@ -3359,7 +3365,221 @@ def check_page(uart):
     return 1 if bad else 0
 
 
-CHECKS = {"vix": check_vix, "focus": check_focus, "vixmood": check_vixmood, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
+def _unlock_console(uart):
+    """Unlock on the console, only with all 3 attempts left (never the PIN pad); True when unlocked."""
+    v = uart.cmd("vault", 0.8)
+    if "UNLOCKED" in v:
+        return True
+    pin = os.environ.get("IV_PIN", "")
+    if not pin or "attempts left 3" not in v:
+        return False
+    uart.cmd("vault unlock " + pin, 3.0)
+    return "UNLOCKED" in uart.cmd("vault", 0.8)
+
+
+def check_vixscene(uart):
+    """Vix's new moments (geek theme): a computer the device does not know asking to resume the link turns her mood
+    to "unknown PC" for the session (gone after a lock); the scared scene (first unlock after a tamper event) and the
+    fox-fire after a backup (a still picture in colour, FULL refresh) show up. PNGs in ~/iv-tmp/scene_*.png."""
+    from inkvault_agent.link import wire
+    from inkvault_agent.link.device import Device
+    bad = []
+    if not _unlock_console(uart):
+        print("FAIL the vault is locked with an attempt used, or no IV_PIN: no PIN typed")
+        return 1
+    was_geek = "mode geek" in uart.cmd("ui", 0.8)
+    uart.cmd("ui geek", 2.0)
+    uart.cmd("ui mood auto", 0.6)
+    if ui_screen(uart) in ("lock", "sleep"):
+        uart.cmd("press 4", 1.5)
+    wait_screen(uart, "list", 25)
+    with Device.open(auto_resume=False) as d:
+        st, _ = d._raw_exchange(wire.CMD_PAIR_RESUME, os.urandom(8 + 16))
+    if st != wire.NOT_FOUND:
+        bad.append("resume of an unknown pairing: status %s, expected %s" % (st, wire.NOT_FOUND))
+    time.sleep(1.0)
+    uart.cmd("ui idle now", 1.0)
+    wait_screen(uart, "idle", 25)
+    line = _vix_line(uart)
+    if "mood stranger" not in line:
+        bad.append("after an unknown computer: %s" % line)
+    time.sleep(2.0)
+    _fb(uart, os.path.expanduser("~/iv-tmp/scene_stranger.png"), wait=1.0)
+    uart.cmd("ui lock", 2.0)
+    if not _unlock_console(uart):
+        print("FAIL unlock after the lock")
+        return 1
+    if "mood stranger" in _vix_line(uart):
+        bad.append("the unknown computer outlived the lock")
+    if ui_screen(uart) in ("lock", "sleep"):
+        uart.cmd("press 4", 1.5)
+    wait_screen(uart, "list", 25)
+    out = uart.cmd("ui scene scared", 1.0)
+    if ui_screen(uart) != "message":
+        bad.append("ui scene scared: screen %s (%s)" % (ui_screen(uart), out.strip()[-80:]))
+    time.sleep(2.0)
+    _fb(uart, os.path.expanduser("~/iv-tmp/scene_scared.png"), wait=1.0)
+    uart.cmd("press 4", 1.5)
+    wait_screen(uart, "list", 30)
+    out = uart.cmd("ui scene foxfire", 1.0)
+    if "FULL asked" not in out:
+        bad.append("the fox-fire asked no FULL refresh (%s)" % out.strip()[-80:])
+    time.sleep(24.0)                                              # the three-colour FULL refresh
+    if ui_screen(uart) != "message":
+        bad.append("fox-fire: screen %s" % ui_screen(uart))
+    from PIL import Image
+    path = os.path.expanduser("~/iv-tmp/scene_foxfire.png")
+    _fb(uart, path, wait=1.0)
+    img = Image.open(path).convert("RGB")                         # _fb gives grey levels: the red needs the PNG
+    k = img.width // 128
+    reds = sum(1 for x in range(0, 128 * k, k) for y in range(20 * k, 120 * k, k)
+               if img.getpixel((x, y))[0] > 150 and img.getpixel((x, y))[1] < 80)
+    if reds < 200:
+        bad.append("fox-fire: only %d red pixels" % reds)
+    uart.cmd("press 4", 1.5)
+    wait_screen(uart, "list", 30)
+    uart.cmd("ui lock", 1.5)
+    if not was_geek:
+        uart.cmd("ui strict", 2.0)
+    print("vix scenes:", "ok" if not bad else "%d problem(s)" % len(bad))
+    for b in bad:
+        print("FAIL", b)
+    return 1 if bad else 0
+
+
+def _power(uart):
+    out = uart.cmd("power", 0.8)
+    m = re.search(r"cpu load (\d+)\.(\d) %.*light sleep (on|off) \((\d+)\); stop (on|off): (\d+), (\d+)\.(\d+) s"
+                  r".*timer (\d+), a key (\d+), the console (\d+)", out)
+    if not m:
+        return None, out.strip()[-200:]
+    g = m.groups()
+    return {"load": int(g[0]) * 10 + int(g[1]), "sleeps": int(g[3]), "stops": int(g[5]),
+            "stop_ms": int(g[6]) * 1000 + int(g[7]), "by_timer": int(g[8]), "by_console": int(g[10])}, out
+
+
+def check_power(uart):
+    """Low-power idle (idle.c, power.c). Light sleep: the loop waits for interrupts when idle, so the CPU is far from
+    100 % busy; with 'power sleep off' it is 100 %. Stop 0: unlocked, USB-loss lock off, USB stopped and the console
+    quiet for a minute, the chip stops a second at a time; the console's RX line wakes it (the first byte may be lost:
+    an empty line goes first). Afterwards USB enumerates again and every setting is back."""
+    bad = []
+    p0, raw = _power(uart)
+    if p0 is None:
+        print("FAIL 'power' output: %s" % raw)
+        return 1
+    time.sleep(5.0)
+    p1, _ = _power(uart)
+    if p1["sleeps"] <= p0["sleeps"] or p1["load"] >= 900:
+        bad.append("light sleep: %d -> %d WFIs, load %d.%d %%" % (p0["sleeps"], p1["sleeps"], p1["load"] // 10,
+                                                                  p1["load"] % 10))
+    uart.cmd("power sleep off", 0.6)
+    time.sleep(2.0)
+    p2, _ = _power(uart)
+    uart.cmd("power sleep on", 0.6)
+    if p2["load"] < 990:
+        bad.append("sleep off: load %d.%d %%, expected 100 %%" % (p2["load"] // 10, p2["load"] % 10))
+    print("light sleep: load %d.%d %% idle, %d.%d %% without" % (p1["load"] // 10, p1["load"] % 10,
+                                                                 p2["load"] // 10, p2["load"] % 10))
+    uart.cmd("ui lock", 1.5)                                      # a fresh unlock: the auto-lock counts from it
+    if not _unlock_console(uart):
+        print("FAIL the vault is locked with an attempt used, or no IV_PIN: no PIN typed")
+        return 1
+    usb_was_on = "usb lock on" in uart.cmd("ui", 0.8)
+    try:
+        uart.cmd("ui usblock off", 1.0)
+        uart.cmd("usb stop", 1.0)
+        time.sleep(75.0)                                          # a quiet minute, then Stop slices
+        uart.cmd("", 0.5)
+        uart.cmd("", 0.5)                                         # the first byte after a Stop may be lost
+        p3, raw = _power(uart)
+        if p3 is None:
+            bad.append("no 'power' answer after the quiet minute: %s" % raw)
+        else:
+            print("stop: %d times, %d.%03d s, woken by the timer %d, the console %d" % (
+                p3["stops"] - p2["stops"], (p3["stop_ms"] - p2["stop_ms"]) // 1000, (p3["stop_ms"] - p2["stop_ms"]) % 1000,
+                p3["by_timer"], p3["by_console"]))
+            if p3["stops"] - p2["stops"] < 5 or p3["by_console"] < 1:
+                bad.append("stop: %s" % raw.strip()[-200:])
+        if "UNLOCKED" not in uart.cmd("vault", 0.8):
+            bad.append("the vault locked during the quiet minute (auto-lock 2 min)")
+    finally:
+        uart.cmd("", 0.5)
+        uart.cmd("usb start", 1.0)
+        time.sleep(5.0)
+        if "CONFIGURED" not in uart.cmd("usb", 0.8):
+            time.sleep(5.0)
+        if "CONFIGURED" not in uart.cmd("usb", 0.8):
+            bad.append("USB not configured again after the Stop test")
+        if _unlock_console(uart):
+            uart.cmd("ui usblock %s" % ("on" if usb_was_on else "off"), 1.0)
+        else:
+            bad.append("could not unlock to set the USB-loss lock back (now off)")
+        uart.cmd("ui lock", 1.0)
+    print("power:", "ok" if not bad else "%d problem(s)" % len(bad))
+    for b in bad:
+        print("FAIL", b)
+    return 1 if bad else 0
+
+
+MERGE_BODY = r"""
+import json
+from inkvault_app.vault import link as vlink
+import os
+dev.session()
+for e in dev.entries():                                   # left over from an interrupted run
+    if e[3] == "HIL merge note":
+        dev.delete(e[0])
+r = {"before": len(dev.entries())}
+print("step put", flush=True)
+eid = dev.put(0, 3, [(1, b"HIL merge note"), (5, b"comes back with a merge " + os.urandom(6).hex().encode())])
+print("step backup", flush=True)
+hdr, recs = vlink.backup(dev)
+print("step delete", flush=True)
+dev.delete(eid)
+print("step merge", flush=True)
+r["after_delete"] = len(dev.entries())
+r["added"] = vlink.restore(dev, hdr, recs, merge=True)
+ents = dev.entries()
+r["after_merge"] = len(ents)
+r["back"] = [e[0] for e in ents if e[3] == "HIL merge note"]
+r["added_again"] = vlink.restore(dev, hdr, recs, merge=True)
+r["after_again"] = len(dev.entries())
+for x in r["back"]:
+    dev.delete(x)
+r["end"] = len(dev.entries())
+print("@@RESULT " + json.dumps(r))
+"""
+
+
+def check_merge(uart):
+    """Restore with merge (link v10): a test note is added, the vault backed up (needs backup words on the device),
+    the note deleted; merging the backup adds exactly that note again under a new id and deletes nothing; merging
+    the same backup again adds nothing (identical entries are skipped). The note is deleted at the end."""
+    ensure_unlocked(uart)
+    if "backup words: set" not in uart.cmd("backup", 0.8):
+        print("FAIL no backup words on the device (device menu -> backup words)")
+        return 1
+    res, presses, lines = remote_py(MERGE_BODY, uart, timeout=300)
+    print("merge       %s (holds %d)" % (res, presses))
+    bad = []
+    if not res:
+        bad.append("no result: %s" % (lines or [""])[-8:])
+    else:
+        n = res["before"]
+        if res["after_delete"] != n or res["added"] != 1 or res["after_merge"] != n + 1 or len(res["back"]) != 1:
+            bad.append("first merge: %s" % res)
+        if res["added_again"] != 0 or res["after_again"] != n + 1:
+            bad.append("second merge added something: %s" % res)
+        if res["end"] != n:
+            bad.append("entries at the end %d, at the start %d" % (res["end"], n))
+    for b in bad:
+        print("FAIL", b)
+    print("restore merge:", "ok" if not bad else "%d problem(s)" % len(bad))
+    return 1 if bad else 0
+
+
+CHECKS = {"merge": check_merge, "vix": check_vix, "vixscene": check_vixscene, "power": check_power, "focus": check_focus, "vixmood": check_vixmood, "page": check_page, "files": check_files, "drivewrite": check_drivewrite, "clean": check_clean, "band": check_band, "usb": check_usb, "msc": check_msc, "lockcycle": check_lockcycle, "enroll": check_enroll,
           "gate": check_gate, "usbloss": check_usbloss, "idle": check_idle, "secure": check_secure,
           "put": check_put, "import": check_import, "pwcheck": check_pwcheck, "games": check_games,
           "order": check_order, "settings": check_settings, "pin": check_pin, "notes": check_notes,

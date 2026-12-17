@@ -40,6 +40,8 @@ bool link_secure_paired(void);
 /* A computer is paired (stored in the vault) or was paired since boot — plain FILL /
  * vault commands are refused (17) even without a session. */
 bool link_secure_required(void);
+/* Count of unknown computers turned away since the start (a forgotten pairing resumed, a pairing refused). */
+uint32_t link_secure_strangers(void);
 /* A pairing waits for the owner (its POLL / CANCEL may come plain). */
 bool link_secure_pairing(void);
 /* Right after the owner allowed a pairing, the host's one plain POLL that reports it is allowed. */

@@ -9,6 +9,25 @@
   and no counts of passwords; the facts end at the lock. Console: `ui mood`.
 - **Poke Vix**: POKE (B1) on the idle screen; a face and a word for each poke, crosser the more pokes in a row,
   then dizzy. Not activity: the auto-lock keeps counting. Console: `ui poke`.
+- **Merge a backup** (link protocol 10): "Add new…" next to "Restore…" in the desktop app (`inkvault_link.py
+  restore FILE --merge`) adds the backup's entries the device does not have in exactly that form and deletes
+  nothing. The device asks "MERGE BACKUP?", and the kernel's band names the merge, so a hold for a merge never
+  allows a replace. Entries are added one by one; repeating an interrupted merge adds only the rest.
+- **Device settings with a backup**: the desktop app keeps the device settings (nothing secret) next to each
+  backup it makes; "Settings…" puts them back, each change shown old → new on the device and held with B4.
+- **The fingerprint code in the app's unlock gate**: the device adds its public fingerprint to the device proof
+  answer (link protocol 10); the computer stores it at the pairing (or at the next unlock of an older pairing),
+  and the app's "Unlock InkVault on the device" card names the code the lock screen must show before the PIN.
+- **2FA QR codes for a phone**: the backup export has a new format, `totp-qr`: an HTML page with one QR code per 2FA
+  secret (otpauth URI) to scan with an authenticator app. Made on the computer from a backup opened with the six
+  words; the QR encoder is a port of the library the firmware uses and is tested against it module by module.
+- **Power saving while awake**: the main loop sleeps until the next interrupt when idle (about a quarter of the time
+  awake on the idle screen instead of all of it). With no USB host (a power bank), no key for 5 s and nothing moving
+  on the screen or the LEDs, the chip enters Stop 0 a second at a time, the vault still unlocked; a button wakes it
+  at once, and the auto-lock and sleep timers keep their times. Console: `power`.
+- **Vix's new moments**: "tamper seen!" and a scared Vix on the first unlock after a tamper event; "unknown PC" when
+  a computer the device does not know asks for the encrypted link; the fox-fire (a colour picture, FULL refresh)
+  after a backup is sent or the backup words are saved. Console: `ui scene foxfire|scared`.
 - **Vix reads the status page**: while the computer's page is up she sits beside the clock, alert when a gauge is
   over 90 % or says it failed, suspicious over 75 %. Console: `ui page alert`.
 

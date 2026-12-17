@@ -897,11 +897,15 @@ void cmd_ui(int argc, char **argv)
   }
   else if (strcmp(sub, "mood") == 0) {                 /* Vix's mood on the idle screen */
     if (argc > 2 && !ui_vix_mood_force(argv[2])) {
-      console_puts("mood: auto|good|old|expires|passwords|backup|weaker|pins|blocked\n");
+      console_puts("mood: auto|good|old|expires|passwords|backup|weaker|pins|stranger|blocked|tamper\n");
     }
     char vi[112];
     ui_vix_info(vi, sizeof(vi));
     console_printf("vix      %s\n", vi);
+    return;
+  }
+  else if (strcmp(sub, "scene") == 0) {                /* Vix's full-screen moments, for a demo */
+    if (argc < 3 || !ui_vix_scene(argv[2])) console_puts("scene: foxfire|scared (geek theme)\n");
     return;
   }
   else if (strcmp(sub, "vix") == 0) {                  /* Vix by the time of day and the season */

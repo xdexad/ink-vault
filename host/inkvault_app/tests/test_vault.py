@@ -307,6 +307,31 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(r["state"], "done", r)
         self.assertEqual(len(self.app.ops.entries), n)
         self.assertIn(victim["title"], self.titles())
+        self.assertEqual(self.op("delete", {"id": next(e for e in self.app.ops.entries
+                                                       if e["title"] == victim["title"])["id"]})["state"], "done")
+        r = self.op("restore", {"name": names[0], "merge": True})      # adds the deleted one, deletes nothing
+        self.assertEqual(r["state"], "done", r)
+        self.assertIn("Merged: 1 new entry added", r["message"])
+        self.assertEqual(len(self.app.ops.entries), n)
+        self.assertIn(victim["title"], self.titles())
+        st = self.app.ops.state()["backups"][0]
+        if st.get("settings"):                                          # settings saved next to the backup
+            with open(path + ".settings.json") as f:
+                saved = json.load(f)["settings"]
+            self.assertEqual(os.stat(path + ".settings.json").st_mode & 0o777, 0o600)
+            self.assertNotIn("usb_lock", [k for k, v in saved.items() if v is False])
+            other = "dark" if saved.get("theme") == "light" else "light"
+            self.assertEqual(self.op("setting", {"name": "theme", "value": other})["state"], "done")
+            r = self.op("settings_restore", {"name": names[0]})
+            self.assertEqual(r["state"], "done", r)
+            self.assertIn("theme", r["message"])
+            self.assertEqual(self.app.ops.device_settings["theme"], saved["theme"])
+            r = self.op("settings_restore", {"name": names[0]}, press=None)     # nothing differs: no question
+            self.assertIn("already", r["message"])
+        self.assertFalse(self.app.ops.start("settings_restore", {"name": "../x"})[0])
+        r = self.op("restore", {"name": names[0], "merge": True})      # all there: nothing added
+        self.assertIn("Merged: 0 new entries", r["message"])
+        self.assertEqual(len(self.app.ops.entries), n)
         for bad in ("../x.pbbak", "inkvault-backup-1.pbbak", ""):
             self.assertFalse(self.app.ops.start("restore", {"name": bad})[0], bad)
         for blob in (b"", b"IVB1" + bytes(56), b"XXXX" + bytes(100), hdr + recs[0][:-1]):

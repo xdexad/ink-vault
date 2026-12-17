@@ -21,7 +21,8 @@ from .window import open_demo_page, open_window
 DEFAULT_PORT = 8790
 VIEWS_OK = ("device", "vault", "history", "backup", "settings", "setup")
 # App gate: what needs the owner's verified, unlocked InkVault
-GATED_OPS = {"session", "refresh", "put", "delete", "totp", "demo", "backup", "restore", "settings", "setting", "audit"}
+GATED_OPS = {"session", "refresh", "put", "delete", "totp", "demo", "backup", "restore", "settings_restore", "settings",
+             "setting", "audit"}
 USER_SETTINGS = ("model", "model_autostart", "open_on_connect", "host_stats", "notify_fill", "notify_clock",
                  "notify_expiry", "notify_backup", "tz_follow", "host_page", "page_gauges",
                  "page_ci_repo", "page_ics", "page_mail")       # what the UI may change through /api/settings
@@ -156,7 +157,8 @@ class App:
                 "mine": _tail(mine), "connected_uid": _tail(d.get("uid")),
                 "verified_by": "device id" + (" + device proof" if d.get("proof") == "verified" else "")
                                + (" + pairing key" if d.get("secure") else ""),
-                "proof": d.get("proof")}
+                "proof": d.get("proof"),
+                "code": d.get("fp_code") if st in ("locked", "ok") else None}   # what its lock screen shows
 
     def _gate_hook(self, ev):
         """Publish a `gate` event whenever the app gate changes (device, settings or device-settings change)."""

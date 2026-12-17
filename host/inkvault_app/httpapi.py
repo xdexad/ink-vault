@@ -29,7 +29,7 @@ Endpoints (all need the cookie):
   POST /api/settings        {"model": "1.7b"|"0.6b"|"off", "model_autostart": bool}   settings.py
   POST /api/demo-page       {}                         first run: the fixed demo login page in Firefox
   POST /api/op/<kind>       session | refresh | put | delete | totp | lock | pair | demo | backup |
-                            restore {"name"} | import {"csv"} | firmware {"ivfw_b64"} (ops.py; each
+                            restore {"name", "merge"} | settings_restore {"name"} | import {"csv"} | firmware {"ivfw_b64"} (ops.py; each
                             change is confirmed on the device; never a password or PIN, except the CSV
                             export the owner imports, which only passes through to the device; a
                             firmware file goes to the device's bootloader, which checks its signature)

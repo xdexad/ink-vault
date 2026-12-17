@@ -30,7 +30,8 @@ Vault (the device must be unlocked; the first command asks for access on the dev
 Backup (set up the six backup words first: device menu -> backup words):
 
   inkvault_link.py backup FILE [--force]      encrypted backup of all entries into FILE
-  inkvault_link.py restore FILE               replace all entries with the backup; the device asks
+  inkvault_link.py restore FILE [--merge]     replace all entries with the backup (--merge: only add the
+                                              entries it does not have, delete nothing; protocol 10); the device asks
                                               for its six words unless it made the backup itself
   inkvault_link.py backup-info FILE           what the file header says (no words needed)
   inkvault_link.py decrypt FILE -o OUT [--format json|browser|bitwarden|keepassxc|txt]   decrypt on this
@@ -254,10 +255,10 @@ class Link:
             if rec[0] & REC_LAST:
                 return hdr, records
 
-    def restore(self, hdr, records, progress=None):
+    def restore(self, hdr, records, progress=None, merge=False):
         print("  (if the device asks for the six backup words, enter them there: pick the range\n"
               "   that holds each word with B1-B4, hold B1 to go back)")
-        self.confirmed(CMD_RESTORE, hdr, "the restore")
+        self.confirmed(CMD_RESTORE, hdr + (b"\x01" if merge else b""), "the merge" if merge else "the restore")
         count = 0
         for p in (0, 1):
             for i, rec in enumerate(records):
@@ -566,6 +567,7 @@ def main():
     p.add_argument("--force", action="store_true", help="overwrite FILE")
     p = sub.add_parser("restore")
     p.add_argument("file")
+    p.add_argument("--merge", action="store_true", help="add the entries the device does not have, delete nothing")
     p = sub.add_parser("backup-info")
     p.add_argument("file")
     p = sub.add_parser("decrypt")
@@ -675,12 +677,15 @@ def main():
                 else:
                     hdr, records = backup_split(open(a.file, "rb").read())
                     h = backup_header(hdr)
-                    print("backup with %d entries; the device will replace all its entries" % h["entries"])
+                    if a.merge and link.info()["protocol"] < 10:
+                        raise LinkError("the firmware is too old to merge a backup (protocol 10 needed)")
+                    print("backup with %d entries; the device will %s" % (
+                        h["entries"], "add those it does not have" if a.merge else "replace all its entries"))
 
                     def progress(p, i, n):
                         print("\r  %s %d/%d" % ("checking" if p == 0 else "writing ", i, n), end="", flush=True)
-                    n = link.restore(hdr, records, progress)
-                    print("\nrestored %d entries" % n)
+                    n = link.restore(hdr, records, progress, merge=a.merge)
+                    print("\n%s %d entries" % ("added" if a.merge else "restored", n))
     except (LinkError, ValueError) as e:
         print("error: %s" % e)
         return 1

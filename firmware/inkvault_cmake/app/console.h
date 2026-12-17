@@ -5,6 +5,7 @@
 #define CONSOLE_H
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef void (*console_cmd_fn)(int argc, char **argv);
@@ -22,6 +23,10 @@ void console_poll(void);
 void console_putc(char c);
 /* Wait until all buffered output has left the UART (before a reset or Standby). */
 void console_flush(void);
+/* Nothing waits to be sent and nothing was received for `ms` (before Stop mode: the UART does not receive there). */
+bool console_quiet_for(uint32_t ms);
+/* Something was received since the start (someone uses the console). */
+bool console_in_use(void);
 /* Bytes that were sent by polling because the output ring was full. */
 uint32_t console_tx_waits(void);
 void console_puts(const char *s);

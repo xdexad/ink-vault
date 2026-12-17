@@ -266,8 +266,17 @@ def main():
                               e["data"].get("state") in ("done", "failed"), 20)
         check("backup op finished", ev is not None and ev["data"]["state"] == "done", ev and ev["data"])
         bdir = os.path.join(os.environ["XDG_DATA_HOME"], "inkvault", "backups")
-        files = [f for f in os.listdir(bdir)] if os.path.isdir(bdir) else []
-        check("one backup file written", len(files) == 1, files)
+        allfiles = os.listdir(bdir) if os.path.isdir(bdir) else []
+        files = [f for f in allfiles if f.endswith(".ivbak")]
+        check("one backup file written", len(files) == 1, allfiles)
+        side = [f for f in allfiles if f.endswith(".settings.json")]          # the device settings next to it
+        check("only the backup and its settings", sorted(allfiles) == sorted(files + side) and len(side) <= 1, allfiles)
+        for f in side:
+            sp = os.path.join(bdir, f)
+            check("settings file mode 0600", (os.stat(sp).st_mode & 0o777) == 0o600, oct(os.stat(sp).st_mode & 0o777))
+            txt = open(sp).read()
+            check("settings file holds no secret", not any(k in txt for k in ("password", "secret", "pin\"", "key")),
+                  txt[:200])
         if files:
             fp = os.path.join(bdir, files[0])
             check("backup file mode 0600", (os.stat(fp).st_mode & 0o777) == 0o600, oct(os.stat(fp).st_mode & 0o777))

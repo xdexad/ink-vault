@@ -51,6 +51,7 @@ static struct {
 } x SECRET_RAM;
 
 static bool ever_paired;               /* since boot; survives wipe() on purpose */
+static uint32_t strangers;              /* unknown computers turned away: resume of a forgotten pairing, a refusal */
 static bool refusal_poll_due;          /* a refused pairing: its outcome POLL (4) may still come plain */
 
 static void wipe(void)
@@ -227,6 +228,8 @@ bool link_secure_seal(uint8_t seq, uint32_t req_ctr, uint8_t status, const uint8
 
 bool link_secure_paired(void) { return x.st == S_PAIRED; }
 
+uint32_t link_secure_strangers(void) { return strangers; }
+
 bool link_secure_required(void) { return ever_paired || x.st == S_PAIRED || link_pairs_known(); }
 
 uint8_t link_secure_resume(const uint8_t *p, uint16_t len, uint8_t *out, uint16_t *olen)
@@ -236,7 +239,10 @@ uint8_t link_secure_resume(const uint8_t *p, uint16_t len, uint8_t *out, uint16_
   if (vault_key() == NULL) return LINK_ERR_LOCKED;        /* the pair keys are in the vault */
   if (!replaceable()) return LINK_ERR_BUSY;
   uint8_t key[LINK_PAIR_KEY_LEN], salt[32], okm[64];
-  if (!link_pairs_find(p, key)) return LINK_ERR_NOT_FOUND;   /* unknown computer: pair with the code */
+  if (!link_pairs_find(p, key)) {                          /* unknown computer: pair with the code */
+    strangers++;
+    return LINK_ERR_NOT_FOUND;
+  }
   wipe();
   refusal_poll_due = false;
   memcpy(salt, p + LINK_PAIR_ID_LEN, 16);
@@ -297,6 +303,7 @@ void link_secure_poll(bool host, uint8_t owner)
       ever_paired = true;
     } else if (owner == LINK_PAIR_NO) {
       wipe();                                             /* refused or timed out */
+      strangers++;
       refusal_poll_due = true;                            /* the host learns "refused" (4), not 17 */
     }
   }

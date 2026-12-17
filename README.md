@@ -72,7 +72,7 @@ second to load, then they loop. ↓
 - 📌 **Finds entries fast**: pinned favourites on top, the list A-Z or as added, a jump to the next letter, and a
   dark theme.
 - 💾 **Encrypted backups**, opened with six words that the device makes and shows only on its own screen.
-  A backup restores on any InkVault.
+  A backup restores on any InkVault, replacing everything or adding only what is missing.
 - 🗝️ **Signs in with passkeys** as a FIDO2 security key (build option): Firefox, Chrome and other WebAuthn
   clients find it by themselves. Each sign-in waits for a button hold with the site's name on the screen; the keys
   are derived inside the chip and never leave it.

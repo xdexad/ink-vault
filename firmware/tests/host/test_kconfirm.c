@@ -169,14 +169,22 @@ int main(void)
   run(5); kconfirm_virtual(0x01u); run(600); kconfirm_virtual(0);   /* B1 is not B4 */
   CHECK(!kconfirm_take(KC_OP_CHANGE, 5));
 
-  /* restore: one hold allows the records of this restore, until the next restore starts */
+  /* restore: one hold allows the records of this restore, until the next restore starts; a hold for a
+   * replace (0) is not one for a merge (1) and the other way round */
   kconfirm_restore_reset();
-  CHECK(!kconfirm_restore_ok());
+  CHECK(!kconfirm_restore_ok(0));
   arm(KC_OP_RESTORE, 0);
   run(5); b4(true); run(600); b4(false);
-  CHECK(kconfirm_restore_ok());
+  CHECK(kconfirm_restore_ok(0));
+  CHECK(!kconfirm_restore_ok(1));
   kconfirm_restore_reset();
-  CHECK(!kconfirm_restore_ok());
+  CHECK(!kconfirm_restore_ok(0));
+  arm(KC_OP_RESTORE, 1);
+  run(5); b4(true); run(600); b4(false);
+  CHECK(kconfirm_restore_ok(1));
+  CHECK(!kconfirm_restore_ok(0));
+  kconfirm_restore_reset();
+  CHECK(!kconfirm_restore_ok(1));
 
   /* clock: no vault or no clock yet = free; small steps free up to 300 s in total */
   fake_vault = VAULT_NONE;

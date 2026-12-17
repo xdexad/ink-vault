@@ -47,6 +47,11 @@ bool rtc_clock_cal_set(int32_t centi_ppm);
 /* Wake-up timer (1 Hz): fires once after `seconds` (1..65536), also wakes from Standby.
  * rtc_clock_init() stops it again at the next start. */
 bool rtc_clock_wakeup_after(uint32_t seconds);
+/* Wake-up timer in milliseconds (1..30000, 2048 Hz steps), for Stop mode (power.h); cancel after the wake-up. */
+bool rtc_clock_wakeup_ms(uint32_t ms);
+void rtc_clock_wakeup_cancel(void);
+/* Milliseconds since midnight of the RTC calendar (set or not), to time a Stop. */
+uint32_t rtc_clock_day_ms(void);
 /* This start was a wake-up by the timer. */
 bool rtc_clock_woke_by_timer(void);
 

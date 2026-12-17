@@ -24,6 +24,7 @@ static bool pins_locked;
 static uint8_t virt_mask;           /* development builds: the console's emulated buttons */
 static uint32_t time_free_used;     /* seconds of clock change without a hold */
 static bool restore_ok;
+static uint32_t restore_arg;        /* what the owner saw: replace (0) or merge (1) */
 
 static struct {
   bool armed;
@@ -98,7 +99,10 @@ void kconfirm_tick(void)
   if (++kc.held_ms >= KCONFIRM_HOLD_MS) {
     kc.granted = true;
     kc.grant_ms = now;
-    if (kc.op == KC_OP_RESTORE) restore_ok = true;
+    if (kc.op == KC_OP_RESTORE) {
+      restore_ok = true;
+      restore_arg = kc.arg;
+    }
   }
 }
 
@@ -186,9 +190,9 @@ bool kconfirm_take(kc_op_t op, uint32_t arg)
   return ok;
 }
 
-bool kconfirm_restore_ok(void)
+bool kconfirm_restore_ok(uint32_t arg)
 {
-  return restore_ok;
+  return restore_ok && restore_arg == arg;
 }
 
 void kconfirm_restore_reset(void)
@@ -239,6 +243,9 @@ void kconfirm_grant_dev(uint32_t op, uint32_t arg)
   kc.op = (uint8_t)op;
   kc.arg = arg;
   kc.arm_ms = kc.grant_ms = ms;
-  if (op == KC_OP_RESTORE) restore_ok = true;
+  if (op == KC_OP_RESTORE) {
+    restore_ok = true;
+    restore_arg = arg;
+  }
   irq_restore(m);
 }

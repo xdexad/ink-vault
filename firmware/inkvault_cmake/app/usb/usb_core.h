@@ -104,6 +104,11 @@ bool usb_start(void);
 /* Disconnect from the bus (the host sees an unplug). */
 void usb_stop(void);
 bool usb_is_configured(void);
+/* No computer uses the device: USB stopped, or never configured and no bus event for `quiet_ms`
+ * (a power bank or a charger). A configured device that the computer suspended does not count. */
+bool usb_no_host(uint32_t quiet_ms);
+/* A computer is setting the device up (bus events, not configured yet). */
+bool usb_enumerating(void);
 void usb_get_stats(usb_stats_t *st);
 
 /* For classes (inside configure()): open an endpoint; the PMA buffer is

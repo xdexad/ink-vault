@@ -54,6 +54,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   app/otp/otp_entry.c
   app/vdrive.c
   app/power.c
+  app/idle.c
   app/fault.c
   app/mpu.c
   app/sandbox.c
